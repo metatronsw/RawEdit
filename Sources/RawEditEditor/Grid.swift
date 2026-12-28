@@ -16,6 +16,32 @@ public struct CellStyle: OptionSet, Sendable, Hashable {
     /// Underlined: in the hex view, the same bytes as the cursor or the selection,
     /// in the column the cursor is not in.
     public static let underline = CellStyle(rawValue: 1 << 5)
+
+    /// Bits 6–9 are not flags: they hold the cell's `TokenClass` (syntax colouring).
+    static let tokenShift: UInt16 = 6
+    public static let tokenMask: UInt16 = 0xF << tokenShift
+    /// How many low bits of `rawValue` are in use (flags and token class): renderers
+    /// that look styles up in a table need `1 << usedBits` entries.
+    public static let usedBits = 10
+
+    public init(token: TokenClass) { rawValue = UInt16(token.rawValue) << CellStyle.tokenShift }
+
+    /// What kind of token the character is part of; `.none` where nothing is coloured.
+    /// Selection, search hit and the other flags come first when a renderer picks colours.
+    public var token: TokenClass {
+        TokenClass(rawValue: UInt8((rawValue & CellStyle.tokenMask) >> CellStyle.tokenShift)) ?? .none
+    }
+}
+
+/// Kinds of text that syntax colouring tells apart. Renderers decide the colours.
+public enum TokenClass: UInt8, Sendable, CaseIterable {
+    case none = 0
+    case comment, string, number, keyword
+    /// Property or key name (JSON key, XML attribute, CSS property).
+    case name
+    /// Type-like name (XML element, CSS selector).
+    case type
+    case function, punctuation
 }
 
 /// One character position of the grid.

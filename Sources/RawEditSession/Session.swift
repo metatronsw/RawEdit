@@ -860,6 +860,7 @@ public final class Session {
         let write = { [self] in
             do {
                 try document.save(to: target, progress: progressReporter())
+                editor.chooseLanguage(forPath: target)
                 message = "Saved \(humanSize(document.count)) to \(path)"
                 warnedAboutExternalChange = false
                 rememberTail()

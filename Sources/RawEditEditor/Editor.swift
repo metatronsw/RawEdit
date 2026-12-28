@@ -1,4 +1,5 @@
 import RawEditCore
+import RawEditHighlight
 
 /// UI-independent editor state: cursor, selection, scrolling, wrapping, text and
 /// hex views. A front end feeds it key/mouse commands and draws the `Frame` it renders.
@@ -37,6 +38,17 @@ public final class Editor {
     public var hexBytesPerRowSetting: Int?
     /// How many screens of rows to keep laid out above and below the visible part.
     public var bufferScreens = 3
+    /// The language whose syntax is coloured in the text view (the cells get a
+    /// `TokenClass`); nil for none.
+    public var language: CodeLanguageKind? {
+        didSet { if language != oldValue { colours.removeAll() } }
+    }
+    /// Whether `chooseLanguage` may pick a language at all (off: no syntax colours).
+    public var usesSyntaxColours = true {
+        didSet { if !usesSyntaxColours { language = nil } }
+    }
+    /// Colours what is on screen; see `Colouring` for how and for its limits.
+    var colours = Colouring()
 
     public private(set) var cursor = 0
     public private(set) var anchor: Int?
@@ -94,6 +106,12 @@ public final class Editor {
         self.document = document
         width = max(columns, 8)
         height = max(rows, 1)
+    }
+
+    /// Chooses the language to colour by the extension of a file name (none for nil
+    /// or for a name that does not tell, or if syntax colours are switched off).
+    public func chooseLanguage(forPath path: String?) {
+        language = usesSyntaxColours ? path.flatMap { CodeHighlight.language(forPath: $0) } : nil
     }
 
     // MARK: Geometry
@@ -156,6 +174,7 @@ public final class Editor {
         }
         if cacheVersion != document.version || cacheParams != current {
             cache.removeAll()
+            if cacheVersion != document.version { colours.removeAll() }
             // Column positions do not depend on the window width, only on how text is decoded.
             if cacheVersion != document.version || cacheParams?.encoding != current.encoding
                 || cacheParams?.tabWidth != current.tabWidth || cacheParams?.wrap != current.wrap
@@ -846,6 +865,7 @@ public final class Editor {
     private func didEdit(at offset: Int, removed: Int? = nil, inserted: Int? = nil) {
         invalidateCache(from: offset)
         invalidateMaps(from: offset, removed: removed, inserted: inserted)
+        colours.edited(at: offset, removed: removed, inserted: inserted)
         cacheVersion = document.version
         match = nil
         preferredColumn = nil
@@ -863,6 +883,8 @@ public final class Editor {
         let forward: (offset: Int, startsLine: Bool)?
         let backward: (offset: Int, startsLine: Bool)?
         let rows: Int
+        /// Set if the rows are also to be coloured.
+        var colour: Colouring.Plan?
 
         public func run() throws -> PrefetchResult {
             var result = PrefetchResult(version: version, params: params)
@@ -883,6 +905,16 @@ public final class Editor {
                     startsLine = first.startsLine
                 }
             }
+            if let colour {
+                // The bytes of the new rows; a long line among them is left to be coloured
+                // when it is shown (only its visible columns are).
+                func span(_ rows: [Row]) -> Range<Int>? {
+                    guard let first = rows.first, let last = rows.last, !rows.contains(where: { $0.isLong }) else { return nil }
+                    return first.start..<last.end
+                }
+                result.colours = try Colouring.prefetch(
+                    colour, snapshot, forward: span(result.forward), backward: span(result.backward))
+            }
             return result
         }
     }
@@ -894,6 +926,7 @@ public final class Editor {
         var forward: [Row] = []
         var backwardBefore: Int?
         var backward: [Row] = []
+        var colours: Colouring.Prefetched?
     }
 
     /// Next piece of look-ahead layout, or nil when the buffer around the view is full.
@@ -909,7 +942,8 @@ public final class Editor {
         guard forward != nil || backward != nil else { return nil }
         return PrefetchJob(
             snapshot: document.snapshot(), params: params, version: document.version,
-            forward: forward, backward: backward, rows: max(margin, height))
+            forward: forward, backward: backward, rows: max(margin, height),
+            colour: language.map { colours.plan($0, buffer: first.start..<last.end) })
     }
 
     /// Adds prefetched rows; silently ignored if the document or layout changed meanwhile.
@@ -922,6 +956,7 @@ public final class Editor {
         if let before = result.backwardBefore, before == cache[0].start {
             cache.insert(contentsOf: result.backward, at: 0)
         }
+        if let colours = result.colours, language != nil { self.colours.adopt(colours) }
         trimCache()
     }
 
@@ -1756,10 +1791,21 @@ public final class Editor {
         while top + height > cache.count, let last = cache.last, !last.isLast {
             try extendForward(top + height - cache.count)
         }
+        let shown = cache[top..<min(top + height, cache.count)]
         visibleEnd = cache[min(top + height, cache.count) - 1].end
         let selected = selection
         var lineNumber: Int?
         var lineLookedUp = false
+        // Syntax colours: for ordinary rows, of everything on screen at once; a long
+        // line is looked up by itself, for the columns of it that are shown.
+        let snapshot = document.snapshot()
+        var screenColours: Colouring.Run?
+        if let language {
+            colours.beginFrame()
+            if !shown.contains(where: { $0.isLong }) {
+                screenColours = try colours.run(covering: cache[top].start..<visibleEnd, snapshot, language)
+            }
+        }
 
         for r in 0..<height {
             let index = top + r
@@ -1794,12 +1840,24 @@ public final class Editor {
                 let contentEnd = row.start + Int(row.contentLength)
                 let from = try locate(row, .column(scroll))
                 let laidOut = try TextLayout.window(
-                    document.snapshot(), params, from: from, contentEnd: contentEnd, columns: scroll..<scroll + visible + 1)
+                    snapshot, params, from: from, contentEnd: contentEnd, columns: scroll..<scroll + visible + 1)
                 cells = laidOut.cells
                 first = 0
                 window = laidOut
                 // Shorter than the left edge: nothing of it, not even its line end, is in view.
                 if from.byte >= contentEnd, from.column < scroll { window?.reachedEnd = false }
+            }
+            var tokens: TokenCursor?
+            if let language {
+                if let window {
+                    if let first = window.offsets.first, let last = window.offsets.last,
+                        let run = try colours.run(covering: first..<last + 4, snapshot, language)
+                    {
+                        tokens = TokenCursor(run, from: first)
+                    }
+                } else if let run = try screenColours ?? colours.run(covering: row.start..<row.end, snapshot, language) {
+                    tokens = TokenCursor(run, from: row.start)
+                }
             }
             for c in 0..<visible {
                 let i = c + first
@@ -1811,6 +1869,7 @@ public final class Editor {
                     cell = .blank
                 }
                 let offset = window.map { $0.offsets[i] } ?? row.start + Int(row.offsets[i])
+                if let style = tokens?.style(at: offset) { cell.style.formUnion(style) }
                 if let selected, selected.contains(offset) { cell.style.insert(.selected) }
                 if let match, match.contains(offset) { cell.style.insert(.match) }
                 put(cell, gutter + c, r, &frame)

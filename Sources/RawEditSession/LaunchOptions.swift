@@ -19,6 +19,8 @@ public struct LaunchOptions {
     public var wrap = WrapMode.word
     public var wrapColumn: Int?
     public var bufferScreens: Int?
+    /// Syntax colouring, by the file's extension.
+    public var syntaxColors = true
 
     public init() {}
 
@@ -55,6 +57,8 @@ public struct LaunchOptions {
           --wrap-column N    wrap at column N instead of the window edge
           --buffer N         keep N screens of text ready before and after the
                              visible part (default 3)
+          --no-color         no syntax colours (otherwise by file extension: JSON,
+                             XML, HTML, CSS; JavaScript, Swift, Markdown up to 256 KB)
           --help
 
         """
@@ -94,6 +98,7 @@ public struct LaunchOptions {
                 }
                 options.memory = size == 0 ? .never : .automatic
                 if size > 0 { options.memoryLimit = size }
+            case "--no-color": options.syntaxColors = false
             case "--encoding":
                 let name = value()
                 guard !missing else { return .failure("\(argument) needs a value") }
@@ -170,6 +175,8 @@ public struct LaunchOptions {
         if let bufferScreens { editor.bufferScreens = bufferScreens }
         editor.showInvisibles = showInvisibles
         editor.showLineNumbers = lineNumbers
+        editor.usesSyntaxColours = syntaxColors
+        editor.chooseLanguage(forPath: path)
         if startHex {
             try editor.setMode(.hex)
             editor.overwrite = true

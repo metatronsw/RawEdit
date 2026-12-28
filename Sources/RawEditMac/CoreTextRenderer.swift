@@ -94,13 +94,41 @@ final class CoreTextRenderer: NSView, FrameRenderer {
         style.contains(.match) ? 2 : style.contains(.selected) ? 1 : 0
     }
 
-    /// 0 = text, 1 = dim, 2 = control character, 3 = on a search hit, 4 = selected.
+    /// 0 = text, 1 = dim, 2 = control character, 3 = on a search hit, 4 = selected;
+    /// from 5 on the syntax classes, which only show where nothing else marks the cell.
     private static func foregroundKind(_ style: CellStyle) -> Int {
         if style.contains(.match) { return 3 }
         if style.contains(.selected) { return 4 }
         if style.contains(.control) { return 2 }
-        return style.contains(.gutter) || style.contains(.dim) ? 1 : 0
+        if style.contains(.gutter) || style.contains(.dim) { return 1 }
+        let token = style.token
+        return token == .none ? 0 : 4 + Int(token.rawValue)
     }
+
+    /// A colour for light and for dark windows: the hue mixed with a third of the
+    /// text colour (black or white), so that it reads well on either background.
+    private static func tint(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            func mix(_ value: CGFloat) -> CGFloat { (value * 0.65 + (dark ? 255 * 0.35 : 0)) / 255 }
+            return NSColor(srgbRed: mix(red), green: mix(green), blue: mix(blue), alpha: 1)
+        }
+    }
+
+    /// Colours of the syntax classes, in the order of `TokenClass` (after `.none`).
+    private static let tokenColors: [NSColor] = [
+        .secondaryLabelColor,  // comment
+        tint(0x2F, 0x9E, 0x44),  // string: green
+        tint(0xE8, 0x75, 0x0A),  // number: orange
+        tint(0xD6, 0x33, 0x6C),  // keyword: pink
+        tint(0x1C, 0x7E, 0xD6),  // name: blue
+        tint(0x0C, 0x9A, 0xA6),  // type: teal
+        tint(0x79, 0x50, 0xF2),  // function: violet
+        // punctuation: the text colour, a little fainter
+        NSColor(name: nil) { appearance in
+            NSColor(white: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 1 : 0, alpha: 0.7)
+        },
+    ]
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
@@ -116,7 +144,7 @@ final class CoreTextRenderer: NSView, FrameRenderer {
             NSColor.systemRed.cgColor,
             NSColor.black.cgColor,
             (isActive ? NSColor.selectedTextColor : NSColor.textColor).cgColor,
-        ]
+        ] + CoreTextRenderer.tokenColors.map { $0.cgColor }
         let backgrounds: [CGColor?] = [
             nil,
             (isActive ? NSColor.selectedTextBackgroundColor : NSColor.unemphasizedSelectedTextBackgroundColor).cgColor,
