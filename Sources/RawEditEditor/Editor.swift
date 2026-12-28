@@ -53,6 +53,8 @@ public final class Editor {
     private var cacheParams: LayoutParams?
     /// What is known about the columns of the long lines in view, by line start.
     private var maps: [Int: ColumnMap] = [:]
+    /// The line the cursor was last found in, for as long as the document is unchanged.
+    private var knownLine: (version: Int, line: Int, start: Int, end: Int)?
     /// Start of the line the status was last asked about (the cursor's line).
     private var statusLineStart: Int?
     /// Progress of the line index when rows with unknown bounds were last looked at.
@@ -223,6 +225,8 @@ public final class Editor {
         var endIsKnown = false
         /// Somebody wants the whole line measured (to show how many characters it has).
         var measureToEnd = false
+        /// Number of characters in the line, once counted (until the line changes).
+        var total: Int?
         /// The measured part has a tab in it: columns after it depend on the column the
         /// text before it ends at.
         var hasTabs = false
@@ -262,6 +266,7 @@ public final class Editor {
         let snapshot = document.snapshot()
         let layout = params
         var map = maps[start] ?? ColumnMap(start: start)
+        if map.end != end || !endIsKnown { map.total = nil }
         map.end = end
         map.endIsKnown = endIsKnown
         if endIsKnown, map.exact[map.exact.count - 1].byte > end {
@@ -506,6 +511,7 @@ public final class Editor {
             }
             // Positions up to the edit stay as they are (the line's start is always one).
             let kept = firstIndex(atOrAfter: offset + 1)
+            map.total = nil
             map.lastIsLoose = false
             // Where the line ends has to be looked up again.
             map.endIsKnown = false
@@ -558,16 +564,25 @@ public final class Editor {
 
     /// The line the cursor is in: where it starts, and where its content ends if
     /// that is known. Nil if the line index has not reached the cursor yet.
-    private func cursorLine() throws -> (start: Int, end: Int?)? {
+    private func cursorLine() throws -> (line: Int, start: Int, end: Int?)? {
+        // The same line as last time, while the cursor stays in it: nothing to look up.
+        if let known = knownLine, known.version == document.version, cursor >= known.start, cursor <= known.end {
+            return (known.line, known.start, known.end)
+        }
+        knownLine = nil
         guard let line = try document.line(at: cursor), let start = try document.offset(ofLine: line) else { return nil }
         let snapshot = document.snapshot()
+        var end: Int
         switch try snapshot.lineFeed(atOrAfter: cursor, directScan: TextLayout.directScan) {
         case .found(let at):
-            if at > start, try snapshot.bytes(in: at - 1..<at) == [0x0D] { return (start, at - 1) }
-            return (start, at)
-        case .none: return (start, document.count)
-        case .unknown: return (start, nil)
+            end = at
+            if at > start, try snapshot.bytes(in: at - 1..<at) == [0x0D] { end = at - 1 }
+        case .none: end = document.count
+        case .unknown: return (line, start, nil)
         }
+        // (A cursor between CR and LF is past `end`: that is looked up every time.)
+        knownLine = (document.version, line, start, end)
+        return (line, start, end)
     }
 
     /// Moves within the cursor's line to the 1-based character `column` (to the end of
@@ -1619,9 +1634,9 @@ public final class Editor {
             }
         }
         statusLineStart = nil
-        if let line = try document.line(at: cursor) {
-            status.line = line + 1
-            if let span = try cursorLine() {
+        if let span = try cursorLine() {
+            status.line = span.line + 1
+            do {
                 if let end = span.end, end - span.start <= longLineLimit {
                     // An ordinary line: counted as it is.
                     let snapshot = document.snapshot()
@@ -1643,8 +1658,16 @@ public final class Editor {
                     status.column = at.character + 1
                     if let anchor = maps[span.start]?.anchor, anchor.byte <= cursor { status.columnIsEstimate = true }
                     if let known = span.end, var map = maps[span.start] {
-                        if map.anchor == nil, known - map.exact[map.exact.count - 1].byte <= min(countReach, columnReach) {
-                            status.columnCount = try locate(start: span.start, end: known, .byte(known)).character
+                        if let total = map.total {
+                            status.columnCount = total
+                        } else if map.anchor == nil,
+                            known - map.exact[map.exact.count - 1].byte <= min(countReach, columnReach)
+                        {
+                            let total = try locate(start: span.start, end: known, .byte(known)).character
+                            status.columnCount = total
+                            // Remembered; and the next lookup continues from the cursor, not from the end.
+                            maps[span.start]?.total = total
+                            maps[span.start]?.hint = map.hint
                         } else {
                             map.measureToEnd = true
                             maps[span.start] = map

@@ -830,21 +830,24 @@ final class App {
 
     /// If the text area moved as a block, how far: rows up (positive) or down (negative).
     /// Then the terminal can scroll what it already shows and only the new rows are sent.
+    /// A couple of rows may differ besides (where a marking moved within the text, as
+    /// the underline of the hex view does): those are sent again after the scroll.
     private static func scrollShift(from old: [[UInt8]], to new: [[UInt8]], rows: Int) -> Int? {
         guard rows >= 4, old.count >= rows, new.count >= rows else { return nil }
         var changed = 0
         for i in 0..<rows where old[i] != new[i] { changed += 1 }
         guard changed > rows / 2 else { return nil }
-        for k in 1..<rows - 1 {
-            var up = true
-            var down = true
+        let allowed = min(2, rows / 4)
+        for k in 1..<rows - 1 where rows - k > allowed * 2 {
+            var up = 0
+            var down = 0
             for i in 0..<rows - k {
-                if up, new[i] != old[i + k] { up = false }
-                if down, new[i + k] != old[i] { down = false }
-                if !up, !down { break }
+                if up <= allowed, new[i] != old[i + k] { up += 1 }
+                if down <= allowed, new[i + k] != old[i] { down += 1 }
+                if up > allowed, down > allowed { break }
             }
-            if up { return k }
-            if down { return -k }
+            if up <= allowed { return k }
+            if down <= allowed { return -k }
         }
         return nil
     }
