@@ -233,6 +233,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         Overwriting bytes saves only those bytes. Inserting or deleting moves the rest of
         the file when saving; the message after a save tells how much was written.
+
+        MEM in the status bar: the file was read into memory and no longer depends on the
+        file on disk; undo survives every save. Files up to 10 MB are; on the command line
+        --memory-limit SIZE (64M) sets another limit, --memory reads any file, --no-memory none.
         """
 
     @objc func showKeys(_ sender: Any?) {

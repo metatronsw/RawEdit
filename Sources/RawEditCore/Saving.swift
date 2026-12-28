@@ -64,8 +64,16 @@ extension Document {
     /// program removed it or put a new file in its place. Saving in place would then
     /// write our changes into a file that holds something else.
     private var fileIsStillInPlace: Bool {
-        guard let path, let source = original as? FileSource else { return false }
-        guard let opened = source.file.identity() else { return true }
+        guard let path else { return false }
+        let opened: FileIdentity?
+        if let source = original as? FileSource {
+            opened = source.file.identity()
+        } else if let diskCopy {
+            opened = diskCopy.identity
+        } else {
+            return false
+        }
+        guard let opened else { return true }
         return FileIdentity.of(path: path) == opened
     }
 
@@ -81,8 +89,36 @@ extension Document {
     }
 
     public func savePlan(mode: SaveMode = .inPlace) -> SavePlan {
+        plan(mode: mode, whole: false)
+    }
+
+    /// A document in memory stays there when it is saved, and then nothing that undo
+    /// needs is lost. (Only a new document under `.never` moves to its file.)
+    private var staysInMemory: Bool { isInMemory && options.memory != .never }
+
+    /// With `whole` the file is not trusted to hold what was read from it.
+    private func plan(mode: SaveMode, whole: Bool) -> SavePlan {
         let total = count
-        guard path != nil, original is FileSource, fileIsStillInPlace else {
+        if isInMemory {
+            // Changed bytes alone can only be written into a file that still holds the rest.
+            guard !whole, diskCopy != nil, fileIsStillInPlace, !hasChangedOnDisk() else {
+                return SavePlan(strategy: .rewrite, bytesToWrite: total, keepsUndo: staysInMemory)
+            }
+            // Nothing is read from the file, so data may move in any direction.
+            let ops = saveOps()
+            let bytes = ops.moves.reduce(0) { $0 + $1.piece.length } + ops.writes.reduce(0) { $0 + $1.piece.length }
+            if ops.moves.isEmpty {
+                if ops.writes.isEmpty, total == original.count {
+                    return SavePlan(strategy: .nothing, bytesToWrite: 0, keepsUndo: true)
+                }
+                return SavePlan(strategy: .patchInPlace, bytesToWrite: bytes, keepsUndo: true)
+            }
+            if mode == .safeRewrite {
+                return SavePlan(strategy: .rewrite, bytesToWrite: total, keepsUndo: true)
+            }
+            return SavePlan(strategy: .shiftInPlace, bytesToWrite: bytes, keepsUndo: true)
+        }
+        guard path != nil, fileIsStillInPlace else {
             return SavePlan(strategy: .rewrite, bytesToWrite: total, keepsUndo: false)
         }
         let ops = saveOps()
@@ -116,14 +152,19 @@ extension Document {
         if !ignoringExternalChanges, hasChangedOnDisk() {
             throw RawEditError.fileChangedOnDisk(path: path)
         }
-        let plan = savePlan(mode: mode)
+        // In memory, "overwrite it" cannot patch: the file holds something else now.
+        let plan = plan(mode: mode, whole: isInMemory && ignoringExternalChanges)
         switch plan.strategy {
         case .nothing:
             savedDepth = undoStack.count
         case .rewrite:
             try rewrite(to: path, progress: progress)
         case .patchInPlace, .shiftInPlace:
-            try saveInPlace(path: path, plan: plan, progress: progress)
+            if isInMemory {
+                try saveMemoryInPlace(path: path, plan: plan, progress: progress)
+            } else {
+                try saveInPlace(path: path, plan: plan, progress: progress)
+            }
         }
         return plan
     }
@@ -138,6 +179,9 @@ extension Document {
         // Through a symbolic link the file it points to is replaced, not the link.
         let target = Document.destination(of: newPath)
         let temporary = target + ".rawedit-\(UUID().uuidString).tmp"
+        // Whatever can fail in memory happens before the disk is touched.
+        let content = staysInMemory ? try bytes(in: 0..<count) : nil
+        if content != nil { try keepOriginalBytesForUndo() }
         do {
             try snapshot().write(to: temporary, bufferSize: tuning.ioBufferSize, progress: progress)
             if let permissions = (try? manager.attributesOfItem(atPath: target))?[.posixPermissions] {
@@ -158,12 +202,129 @@ extension Document {
             try? manager.removeItem(atPath: temporary)
             throw error
         }
-        (original as? FileSource)?.file.unlock()
+        heldFile?.unlock()
+        if let content {
+            var lockFile: (any RandomAccessFile)?
+            if isLocked {
+                lockFile = try? openFile(path: newPath, mode: .read)
+                isLocked = lockFile?.tryLock() ?? false
+                if !isLocked { lockFile = nil }
+            }
+            path = newPath
+            continueInMemory(content, on: DiskCopy(identity: FileIdentity.of(path: newPath), lockFile: lockFile))
+            return
+        }
+        // Saving does not change where the content lives: a document that reads its
+        // file goes on reading it, whatever its size is now.
         let source = try FileSource(path: newPath)
         if isLocked { isLocked = source.file.tryLock() }
         lineIndexer.cancel()
         path = newPath
+        diskCopy = nil
         rebase(onto: source, index: NewlineIndex(source: source, shift: tuning.lineChunkShift), keepUndo: false)
+    }
+
+    // MARK: Saving a document that is in memory
+
+    /// Writes the changed bytes into the file, which must still hold what was read
+    /// from it (or last saved to it).
+    private func saveMemoryInPlace(path: String, plan: SavePlan, progress: ((Int, Int) -> Void)?) throws {
+        guard let copy = diskCopy else { throw RawEditError.noPath }
+        let content = try bytes(in: 0..<count)
+        let file = try openFile(path: path, mode: .readWrite)
+        // The stamp (size and time) can miss a change; writing a few bytes into a
+        // file that holds something else would leave a mixture of the two.
+        guard try holdsOriginal(file) else { throw RawEditError.fileChangedOnDisk(path: path) }
+        try keepOriginalBytesForUndo()
+
+        var done = 0
+        var doc = 0
+        for piece in table.pieces {
+            let end = doc + piece.length
+            // Original data that is still at its place is already in the file.
+            if piece.source != 0 || piece.offset != doc {
+                try content.withUnsafeBytes { bytes in
+                    var position = doc
+                    while position < end {
+                        let n = min(tuning.ioBufferSize, end - position)
+                        try file.write(at: position, from: UnsafeRawBufferPointer(rebasing: bytes[position..<position + n]))
+                        position += n
+                        done += n
+                        progress?(done, plan.bytesToWrite)
+                    }
+                }
+            }
+            doc = end
+        }
+        if content.count != original.count { try file.truncate(to: content.count) }
+        try file.sync()
+        continueInMemory(content, on: DiskCopy(identity: file.identity() ?? copy.identity, lockFile: copy.lockFile))
+    }
+
+    /// True if `file` is the file that was read into memory and still has that content.
+    private func holdsOriginal(_ file: any RandomAccessFile) throws -> Bool {
+        let total = original.count
+        guard try file.size() == total else { return false }
+        if let known = diskCopy?.identity, let now = file.identity(), now != known { return false }
+        let size = tuning.ioBufferSize
+        let fromFile = UnsafeMutableRawBufferPointer.allocate(byteCount: size, alignment: 1)
+        let fromMemory = UnsafeMutableRawBufferPointer.allocate(byteCount: size, alignment: 1)
+        defer {
+            fromFile.deallocate()
+            fromMemory.deallocate()
+        }
+        var position = 0
+        while position < total {
+            let n = min(size, total - position)
+            do {
+                try file.read(at: position, into: UnsafeMutableRawBufferPointer(rebasing: fromFile[0..<n]))
+            } catch RawEditError.unexpectedEndOfFile {
+                return false
+            }
+            try original.read(position..<position + n, into: UnsafeMutableRawBufferPointer(rebasing: fromMemory[0..<n]))
+            if memcmp(fromFile.baseAddress!, fromMemory.baseAddress!, n) != 0 { return false }
+            position += n
+        }
+        return true
+    }
+
+    /// Undo and redo records point at parts of `original`, which a save replaces by
+    /// the saved content. Copies those parts (each once) into the add buffer and
+    /// points the records there.
+    private func keepOriginalBytesForUndo() throws {
+        var ranges: [Range<Int>] = []
+        for group in undoStack + redoStack {
+            for record in group {
+                for piece in record.removed where piece.source == 0 && piece.length > 0 {
+                    ranges.append(piece.sourceRange)
+                }
+            }
+        }
+        guard !ranges.isEmpty else { return }
+        ranges.sort { $0.lowerBound < $1.lowerBound }
+        var merged: [Range<Int>] = []
+        for range in ranges {
+            if let last = merged.last, range.lowerBound <= last.upperBound {
+                merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+            } else {
+                merged.append(range)
+            }
+        }
+        var saved: [(range: Range<Int>, addOffset: Int)] = []
+        for range in merged {
+            saved.append((range, addPiece(try original.bytes(in: range)).offset))
+        }
+        redirectUndo(toSavedBytes: saved)
+    }
+
+    /// After a save: goes on from `content`, which is what the file holds now.
+    /// The table shrinks to one piece again and the undo history stays.
+    private func continueInMemory(_ content: [UInt8], on copy: DiskCopy) {
+        let source = MemorySource(content)
+        lineIndexer.cancel()
+        rebase(onto: source, index: NewlineIndex(source: source, shift: tuning.lineChunkShift), keepUndo: true)
+        diskCopy = copy
+        _ = try? lineIndexer.run()
     }
 
     private func saveInPlace(path: String, plan: SavePlan, progress: ((Int, Int) -> Void)?) throws {

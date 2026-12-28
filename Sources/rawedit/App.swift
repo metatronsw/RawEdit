@@ -344,6 +344,7 @@ final class App {
         left += "  " + (info.mode == .hex ? "HEX" : "TEXT") + " " + (info.overwrite ? "OVR" : "INS")
         left += " " + info.encoding.displayName
         if info.mode == .text { left += " wrap:" + info.wrap.rawValue }
+        if info.isInMemory { left += " MEM" }
         if info.isLocked { left += " LOCKED" }
         if info.isSelecting { left += " SELECT" }
 
@@ -412,6 +413,10 @@ final class App {
         "",
         "  Overwriting bytes saves only those bytes. Inserting or deleting moves the",
         "  rest of the file when saving; the save message tells how much was written.",
+        "",
+        "  MEM in the status line: the file was read into memory; undo survives every save.",
+        "  Files up to 10 MB are; --memory-limit SIZE (64M) sets another limit, --memory",
+        "  reads a file of any size, --no-memory none.",
         "",
         "  Press any key to return.",
     ]

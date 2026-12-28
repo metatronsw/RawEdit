@@ -148,6 +148,8 @@ public final class Session {
         public var encoding: TextEncoding
         public var wrap: WrapMode
         public var isLocked: Bool
+        /// The content is held in memory; the file on disk is not read any more.
+        public var isInMemory: Bool
         public var isSelecting: Bool
         /// Nil if it could not be worked out (a read error).
         public var position: Editor.Status?
@@ -416,10 +418,15 @@ public final class Session {
     /// Returns true if what is shown changed.
     public func tick() -> Bool {
         guard document.path != nil, document.hasChangedOnDisk() else { return false }
-        if document.isModified {
+        // Nothing to reload when the file is gone; what is open stays as it is.
+        let removed = document.sizeOnDisk() == nil
+        if document.isModified || removed {
             guard !warnedAboutExternalChange else { return false }
             warnedAboutExternalChange = true
-            message = "Warning: another program changed this file on disk"
+            message =
+                removed
+                ? "Warning: this file was removed from disk (saving writes it again)"
+                : "Warning: another program changed this file on disk"
             return true
         }
         guard case .none = interaction else { return false }
@@ -436,6 +443,7 @@ public final class Session {
             try document.reloadFromDisk(assumeAppendOnly: appended)
             if wasAtEnd { try editor.goTo(offset: document.count) } else { try editor.reveal() }
             message = appended ? "File grew on disk: reloaded" : "File changed on disk: reloaded"
+            warnedAboutExternalChange = false
             rememberTail()
             startIndexer()
         } catch {
@@ -936,7 +944,8 @@ public final class Session {
         StatusInfo(
             fileName: document.path.map { ($0 as NSString).lastPathComponent },
             isModified: document.isModified, size: document.count, mode: editor.mode, overwrite: editor.overwrite,
-            encoding: editor.encoding, wrap: editor.wrap, isLocked: document.isLocked, isSelecting: isSelecting,
+            encoding: editor.encoding, wrap: editor.wrap, isLocked: document.isLocked,
+            isInMemory: document.isInMemory, isSelecting: isSelecting,
             position: try? editor.status())
     }
 }

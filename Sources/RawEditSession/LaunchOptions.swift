@@ -11,6 +11,10 @@ public struct LaunchOptions {
     public var lineNumbers = true
     public var lock = false
     public var saveMode = SaveMode.inPlace
+    /// Whether the file is read into memory: by its size, always, or never.
+    public var memory = Document.Options.Memory.automatic
+    /// The largest file, in bytes, that is read into memory when its size decides.
+    public var memoryLimit = Document.defaultMemoryLimit
     public var encoding = TextEncoding.utf8
     public var wrap = WrapMode.word
     public var wrapColumn: Int?
@@ -38,6 +42,14 @@ public struct LaunchOptions {
           --lock             hold an exclusive lock on the file while it is open
           --safe-save        saves that must move data write a new copy instead of
                              shifting it inside the file (needs free disk space)
+          --memory           read the whole file into memory, whatever its size
+          --no-memory        never read the whole file into memory
+          --memory-limit SIZE
+                             read files up to SIZE into memory (default 10M).
+                             SIZE is in bytes, or with K, M or G: 64M; 0 means
+                             --no-memory. MEM in the status line marks a file
+                             that is in memory. Of these three options the
+                             last one given counts.
           --encoding NAME    utf8 (default), latin1, latin2, windows1250, windows1252
           --wrap MODE        word (default), character, none
           --wrap-column N    wrap at column N instead of the window edge
@@ -71,6 +83,17 @@ public struct LaunchOptions {
             case "--no-line-numbers": options.lineNumbers = false
             case "--lock": options.lock = true
             case "--safe-save": options.saveMode = .safeRewrite
+            // Each of these three says all there is to say about memory: the last one counts.
+            case "--memory": options.memory = .always
+            case "--no-memory": options.memory = .never
+            case "--memory-limit":
+                let text = value()
+                guard !missing else { return .failure("\(argument) needs a value") }
+                guard let size = byteSize(text) else {
+                    return .failure("--memory-limit needs a size in bytes, or with K, M or G (as in 64M), not \(text)")
+                }
+                options.memory = size == 0 ? .never : .automatic
+                if size > 0 { options.memoryLimit = size }
             case "--encoding":
                 let name = value()
                 guard !missing else { return .failure("\(argument) needs a value") }
@@ -105,16 +128,40 @@ public struct LaunchOptions {
         return .run(options)
     }
 
+    /// A size as typed for an option: a number of bytes, or one followed by K, M or G
+    /// (times 1024, 1024², 1024³; in either case, "KB" and "KiB" mean the same as "K").
+    /// Fractions are allowed with a unit ("1.5G"). Nil if it is not a size.
+    public static func byteSize(_ text: String) -> Int? {
+        var digits = text.trimmingCharacters(in: .whitespaces).lowercased()
+        var factor = 1.0
+        for (unit, power) in [("k", 1.0), ("m", 2.0), ("g", 3.0)] {
+            for suffix in [unit + "ib", unit + "b", unit] where digits.hasSuffix(suffix) && factor == 1 {
+                digits.removeLast(suffix.count)
+                factor = pow(1024, power)
+            }
+        }
+        // Only plain digits, with one point at most: no sign, no exponent, no "inf".
+        let parts = digits.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count <= (factor == 1 ? 1 : 2),
+            parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy { ("0"..."9").contains($0) } }),
+            let number = Double(digits)
+        else { return nil }
+        let bytes = number * factor
+        guard bytes < 0x1p62 else { return nil }
+        return Int(bytes)
+    }
+
     /// Opens `path` (an existing file, or a new one that is created on its first
     /// save; nil for an unnamed document) with these options.
     public func makeSession(path: String?) throws -> Session {
         let document: Document
+        let how = Document.Options(lock: lock, memory: memory, memoryLimit: memoryLimit)
         if let path, FileManager.default.fileExists(atPath: path) {
-            document = try Document(path: path, options: .init(lock: lock))
+            document = try Document(path: path, options: how)
         } else if let path {
-            document = Document(newFileAt: path)
+            document = Document(newFileAt: path, options: how)
         } else {
-            document = Document()
+            document = Document(options: how)
         }
         let editor = Editor(document: document)
         editor.encoding = encoding

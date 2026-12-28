@@ -180,6 +180,46 @@ Rétegek, lefelé függnek:
 - **Ctrl-H** vált szöveg és hex között (F4 is). Ha a terminál Backspace-e maga
   Ctrl-H-t küld (`VERASE`), ott az a bájt törlés marad.
 
+## Memória mód (2026-12-28)
+
+A legfeljebb 10 MB-os fájl (`Document.defaultMemoryLimit`, az `Options.memoryLimit`
+alapértéke; ez az egyetlen hely) megnyitáskor egyszer beolvasódik, és a 0. forrás
+`MemorySource` lesz. Nincs második pufferszerkezet: a darabtábla ugyanaz.
+`--memory` mindig, `--no-memory` soha (`Options.memory`), `--memory-limit SIZE` a
+határt állítja (bájt, vagy `K`, `M`, `G` utótaggal 1024-es szorzó; a `0` ugyanaz,
+mint a `--no-memory`). A három kapcsoló közül a parancssorban utolsó számít.
+Lekérdezés: `Document.isInMemory`; az állapotsorban `MEM` (mindkét felületen).
+
+- **A mód megnyitáskor és újratöltéskor dől el** (akkor az aktuális méret szerint).
+  Mentés nem vált módot: a határ fölé nőtt dokumentum memóriában marad, a fájlból
+  olvasó dokumentum fájl marad akkor is, ha kicsire zsugorodott. Az új (fájl
+  nélküli) dokumentum memóriában van és mentés után is ott marad; `--no-memory`
+  mellett az első mentés után a fájljából olvas, mint eddig.
+- **A fájl bezárul** beolvasás után; csak `--lock` mellett marad nyitva
+  (`DiskCopy.lockFile`), a zár kedvéért. A fájl azonosítóját (`FileIdentity`)
+  megjegyzi, ezzel működik tovább a „kicserélték / törölték” védelem.
+- **A sorindex megnyitáskor azonnal teljes** (a főszálon fut le; 10 MB-on debug
+  buildben is kb. 50 ms), így nincs ideiglenes sorhatár és becsült sorszám.
+- **Mentés** (`Saving.swift`, `saveMemoryInPlace`): helyben csak a megváltozott
+  darabokat írja; mivel semmit nem olvas a fájlból, az adat bármerre mozoghat (a
+  fájl módban `.rewrite`-ot kívánó átrendezés itt `.shiftInPlace`). Előtte
+  **bájtról bájtra összeveti a fájlt** a memóriában lévő eredetivel
+  (`holdsOriginal`), mert a méret + idő bélyeg nem vesz észre minden változást, és
+  a foltozás idegen tartalomba keveréket hagyna; eltérésnél `fileChangedOnDisk`.
+  Ha a fájl megváltozott vagy eltűnt, illetve a felhasználó a „felülírás”-t
+  választja, a teljes tartalom megy ki új fájlba (`.rewrite`).
+- **A visszavonás minden mentést túlél** (`keepsUndo` mindig igaz): mentés után a
+  tartalom egy új `MemorySource` lesz (a tábla egy darabra esik össze), a
+  visszavonási rekordok által hivatkozott régi eredeti részek pedig egyszer
+  átmásolódnak a hozzáadott pufferbe (`keepOriginalBytesForUndo`).
+- **Külső változás**: a figyelés a `FileStamp` alapján ugyanaz. A bélyeg a
+  beolvasás *előtti*, hogy az olvasás közbeni változás később feltűnjön. Ha a fájl
+  eltűnt, a `tick()` egyszer figyelmeztet, és nem próbál újratölteni (ez fájl
+  módban is így van mostantól).
+- A tesztek a `Tests/RawEditCoreTests/MemoryTests.swift`-ben vannak; a régi
+  magtesztek `onDisk` (`memory: .never`) beállítással nyitnak, mert a fájlból
+  olvasást próbálják.
+
 ## Billentyűk és kapcsolók
 
 A teljes lista a `README.md`-ben és az F1 súgóban (`App.help`) van; **ha billentyű
