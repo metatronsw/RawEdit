@@ -49,37 +49,37 @@ A mostani helyzet (`Saving.swift`): a `saveInPlace` védelem nélkül ír. Félb
 ### Terv
 
 1. Napló a magban (`RawEditCore`)
-   - [ ] Formátum: fejléc (verzió, a fájl azonosítója, mérete, módosítási ideje),
+   - [x] Formátum: fejléc (verzió, a fájl azonosítója, mérete, módosítási ideje),
      utána hozzáfűzött bejegyzések hosszal és ellenőrző összeggel, hogy a csonka
      vég felismerhető és eldobható legyen.
-   - [ ] Bejegyzések a `Document` szerkesztőfüggvényeiből: `replace`, `insert`,
+   - [x] Bejegyzések a `Document` szerkesztőfüggvényeiből: `replace`, `insert`,
      `delete`, `overwrite`, `replace(ranges:)`, `undo`, `redo`, a csoportosítás
      határai.
-   - [ ] A napló az első szerkesztéskor jön létre (megnyitás és nézegetés nem hagy
+   - [x] A napló az első szerkesztéskor jön létre (megnyitás és nézegetés nem hagy
      fájlt), sikeres mentés és tiszta bezárás után törlődik.
-   - [ ] Visszajátszás megnyitáskor: az eredeti fájl + a napló = a szerkesztett
+   - [x] Visszajátszás megnyitáskor: az eredeti fájl + a napló = a szerkesztett
      állapot, a visszavonási előzményekkel együtt.
 2. Vezérlés (`RawEditSession`) és felületek
-   - [ ] Megnyitáskor, ha van napló: visszaállítás / eldobás / mégse. Ha a fájl
+   - [x] Megnyitáskor, ha van napló: visszaállítás / eldobás / mégse. Ha a fájl
      közben megváltozott (más azonosító, méret vagy idő), a napló nem játszható
      rá: ezt közölni kell.
-   - [ ] Időzített ürítés (`tick()`), állapotsor-jelzés, ha a napló nem írható.
-   - [ ] `--no-journal` kapcsoló, Mac menüpont; README, F1 súgó és
+   - [x] Időzített ürítés (`tick()`), állapotsor-jelzés, ha a napló nem írható.
+   - [x] `--no-journal` kapcsoló, Mac menüpont; README, F1 súgó és
      `LaunchOptions.usage` frissítése.
 3. Védett helyben mentés
-   - [ ] Mentés előtt a napló ürítése, majd „mentés elkezdve" bejegyzés.
-   - [ ] `patchInPlace`: az írások megismételhetők, helyreállításkor a napló
+   - [x] Mentés előtt a napló ürítése, majd „mentés elkezdve" bejegyzés.
+   - [x] `patchInPlace`: az írások megismételhetők, helyreállításkor a napló
      alapján újra lefutnak.
-   - [ ] `shiftInPlace`: a mentés alatt a haladás és az éppen mozgatott darab is
+   - [x] `shiftInPlace`: a mentés alatt a haladás és az éppen mozgatott darab is
      a naplóba kerül (két váltott hely, hogy egy csonka írás ne vigye el a
      haladást); a fájl ürítése megelőzi a hely újrahasználatát.
-   - [ ] Megnyitáskor „mentés elkezdve" bejegyzésnél a mentés befejezése,
+   - [x] Megnyitáskor „mentés elkezdve" bejegyzésnél a mentés befejezése,
      folyamatjelzéssel.
 4. Tesztek és mérés
-   - [ ] Véletlenszerű szerkesztések: a visszajátszott állapot bájtra egyezik.
-   - [ ] A mentés megszakítása minden írási lépésnél, utána helyreállítás és
+   - [x] Véletlenszerű szerkesztések: a visszajátszott állapot bájtra egyezik.
+   - [x] A mentés megszakítása minden írási lépésnél, utána helyreállítás és
      bájtonkénti összevetés.
-   - [ ] Mérés: gépelés késleltetése naplóval, a mentés lassulása.
+   - [x] Mérés: gépelés késleltetése naplóval, a mentés lassulása.
 
 ### Még eldöntendő
 

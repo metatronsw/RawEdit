@@ -375,6 +375,7 @@ final class App {
         if info.mode == .text { left += " wrap:" + info.wrap.rawValue }
         if info.isInMemory { left += " MEM" }
         if info.isLocked { left += " LOCKED" }
+        if info.journalProblem != nil { left += " NO-JOURNAL" }
         if info.isSelecting { left += " SELECT" }
 
         // The right side is built from parts so that the clickable ones know their columns.
@@ -448,6 +449,12 @@ final class App {
         "  MEM in the status line: the file was read into memory; undo survives every save.",
         "  Files up to 10 MB are; --memory-limit SIZE (64M) sets another limit, --memory",
         "  reads a file of any size, --no-memory none.",
+        "",
+        "  Edit journal: every edit is written at once to NAME.rawedit-journal beside the file.",
+        "  After a crash the unsaved edits can be brought back when the file is opened again,",
+        "  and a save that was interrupted is finished. Saving and closing remove the journal.",
+        "  NO-JOURNAL in the status line: it cannot be written, edits are not protected.",
+        "  Start with --no-journal to work without one.",
         "",
         "  Press any key to return.",
     ]

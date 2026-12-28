@@ -58,8 +58,10 @@ func randomStep(_ doc: Document, _ model: inout [UInt8], _ rng: inout SplitMix, 
 
         var model = initial
         var twinModel = initial
+        // The count is drawn before the generator is copied, so both make the same steps.
+        let steps = Int.random(in: 1...40, using: &rng)
         var twinRNG = rng
-        for _ in 0..<Int.random(in: 1...40, using: &rng) {
+        for _ in 0..<steps {
             _ = try randomStep(doc, &model, &rng)
             _ = try randomStep(twin, &twinModel, &twinRNG)
         }
@@ -453,10 +455,22 @@ func crashEverywhere(
 
 /// Puts `bytes` back into the file at `path` without making it another file.
 func putBack(_ bytes: [UInt8], _ path: String) throws {
+    var before = stat()
+    let known = stat(path, &before) == 0
     let handle = FileHandle(forWritingAtPath: path)!
     try handle.truncate(atOffset: 0)
     try handle.write(contentsOf: Data(bytes))
     try handle.close()
+    // A journal of edits only fits a file with the time it had then.
+    // (Set from the raw time: a Date would round the nanoseconds.)
+    if known {
+        #if canImport(Darwin)
+        var times = [before.st_atimespec, before.st_mtimespec]
+        #else
+        var times = [before.st_atim, before.st_mtim]
+        #endif
+        #expect(utimensat(AT_FDCWD, path, &times, 0) == 0)
+    }
 }
 
 @Test func anInterruptedSaveIsFinishedFromTheJournal() throws {
@@ -476,7 +490,8 @@ func putBack(_ bytes: [UInt8], _ path: String) throws {
     for inMemory in [false, true] {
         for (name, edit) in edits {
             let points = try crashEverywhere(initial, inMemory: inMemory, edit)
-            #expect(points > 2, "\(name): the save should have been interrupted a few times at least")
+            // A save that only cuts the file has two points: the announcement and the truncation.
+            #expect(points >= 2, "\(name): the save should have been interrupted a few times at least")
         }
     }
     // Data that changes places can only be saved in place from memory.

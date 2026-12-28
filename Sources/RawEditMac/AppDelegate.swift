@@ -168,6 +168,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Quitting
 
+    /// An orderly end needs no journals (those of undecided or interrupted work stay).
+    func applicationWillTerminate(_ notification: Notification) {
+        for controller in controllers { controller.session.document.closeJournal() }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let unsaved = controllers.first(where: { $0.session.document.isModified }) else { return .terminateNow }
         // Each window with changes asks in turn; the first "cancel" keeps the app open.
@@ -252,6 +257,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MEM in the status bar: the file was read into memory and no longer depends on the
         file on disk; undo survives every save. Files up to 10 MB are; on the command line
         --memory-limit SIZE (64M) sets another limit, --memory reads any file, --no-memory none.
+
+        Edit journal (Options menu): every edit is written at once to NAME.rawedit-journal
+        beside the file. After a crash the unsaved edits can be brought back when the file is
+        opened again, and a save that was interrupted is finished. Saving and closing remove
+        the journal. NO-JOURNAL in the status bar: it cannot be written, edits are not protected.
         """
 
     @objc func showKeys(_ sender: Any?) {
@@ -370,6 +380,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         option(add(options, "Largest File Read into Memory…", #selector(Window.chooseMemoryLimit(_:))), "--memory-limit")
         options.addItem(.separator())
         option(add(options, "Syntax Colours", #selector(Window.toggleSyntaxColours(_:))), "--no-color")
+        options.addItem(.separator())
+        option(add(options, "Edit Journal (Recover After a Crash)", #selector(Window.toggleJournal(_:))), "--no-journal")
 
         let view = menu("View")
         add(view, "Switch Between Hex and Text Column", #selector(Window.switchHexColumn(_:)))

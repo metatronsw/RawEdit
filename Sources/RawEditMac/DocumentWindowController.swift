@@ -447,6 +447,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
     @objc func toggleMemoryNever(_ sender: Any?) { perform(.toggleMemoryNever) }
     @objc func chooseMemoryLimit(_ sender: Any?) { perform(.memoryLimit) }
     @objc func toggleSyntaxColours(_ sender: Any?) { perform(.toggleSyntaxColours) }
+    @objc func toggleJournal(_ sender: Any?) { perform(.toggleJournal) }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
@@ -475,6 +476,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
             item.state = session.document.options.memory == .automatic ? .on : .off
             item.title = "Largest File Read into Memory (\(LaunchOptions.sizeText(session.document.options.memoryLimit)))…"
         case #selector(toggleSyntaxColours(_:)): item.state = editor.usesSyntaxColours ? .on : .off
+        case #selector(toggleJournal(_:)): item.state = session.document.isJournaling ? .on : .off
         case #selector(goToLine(_:)), #selector(goToColumn(_:)): return editor.mode == .text
         default: break
         }
