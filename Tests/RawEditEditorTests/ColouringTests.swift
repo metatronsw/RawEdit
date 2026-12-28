@@ -93,6 +93,84 @@ func sampleXML(_ size: Int, _ rng: inout SplitMix) -> String {
     return out + "</root>\n"
 }
 
+/// Random configuration file of about `size` bytes: lines of the kinds the general scanner tells apart.
+func sampleConf(_ size: Int, _ rng: inout SplitMix) -> String {
+    let values = [
+        "\"quoted # text\"", "'single'", "30s", "10M", "0644", "1.2.3", "50%", "0xFF", "-5", "true", "No", "off", "null", "#ffcc00", "#fff",
+        "$HOME/${APP}/x", "http://example.com:8080/a?b=1", "it's", "plain", "árvíztűrő", "[1, 2]", "{a = 1}", "a;b;c", "on-failure",
+        "#12345", "127.0.0.1", "2026-12-28", "a#b", "\"open",
+    ]
+    var out = ""
+    while out.utf8.count < size {
+        let pad = String(repeating: " ", count: [0, 0, 0, 2, 4, 8].randomElement(using: &rng)!)
+        let word = words.randomElement(using: &rng)!
+        func some(_ count: ClosedRange<Int>) -> String {
+            (0..<Int.random(in: count, using: &rng)).map { _ in values.randomElement(using: &rng)! }.joined(separator: " ")
+        }
+        switch Int.random(in: 0..<16, using: &rng) {
+        case 0: out += pad + "# megjegyzés: " + some(0...3)
+        case 1: out += pad + "; " + word
+        case 2: out += "[" + word + (Bool.random(using: &rng) ? " \"sub\"" : "") + "]"
+        case 3: out += "[[" + word + "." + word + "]]  # " + word
+        case 4: out += pad + "<" + word + " *:80 " + some(0...1) + ">"
+        case 5: out += pad + "</" + word + ">"
+        case 6, 7: out += pad + word + (Bool.random(using: &rng) ? " = " : "=") + some(0...3)
+        case 8: out += pad + word + ": " + some(0...2)
+        case 9: out += pad + word + ":"
+        case 10: out += pad + "- " + word + ": " + some(1...2)
+        case 11: out += pad + "- " + some(1...2) + " # " + word
+        case 12: out += pad + "Directive" + word + " " + some(1...3) + " # tail"
+        case 13: out += "/dev/sda1 /" + word + " ext4 defaults,noatime 0 1"
+        case 14: out += "*/5 * * * * root /usr/bin/" + word + " " + some(0...2)
+        default: out += pad + some(0...2)
+        }
+        out += Int.random(in: 0..<12, using: &rng) == 0 ? "\n\n" : "\n"
+    }
+    return out
+}
+
+/// Random shell script of about `size` bytes. `overLines`: also what goes on over lines (strings,
+/// here-documents, lines ending in a backslash), which a scan begun in the middle cannot know about.
+func sampleShell(_ size: Int, _ rng: inout SplitMix, overLines: Bool) -> String {
+    let arguments = [
+        "\"text $name ${v:-x} $(basename \"$f\" .txt) `date`\"", "'single $x # no'", "$'a\\tb'", "$1", "$@", "${#list}", "${v#pre}", "a#b",
+        "42", "-n", "$((i + 1 << 2))", "x{1,2}y", "árvíztűrő", "> out.txt", "2>&1", "< in.txt", "<<< \"here\"", "<(sort a)", "c\\#d", "in", "fi",
+        "$(ls -l | wc -l)", "`pwd`", "*.txt", "1 << 2",
+    ]
+    var out = "#!/bin/sh\n"
+    while out.utf8.count < size {
+        let pad = String(repeating: " ", count: [0, 0, 4, 8].randomElement(using: &rng)!)
+        let word = words.randomElement(using: &rng)!
+        func some(_ count: ClosedRange<Int>) -> String {
+            (0..<Int.random(in: count, using: &rng)).map { _ in arguments.randomElement(using: &rng)! }.joined(separator: " ")
+        }
+        switch Int.random(in: 0..<(overLines ? 20 : 16), using: &rng) {
+        case 0: out += pad + "# megjegyzés " + some(0...2)
+        case 1: out += pad + "NAME_" + word + "=" + some(1...1) + " N=3 cmd " + some(0...2) + " # tail"
+        case 2: out += pad + "if [ -f \"$" + word + "\" ]; then echo " + some(0...2) + "; elif ! test -d y; then exit 1; else :; fi"
+        case 3: out += pad + "for i in " + some(1...3) + "; do echo $i; done"
+        case 4: out += pad + "case $(uname -s) in"
+        case 5: out += pad + "  Linux|" + word + ") echo in " + some(0...1) + " ;;"
+        case 6: out += pad + "esac"
+        case 7: out += word + "() {"
+        case 8: out += pad + "}"
+        case 9: out += pad + "function f_" + word + " { local a=1; return 0; }"
+        case 10: out += pad + "while read -r line; do x=$((x + 1)); done < file | sort && echo ok || echo no &"
+        case 11: out += pad + "(( i++ )); [[ $a == " + word + " ]] && { echo yes; }"
+        case 12: out += pad + "echo " + some(1...4)
+        case 13: out += pad + "x=$(cmd " + some(0...2) + ")"
+        case 14: out += pad + "select o in a b; do break; done; time sleep 1"
+        case 15: out += pad + word + " " + some(0...3) + " | " + word + " " + some(0...2)
+        case 16: out += pad + "cat <<EOF | tr a b\nbody $name ${v} $(no) # 'q'\n EOF\nEOF"
+        case 17: out += pad + "cat <<-'END' <<OTHER\n\traw $name\n\tEND\nsecond $" + word + "\nOTHER"
+        case 18: out += pad + "text=\"első sor\n# not a comment $" + word + " $(echo \"in\nside\")\nif then\" 'single\nover lines'"
+        default: out += pad + "echo " + some(1...2) + " \\\n    if " + some(1...2)
+        }
+        out += Int.random(in: 0..<12, using: &rng) == 0 ? "\n\n" : "\n"
+    }
+    return out
+}
+
 // MARK: Reference
 
 /// The token class of every byte of the document, from one scan of all of it.
@@ -193,6 +271,33 @@ func prefetchAll(_ editor: Editor) throws {
     #expect(xml.language == nil)
     #expect(try classRow(xml, 0).isEmpty)
 
+    // Configuration files and shell scripts: by extension, by name, by the `#!` line (which comes first).
+    let conf = makeEditor("# note\n[Unit]\nAfter = network.target # why\nPort 22\n", columns: 60)
+    conf.chooseLanguage(forPath: "/etc/systemd/system/app.service")
+    #expect(conf.language == .conf)
+    #expect(try classRow(conf, 0) == "cccccc")
+    #expect(try classRow(conf, 1) == "otttto")
+    #expect(try classRow(conf, 2) == "ppppp.o................ccccc")
+    #expect(try classRow(conf, 3) == "kkkk.nn")
+    conf.chooseLanguage(forPath: "/etc/fstab")
+    #expect(conf.language == .conf)
+    let shell = makeEditor("#!/usr/bin/env bash\nif true; then echo \"$x\"; fi # end\n", columns: 60)
+    for path in [nil, "/tmp/run", "/tmp/notes.txt", "/tmp/data.json", "/etc/fstab"] {
+        shell.chooseLanguage(forPath: path)
+        #expect(shell.language == .shell, "\(path ?? "no path")")
+    }
+    #expect(try classRow(shell, 0) == String(repeating: "c", count: 19))
+    #expect(try classRow(shell, 1) == "kk.ffffo.kkkk.ffff.sppso.kk.ccccc")
+    // A `#!` line that names something else leaves it to the name.
+    let node = makeEditor("#!/usr/bin/env node\n{}\n", columns: 60)
+    node.chooseLanguage(forPath: "/tmp/run")
+    #expect(node.language == nil)
+    node.chooseLanguage(forPath: "/tmp/run.sh")
+    #expect(node.language == .shell)
+    node.usesSyntaxColours = false
+    node.chooseLanguage(forPath: "/tmp/run.sh")
+    #expect(node.language == nil)
+
     // A cell is no bigger for it.
     #expect(MemoryLayout<Cell>.size == 6 && MemoryLayout<CellStyle>.size == 2)
     for token in TokenClass.allCases { #expect(CellStyle(token: token).token == token) }
@@ -209,6 +314,8 @@ func prefetchAll(_ editor: Editor) throws {
     for (language, text) in [
         (CodeLanguageKind.json, sampleJSON(400_000, &rng, pretty: true)), (.xml, sampleXML(400_000, &rng)),
         (.css, css), (.html, html),
+        // Every line of these begins in the starting state (the shell sample has nothing that goes on over lines).
+        (.conf, sampleConf(300_000, &rng)), (.shell, sampleShell(300_000, &rng, overLines: false)),
     ] {
         let editor = makeEditor(text, columns: 90, rows: 24)
         editor.language = language
@@ -250,9 +357,18 @@ func prefetchAll(_ editor: Editor) throws {
         "<", ">", "<!--", "-->", "\"", "'", "=", "&", ";", "<![CDATA[", "]]>", "/", "a", " ", "\n", "<script>", "</script>",
         "<style>", "</style>", "{", "&amp;", "<b c=\"d\">",
     ]
+    // The configuration scanner keeps nothing between lines, so it is begun in the middle as well. A shell
+    // script is scanned from the start (a line start inside a string or a here-document would not do).
+    let confPieces = ["#", ";", "=", ":", ": ", " ", "\n", "\"", "'", "[", "]", "- ", "<", ">", "$", "{", "}", "x", "1", "true", "é", "#fff", ","]
+    let shellPieces = [
+        "\"", "'", "`", "$(", ")", "$", "{", "}", "#", " ", "\n", "\\", "<<EOF\n", "EOF\n", "<<-'E'\n", "((", "))", ";", "if ", "=", "x", "1", "é",
+        "|", "in ", "$((", "${",
+    ]
     for (language, text, pieces, lead) in [
         (CodeLanguageKind.json, sampleJSON(60_000, &rng, pretty: true), jsonPieces, 4096),
         (.xml, sampleXML(60_000, &rng), xmlPieces, 1 << 30),
+        (.conf, sampleConf(60_000, &rng), confPieces, 4096),
+        (.shell, sampleShell(60_000, &rng, overLines: true), shellPieces, 1 << 30),
     ] {
         let editor = makeEditor(text, columns: 70, rows: 16)
         editor.language = language

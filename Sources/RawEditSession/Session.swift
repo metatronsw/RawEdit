@@ -450,6 +450,8 @@ public final class Session {
             }
             try document.reloadFromDisk(assumeAppendOnly: appended)
             if wasAtEnd { try editor.goTo(offset: document.count) } else { try editor.reveal() }
+            // What was reloaded may begin with another `#!` line.
+            editor.chooseLanguage(forPath: document.path)
             message = appended ? "File grew on disk: reloaded" : "File changed on disk: reloaded"
             warnedAboutExternalChange = false
             rememberTail()
@@ -945,6 +947,8 @@ public final class Session {
             case .rewrite: message = "Saved: wrote a new copy (\(humanSize(plan.bytesToWrite)))"
             }
             if !plan.keepsUndo { message += " (undo history cleared)" }
+            // A `#!` line typed since the file was opened counts from now on.
+            editor.chooseLanguage(forPath: document.path)
             warnedAboutExternalChange = false
             rememberTail()
             startIndexer()
@@ -958,6 +962,7 @@ public final class Session {
                 if answer == "r" {
                     do {
                         try document.reloadFromDisk()
+                        editor.chooseLanguage(forPath: document.path)
                         try editor.reveal()
                         rememberTail()
                         startIndexer()

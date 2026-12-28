@@ -133,7 +133,10 @@ until then the total reads `?` and a position that is only estimated is marked
 ### Syntax colours
 
 The text view colours JSON, XML (also SVG, plist, XSD, XSLT, RSS, Atom, XHTML),
-HTML and CSS, chosen by the file's extension; `--no-color` switches this off.
+HTML, CSS, shell scripts and configuration files (INI, systemd units, YAML,
+TOML, `key = value` files, fstab, ssh_config and the like), chosen by the
+file's extension, its name (`.bashrc`, `fstab`) or its `#!` line; `--no-color`
+switches this off.
 Only what is on screen is scanned, so the size of the file does not matter. In
 the middle of a big file the scan starts a little before the view, which can
 miss a comment or a string that began very far back. JavaScript, Swift and

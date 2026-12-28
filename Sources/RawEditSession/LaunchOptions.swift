@@ -57,8 +57,10 @@ public struct LaunchOptions {
           --wrap-column N    wrap at column N instead of the window edge
           --buffer N         keep N screens of text ready before and after the
                              visible part (default 3)
-          --no-color         no syntax colours (otherwise by file extension: JSON,
-                             XML, HTML, CSS; JavaScript, Swift, Markdown up to 256 KB)
+          --no-color         no syntax colours (otherwise by file extension, name
+                             or #! line: JSON, XML, HTML, CSS, shell scripts,
+                             configuration files; JavaScript, Swift, Markdown up
+                             to 256 KB)
           --help
 
         """

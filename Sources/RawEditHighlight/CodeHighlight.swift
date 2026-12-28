@@ -273,12 +273,14 @@ struct WordSet: ExpressibleByArrayLiteral, Sendable {
 /// Markdown-kerítés). Új nyelv felvétele: egy új eset, a kiterjesztései és az elemzője.
 public enum CodeLanguageKind: CodeLanguage, CaseIterable, Sendable {
     case json, css, javaScript, jsx, swift, html, xml, markdown
+    /// RawEdit: languages of its own (configuration files, shell scripts).
+    case conf, shell
 
     /// RawEdit: the language's scanner reports places to take a scan up again (`CodeScanner.restarts`), so a
     /// part of a file can be scanned without what comes before it. The others only work from the start of the file.
     public var isRestartable: Bool {
         switch self {
-        case .json, .css, .html, .xml: true
+        case .json, .css, .html, .xml, .conf, .shell: true
         case .javaScript, .jsx, .swift, .markdown: false
         }
     }
@@ -293,6 +295,25 @@ public enum CodeLanguageKind: CodeLanguage, CaseIterable, Sendable {
         case .html: HTMLLanguage().extensions
         case .xml: HTMLLanguage.xml.extensions
         case .markdown: MarkdownLanguage().extensions
+        case .conf: ConfLanguage().extensions
+        case .shell: ShellLanguage().extensions
+        }
+    }
+
+    /// RawEdit: whole file names (as they are, case matters) that tell the language whatever the extension.
+    public var fileNames: [String] {
+        switch self {
+        case .conf: ConfLanguage.fileNames
+        case .shell: ShellLanguage.fileNames
+        default: []
+        }
+    }
+
+    /// RawEdit: a file whose name begins with one of these is in this language as well.
+    public var fileNamePrefixes: [String] {
+        switch self {
+        case .conf: ConfLanguage.fileNamePrefixes
+        default: []
         }
     }
 
@@ -306,6 +327,8 @@ public enum CodeLanguageKind: CodeLanguage, CaseIterable, Sendable {
         case .html: HTMLLanguage().scan(&scanner)
         case .xml: HTMLLanguage.xml.scan(&scanner)
         case .markdown: MarkdownLanguage().scan(&scanner)
+        case .conf: ConfLanguage().scan(&scanner)
+        case .shell: ShellLanguage().scan(&scanner)
         }
     }
 }
@@ -322,19 +345,57 @@ public enum CodeHighlight {
         return byExtension.first { $0.ext == wanted }?.language
     }
 
-    /// RawEdit: the language of a file, by the extension of its name (what follows the last dot of the last
-    /// path component); nil if there is none or it is not a known one.
+    /// RawEdit: the whole file names and the beginnings of file names that tell a language.
+    private static let byName: [(name: [UInt8], language: CodeLanguageKind)] =
+        CodeLanguageKind.allCases.flatMap { language in language.fileNames.map { (Array($0.utf8), language) } }
+    private static let byNamePrefix: [(prefix: [UInt8], language: CodeLanguageKind)] =
+        CodeLanguageKind.allCases.flatMap { language in language.fileNamePrefixes.map { (Array($0.utf8), language) } }
+
+    /// RawEdit: the language of a file by its name: by the extension (what follows the last dot of the last
+    /// path component; `.json` alone is a hidden file without one), or else by the whole name (`fstab`,
+    /// `.bashrc`) or its beginning (`.env.local`). Nil if none of these is a known one.
     public static func language(forPath path: String) -> CodeLanguageKind? {
         let bytes = Array(path.utf8)
-        var index = bytes.count
-        while index > 0, bytes[index - 1] != UInt8(ascii: "."), bytes[index - 1] != UInt8(ascii: "/"), bytes[index - 1] != UInt8(ascii: "\\") {
-            index -= 1
+        var nameStart = bytes.count
+        while nameStart > 0, bytes[nameStart - 1] != UInt8(ascii: "/"), bytes[nameStart - 1] != UInt8(ascii: "\\") { nameStart -= 1 }
+        let name = Array(bytes[nameStart...])
+        if let dot = name.lastIndex(of: UInt8(ascii: ".")), dot > 0, dot + 1 < name.count,
+            let language = language(forExtension: Array(name[(dot + 1)...]))
+        {
+            return language
         }
-        guard index > 1, bytes[index - 1] == UInt8(ascii: "."), index < bytes.count else { return nil }
-        // ".json" alone is a hidden file without an extension.
-        let before = bytes[index - 2]
-        guard before != UInt8(ascii: "/"), before != UInt8(ascii: "\\") else { return nil }
-        return language(forExtension: Array(bytes[index...]))
+        if let known = byName.first(where: { $0.name == name }) { return known.language }
+        return byNamePrefix.first { name.count > $0.prefix.count && name.starts(with: $0.prefix) }?.language
+    }
+
+    /// RawEdit: the language named by the `#!` line that `bytes` (the beginning of a file) start with: the
+    /// last component of the interpreter's path, or after `env` the first word that is neither an option
+    /// nor `NAME=value`. Nil if there is no such line or it names something that is not a known shell.
+    public static func language(forShebang bytes: [UInt8]) -> CodeLanguageKind? {
+        guard bytes.count > 2, bytes[0] == UInt8(ascii: "#"), bytes[1] == UInt8(ascii: "!") else { return nil }
+        var words: [ArraySlice<UInt8>] = []
+        var index = 2
+        while index < bytes.count, bytes[index] != UInt8(ascii: "\n"), bytes[index] != UInt8(ascii: "\r") {
+            if bytes[index] <= 0x20 {
+                index += 1
+                continue
+            }
+            let start = index
+            while index < bytes.count, bytes[index] > 0x20 { index += 1 }
+            words.append(bytes[start..<index])
+        }
+        func baseName(_ word: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
+            word[((word.lastIndex(of: UInt8(ascii: "/")) ?? word.startIndex - 1) + 1)...]
+        }
+        guard let first = words.first else { return nil }
+        var interpreter = baseName(first)
+        if interpreter.elementsEqual("env".utf8) {
+            guard let word = words.dropFirst().first(where: { $0.first != UInt8(ascii: "-") && !$0.contains(UInt8(ascii: "=")) }) else {
+                return nil
+            }
+            interpreter = baseName(word)
+        }
+        return ShellLanguage.interpreters.contains(interpreter) ? .shell : nil
     }
 
     /// Az újraolvasás kerete (CodeScanner.steps) egy `length` bájtos forráshoz; valódi kód ennek töredékét használja.

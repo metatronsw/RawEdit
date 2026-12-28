@@ -108,11 +108,20 @@ public final class Editor {
         height = max(rows, 1)
     }
 
-    /// Chooses the language to colour by the extension of a file name (none for nil
-    /// or for a name that does not tell, or if syntax colours are switched off).
+    /// Chooses the language to colour: the shell that a `#!` line at the start of the
+    /// document names, or else what the file's name tells (its extension, or the whole
+    /// name). None if neither tells, or if syntax colours are switched off.
     public func chooseLanguage(forPath path: String?) {
-        language = usesSyntaxColours ? path.flatMap { CodeHighlight.language(forPath: $0) } : nil
+        guard usesSyntaxColours else {
+            language = nil
+            return
+        }
+        let head = (try? document.bytes(in: 0..<min(document.count, Editor.shebangReach))) ?? []
+        language = CodeHighlight.language(forShebang: head) ?? path.flatMap { CodeHighlight.language(forPath: $0) }
     }
+
+    /// How much of the start of the document is read to look for a `#!` line.
+    static let shebangReach = 128
 
     // MARK: Geometry
 
