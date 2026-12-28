@@ -61,6 +61,9 @@ func checkRender(_ editor: Editor, _ note: String) throws {
         if top + r < all.count {
             let cells = all[top + r].cells
             for c in 0..<editor.textWidth where c + scroll < cells.count { expected[c] = cells[c + scroll].scalar }
+        } else if gutter == 0 {
+            // Past the end of the document; without line numbers the mark is in the text's first column.
+            expected[0] = "~"
         }
         let actual = (0..<editor.textWidth).map { frame[gutter + $0, r].scalar }
         #expect(actual == expected, "row \(r) \(note)")
@@ -978,4 +981,31 @@ final class UnindexedFile {
     try editor.insert(text: "1")
     #expect(try doc.bytes(in: 0..<doc.count) == [0x41, 0x10])
     _ = try editor.render()
+}
+
+@Test func lineNumbersCanBeSwitchedOff() throws {
+    let editor = makeEditor("first\nsecond line\n", columns: 30, rows: 5)
+    let gutter = editor.gutterWidth
+    #expect(gutter == 5)
+    #expect(try screen(editor) == ["   1 first", "   2 second line", "   3", "~", "~"])
+    try editor.click(column: gutter + 2, row: 1)
+    #expect(editor.cursor == 8)
+    #expect(try editor.render().cursor?.column == gutter + 2)
+
+    editor.showLineNumbers = false
+    #expect(editor.gutterWidth == 0)
+    #expect(try screen(editor) == ["first", "second line", "", "~", "~"])
+    let cursor = try editor.render().cursor
+    #expect(cursor?.column == 2 && cursor?.row == 1)
+    try editor.click(column: 3, row: 0)
+    #expect(editor.cursor == 3)
+
+    // The text gets the columns of the numbers: a line of the window's width fits again.
+    let wide = makeEditor(String(repeating: "x", count: 30) + "\n", columns: 30, rows: 4)
+    #expect(try screen(wide)[1].hasSuffix("xxxxx"))
+    wide.showLineNumbers = false
+    #expect(try screen(wide) == [String(repeating: "x", count: 30), "", "~", "~"])
+    try checkRender(wide, "without line numbers")
+    wide.showLineNumbers = true
+    try checkRender(wide, "with line numbers again")
 }

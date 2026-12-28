@@ -14,6 +14,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var helpWindow: NSWindow?
 
     private static let fontSizeKey = "FontSize"
+    private static let lineNumbersKey = "LineNumbers"
+    /// One choice for every window, remembered between runs. --no-line-numbers
+    /// switches them off for this run without changing what is remembered.
+    private var lineNumbers = true {
+        didSet {
+            for controller in controllers { controller.setLineNumbers(lineNumbers) }
+        }
+    }
+
+    private func toggleLineNumbers() {
+        lineNumbers.toggle()
+        UserDefaults.standard.set(lineNumbers, forKey: AppDelegate.lineNumbersKey)
+    }
     private static let defaultFontSize: CGFloat = 13
     private var fontSize: CGFloat {
         get {
@@ -36,6 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .help: print(LaunchOptions.usage)
         case .failure(let text): launchProblem = text
         }
+        let remembered = UserDefaults.standard.object(forKey: AppDelegate.lineNumbersKey) as? Bool ?? true
+        lineNumbers = remembered && options.lineNumbers
         NSApp.mainMenu = makeMenus()
     }
 
@@ -82,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         var settings = options
+        settings.lineNumbers = lineNumbers
         // The line given when starting is for the files given with it.
         if hasLaunched { settings.startLine = nil }
         do {
@@ -110,6 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for path in paths { self?.open(path: path) }
         }
         controller.onShowHelp = { [weak self] in self?.showKeys(nil) }
+        controller.onToggleLineNumbers = { [weak self] in self?.toggleLineNumbers() }
         let window = controller.window
         window.setFrameAutosaveName("Document")
         if let front = controllers.last?.window {
@@ -124,6 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func newDocument(_ sender: Any?) {
         var settings = options
+        settings.lineNumbers = lineNumbers
         settings.startLine = nil
         if hasLaunched { settings.startHex = false }
         if let session = try? settings.makeSession(path: nil) { add(session) }
@@ -192,12 +210,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         View
           ⇧⌘H / F4  text <-> hex view        Tab (hex view)  switch between hex and text column
           ⇧⌘K  hex view: line feed, carriage return, tab and other control characters as signs / dots
+          ⇧⌘L  line numbers on / off (for every window, and remembered)
           Wrap and Encoding are in the View menu.      ⌘+  ⌘-  ⌘0  text size
 
         The terminal version's keys work here too
           Ctrl-S save   Ctrl-Q close   Ctrl-Z / Ctrl-Y undo / redo   Ctrl-F find   Ctrl-R replace
           Ctrl-N / Ctrl-P next / previous   Ctrl-G go to   Ctrl-B go to byte   Ctrl-H hex view
-          Ctrl-K control characters   Ctrl-W next wrap mode   Ctrl-E next encoding
+          Ctrl-K control characters   Ctrl-W next wrap mode   Ctrl-E next encoding   Ctrl-T line numbers
           Insert / Ctrl-O overwrite   Ctrl-A select all   Ctrl-C Ctrl-X Ctrl-V copy, cut, paste
           Ctrl-Space select with plain movement keys   Ctrl-←/→ by word   Ctrl-Home/End file
           Ctrl-↑/↓ jump 1%   Ctrl-Page Up/Down jump 10%   ⌥↑ ⌥↓ scroll without moving the cursor
@@ -296,6 +315,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(view, "Hex View", #selector(Window.toggleHex(_:)), "h", [.command, .shift])
         add(view, "Switch Between Hex and Text Column", #selector(Window.switchHexColumn(_:)))
         add(view, "Control Characters as Signs", #selector(Window.toggleInvisibles(_:)), "k", [.command, .shift])
+        add(view, "Line Numbers", #selector(Window.toggleLineNumbers(_:)), "l", [.command, .shift])
         view.addItem(.separator())
         let wrap = NSMenu(title: "Wrap")
         add(view, "Wrap", nil).submenu = wrap

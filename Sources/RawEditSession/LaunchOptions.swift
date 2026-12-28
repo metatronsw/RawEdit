@@ -8,6 +8,7 @@ public struct LaunchOptions {
     public var startLine: Int?
     public var startHex = false
     public var showInvisibles = true
+    public var lineNumbers = true
     public var lock = false
     public var saveMode = SaveMode.inPlace
     public var encoding = TextEncoding.utf8
@@ -32,6 +33,8 @@ public struct LaunchOptions {
           --hex              start in hex view
           --hide-invisibles  hex view: show line feeds, tabs and other control
                              characters as dots, not as signs (Ctrl-K switches)
+          --no-line-numbers  text view without the column of line numbers
+                             (Ctrl-T switches)
           --lock             hold an exclusive lock on the file while it is open
           --safe-save        saves that must move data write a new copy instead of
                              shifting it inside the file (needs free disk space)
@@ -65,6 +68,7 @@ public struct LaunchOptions {
                 return .help
             case "--hex": options.startHex = true
             case "--hide-invisibles": options.showInvisibles = false
+            case "--no-line-numbers": options.lineNumbers = false
             case "--lock": options.lock = true
             case "--safe-save": options.saveMode = .safeRewrite
             case "--encoding":
@@ -118,6 +122,7 @@ public struct LaunchOptions {
         editor.wrapColumn = wrapColumn
         if let bufferScreens { editor.bufferScreens = bufferScreens }
         editor.showInvisibles = showInvisibles
+        editor.showLineNumbers = lineNumbers
         if startHex {
             try editor.setMode(.hex)
             editor.overwrite = true

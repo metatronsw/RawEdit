@@ -83,6 +83,7 @@ rawedit [options] FILE [+LINE]
   --wrap MODE         word, char, none
   --wrap-column N     wrap at a fixed column instead of the window width
   --hide-invisibles   hex view: control characters as dots instead of signs
+  --no-line-numbers   text view without the column of line numbers
   --buffer N          screens of text kept ready before and after the view (default 3)
   +LINE               open at the given line
 ```
@@ -103,6 +104,7 @@ rawedit [options] FILE [+LINE]
 | Ctrl-K | Hex view: show control characters as signs (↵ line feed, ← carriage return, → tab, ␛ and the like for the rest) or as dots |
 | Tab (hex view) | Switch between the hex and ASCII pane |
 | Insert or Ctrl-O | Toggle overwrite mode |
+| Ctrl-T | Line numbers on / off |
 | Ctrl-W | Cycle wrap mode |
 | Ctrl-E | Cycle encoding |
 | Ctrl-Up / Ctrl-Down | Jump 1% of the file, to the start of a line |
@@ -128,8 +130,8 @@ until then the total reads `?` and a position that is only estimated is marked
 `RawEdit.app` shows the same document, text and hex views as the terminal
 version, in a window per file, with the usual Mac menus and keys: ⌘O, ⌘S, ⌘Z,
 ⌘F and ⌘G to find, ⌥⌘F to replace, ⌘L to go to a line, offset or percentage,
-⇧⌘H (or F4) for the hex view. Wrapping, encoding and text size are in the View
-menu, and **Help > RawEdit Keys** lists everything. The keys of the terminal
+⇧⌘H (or F4) for the hex view, ⇧⌘L for line numbers (for every window, and
+remembered). Wrapping, encoding and text size are in the View menu, and **Help > RawEdit Keys** lists everything. The keys of the terminal
 version (Ctrl-S, Ctrl-F, Ctrl-G, Ctrl-H and the rest of the table above) work in
 the window as well. Files can be opened from
 the Finder, dropped on a window, or given on the command line with the options

@@ -5,6 +5,7 @@
 #   make app                macOS: build RawEdit.app (the graphical version)
 #   make debug-app          macOS: the same as an unoptimized build with assertions
 #   make run-app FILE=...   macOS: build RawEdit.app and open it (with a file)
+#   make icon               macOS: make the app's icon again from Support/macOS/AppIcon.png
 #   make debug              unoptimized build with assertions
 #   make test               run the tests
 #   make static             Linux: a build that needs no Swift installed where it runs
@@ -38,7 +39,7 @@ APP         = RawEdit.app
 # What `make app` builds: release, or debug (as `make debug-app` asks for).
 CONFIG     ?= release
 
-.PHONY: all release debug static run app debug-app run-app test install uninstall clean help
+.PHONY: all release debug static run app debug-app run-app icon test install uninstall clean help
 
 all: release
 
@@ -66,11 +67,24 @@ app:
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
 	cp "$(BUILD)/$(CONFIG)/RawEditMac" "$(APP)/Contents/MacOS/RawEdit"
 	cp Support/macOS/Info.plist "$(APP)/Contents/Info.plist"
+	cp Support/macOS/AppIcon.icns "$(APP)/Contents/Resources/AppIcon.icns"
 	codesign --force --sign - "$(APP)"
 	@echo "Built $(APP) ($(CONFIG))"
 
 debug-app:
 	$(MAKE) app CONFIG=debug
+
+# The icon file the app carries, in all the sizes the system asks for, from one
+# 1024 x 1024 picture. Only needed again when that picture changes.
+ICONSET = $(BUILD)/AppIcon.iconset
+icon:
+	mkdir -p "$(ICONSET)"
+	for size in 16 32 128 256 512; do \
+		sips -z $$size $$size Support/macOS/AppIcon.png --out "$(ICONSET)/icon_$${size}x$${size}.png" >/dev/null; \
+		sips -z $$((size * 2)) $$((size * 2)) Support/macOS/AppIcon.png --out "$(ICONSET)/icon_$${size}x$${size}@2x.png" >/dev/null; \
+	done
+	iconutil -c icns "$(ICONSET)" -o Support/macOS/AppIcon.icns
+	@echo "Made Support/macOS/AppIcon.icns"
 
 run-app: app
 	open "$(APP)" $(if $(FILE),--args $(ARGS) "$(abspath $(FILE))",)
@@ -91,5 +105,5 @@ clean:
 	rm -rf "$(APP)"
 
 help:
-	@sed -n '1,17p' Makefile
+	@sed -n '1,18p' Makefile
 	@echo "Using: $(SWIFT)"

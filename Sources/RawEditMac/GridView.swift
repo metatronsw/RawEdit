@@ -143,6 +143,7 @@ final class GridView: NSView {
         case "b": send(.goToByte)
         case "h": send(.toggleHex)
         case "k": send(.toggleInvisibles)
+        case "t": send(.toggleLineNumbers)
         case "w": send(.nextWrap)
         case "e": send(.nextEncoding)
         case "o": send(.toggleOverwrite)

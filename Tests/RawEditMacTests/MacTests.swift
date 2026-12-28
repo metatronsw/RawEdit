@@ -384,6 +384,16 @@ func questionsAreAskedInSheets() async throws {
     #expect(editor.encoding == .latin1)
     key("k", .control)
     #expect(!editor.showInvisibles)
+    key("t", .control)
+    #expect(!editor.showLineNumbers && editor.gutterWidth == 0)
+    // From the menu the app switches every window; a window does as it is told.
+    var asked = 0
+    controller.onToggleLineNumbers = { asked += 1 }
+    controller.toggleLineNumbers(nil)
+    #expect(asked == 1 && !editor.showLineNumbers)
+    controller.setLineNumbers(true)
+    #expect(editor.showLineNumbers)
+    controller.onToggleLineNumbers = nil
 
     // Questions open as they do from the menu (the sheet itself is not waited for here).
     key("g", .control)

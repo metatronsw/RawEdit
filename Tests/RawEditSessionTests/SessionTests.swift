@@ -286,6 +286,11 @@ final class Harness {
     session.perform(.toggleHex)
     #expect(session.statusInfo().mode == .text && !session.statusInfo().overwrite)
 
+    session.perform(.toggleLineNumbers)
+    #expect(!harness.editor.showLineNumbers && session.message == "Line numbers: off")
+    session.perform(.toggleLineNumbers)
+    #expect(harness.editor.showLineNumbers && session.message == "Line numbers: on")
+
     session.perform(.nextWrap)
     #expect(session.statusInfo().wrap == .character && session.message == "Wrap: character")
     session.perform(.setWrap(.none))
@@ -312,6 +317,13 @@ final class Harness {
     }
     #expect(options.startHex && options.encoding == .latin2 && options.wrap == .none && options.bufferScreens == 5)
     #expect(options.paths == ["file.txt"] && options.startLine == 12 && options.saveMode == .safeRewrite)
+    #expect(options.lineNumbers)
+    guard case .run(let plain) = LaunchOptions.parse(["--no-line-numbers"]) else {
+        Issue.record("not parsed")
+        return
+    }
+    #expect(!plain.lineNumbers)
+    #expect(try !plain.makeSession(path: nil).editor.showLineNumbers)
 
     if case .failure(let text) = LaunchOptions.parse(["--nope"]) {
         #expect(text.hasPrefix("unknown option --nope"))

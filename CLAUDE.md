@@ -127,7 +127,9 @@ Rétegek, lefelé függnek:
 - `StatusBarView.swift`: lábléc; a kattintható részek (`HoverButton`) egér alatt
   kiemelődnek, a mutató kézzé válik.
 - `AppDelegate.swift`: menük, megnyitás, kilépés, súgó.
-- `Support/macOS/Info.plist`: a `make app` ezt teszi a csomagba.
+- `Support/macOS/Info.plist`: a `make app` ezt teszi a csomagba, az ikonnal
+  (`AppIcon.icns`) együtt. Az ikon forrása a felhasználó 1024 × 1024-es képe
+  (`AppIcon.png`); ha az változik, `make icon` készíti újra az `.icns`-t.
 
 ## Fontos tervezési döntések
 
@@ -162,6 +164,12 @@ Rétegek, lefelé függnek:
   - többbájtos UTF-8 karakter az első bájtjánál látszik, a többi bájt helyén halvány
     `·`, sortörésen átnyúlva is; a sor utolsó bájtján kezdődő dupla széles karakter
     eggyel kilóg jobbra.
+- **Sorszámozás ki/be** (`Editor.showLineNumbers`, `Command.toggleLineNumbers`,
+  `--no-line-numbers`): a közös rétegben van, hogy minden felület megkapja (a
+  felhasználó kérése). Kikapcsolva a `gutterWidth` 0, a szöveg megkapja a helyet.
+  Terminál: Ctrl-T. Mac: ⇧⌘L vagy Ctrl-T, **minden ablakra egyszerre** hat, és a
+  beállítás megmarad (`UserDefaults`, „LineNumbers"). A terminál nem jegyzi meg,
+  mert nincs beállításfájlja; ott a kapcsoló adja az induló állapotot.
 - **Ctrl-H** vált szöveg és hex között (F4 is). Ha a terminál Backspace-e maga
   Ctrl-H-t küld (`VERASE`), ott az a bájt törlés marad.
 
@@ -175,7 +183,7 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `swift test`: 62 teszt (Swift Testing) öt tesztcélban: a `raweditTests` az
+- `swift test`: 63 teszt (Swift Testing) öt tesztcélban: a `raweditTests` az
   `InputParser`-t, a `RawEditSessionTests` a közös vezérlést (keresés, csere,
   mentés, bezárás, ugrások), a `RawEditMacTests` a Mac felületet próbálja.
 - **Mac felület ellenőrzése**: képernyőfelvételre ebből a munkamenetből nincs jog,
@@ -228,7 +236,7 @@ Még nem készült el (korábban szóba került, de nincs megrendelve):
 - a felhasználó saját Metal rácskonzolja mint megjelenítő (`FrameRenderer`
   megvalósításaként; a képernyőn kívüli pufferelés maradjon);
 - Linux grafikus felület (a `RawEditSession`-re épülhet, mint a másik kettő);
-- Mac: ikon, „Open Recent" menü, dupla kattintásos szókijelölés, vízszintes
+- Mac: „Open Recent" menü, dupla kattintásos szókijelölés, vízszintes
   görgetősáv, a beviteli módszer szerkesztés alatti szövegének megjelenítése; a
   mentés a főszálon fut (nagy mentés alatt az ablak nem válaszol, csak a
   folyamatot írja ki);

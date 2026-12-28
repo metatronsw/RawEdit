@@ -24,6 +24,8 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
     /// A close that was asked for through `requestClose` has been settled.
     var onCloseRequestEnded: ((_ closed: Bool) -> Void)?
     var onOpenFiles: (([String]) -> Void)?
+    /// Line numbers are switched for every window at once.
+    var onToggleLineNumbers: (() -> Void)?
     var onShowHelp: (() -> Void)?
 
     /// Bytes copied here are kept on the pasteboard exactly, besides their text.
@@ -196,6 +198,10 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
     // MARK: Events
 
     func perform(_ command: Command) {
+        if case .toggleLineNumbers = command, case .none = session.interaction, let onToggleLineNumbers {
+            onToggleLineNumbers()
+            return
+        }
         if case .busy = session.interaction {
             // Only Esc gets through while something slow is running.
             if case .escape = command { session.cancelBusy() }
@@ -396,6 +402,16 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
     @objc func toggleHex(_ sender: Any?) { perform(.toggleHex) }
     @objc func switchHexColumn(_ sender: Any?) { if editor.mode == .hex { perform(.tab) } }
     @objc func toggleInvisibles(_ sender: Any?) { perform(.toggleInvisibles) }
+    @objc func toggleLineNumbers(_ sender: Any?) { perform(.toggleLineNumbers) }
+
+    /// Shows or hides the line numbers of this window (the choice itself is the app's).
+    func setLineNumbers(_ shown: Bool) {
+        guard editor.showLineNumbers != shown else { return }
+        editor.showLineNumbers = shown
+        try? editor.reveal()
+        session.message = "Line numbers: " + (shown ? "on" : "off")
+        refresh()
+    }
     @objc func chooseWrap(_ sender: NSMenuItem) { perform(.setWrap(WrapMode.allCases[sender.tag])) }
     @objc func chooseEncoding(_ sender: NSMenuItem) { perform(.setEncoding(TextEncoding.allCases[sender.tag])) }
 
@@ -416,6 +432,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
         case #selector(toggleHex(_:)): item.state = editor.mode == .hex ? .on : .off
         case #selector(switchHexColumn(_:)): return editor.mode == .hex
         case #selector(toggleInvisibles(_:)): item.state = editor.showInvisibles ? .on : .off
+        case #selector(toggleLineNumbers(_:)): item.state = editor.showLineNumbers ? .on : .off
         case #selector(chooseWrap(_:)): item.state = WrapMode.allCases[item.tag] == editor.wrap ? .on : .off
         case #selector(chooseEncoding(_:)):
             item.state = TextEncoding.allCases[item.tag] == editor.encoding ? .on : .off

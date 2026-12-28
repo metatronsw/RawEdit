@@ -72,6 +72,8 @@ public enum Command {
     // View
     case toggleHex
     case toggleInvisibles
+    /// The column of line numbers in the text view, on or off.
+    case toggleLineNumbers
     case nextWrap
     case setWrap(WrapMode)
     case nextEncoding
@@ -573,6 +575,10 @@ public final class Session {
         case .toggleInvisibles:
             editor.showInvisibles.toggle()
             message = "Hex view: control characters shown as " + (editor.showInvisibles ? "signs" : "dots")
+        case .toggleLineNumbers:
+            editor.showLineNumbers.toggle()
+            try editor.reveal()
+            message = "Line numbers: " + (editor.showLineNumbers ? "on" : "off")
         case .nextWrap:
             let modes = WrapMode.allCases
             try setWrap(modes[(modes.firstIndex(of: editor.wrap)! + 1) % modes.count])

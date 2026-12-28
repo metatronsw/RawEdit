@@ -226,6 +226,7 @@ final class App {
             case "b": return .goToByte
             case "h": return .toggleHex
             case "k": return .toggleInvisibles
+            case "t": return .toggleLineNumbers
             case "w": return .nextWrap
             case "e": return .nextEncoding
             case "o": return .toggleOverwrite
@@ -397,7 +398,7 @@ final class App {
         "  Ctrl-B  go to byte (decimal or hex)",
         "  Ctrl-H / F4  text <-> hex view    Tab (hex view)  switch between hex and text column",
         "  Ctrl-K  hex view: line feed, carriage return, tab and other control characters as signs / dots",
-        "  Insert / Ctrl-O  insert <-> overwrite",
+        "  Insert / Ctrl-O  insert <-> overwrite       Ctrl-T  line numbers on / off",
         "  Ctrl-W  wrap: word / character / off        Ctrl-E  next encoding",
         "  Shift-arrows or Ctrl-Space  select          Ctrl-A  select all",
         "  Ctrl-C  copy    Ctrl-X  cut    Ctrl-V  paste",

@@ -31,6 +31,8 @@ public final class Editor {
     /// The text column of the hex view shows line feeds, carriage returns, tabs and
     /// the other control characters as signs of their own instead of a dot.
     public var showInvisibles = true
+    /// The text view has a column of line numbers on its left.
+    public var showLineNumbers = true
     /// Bytes per row in hex view; nil picks 16 or 8 depending on the width.
     public var hexBytesPerRowSetting: Int?
     /// How many screens of rows to keep laid out above and below the visible part.
@@ -111,10 +113,12 @@ public final class Editor {
         return n
     }
 
-    /// Width of the line-number column. Derived from the file size so it does not
-    /// jump around while the line index is still being built.
+    /// Width of the line-number column (none when line numbers are switched off).
+    /// Derived from the file size so it does not jump around while the line index is
+    /// still being built.
     public var gutterWidth: Int {
-        max(Editor.digits(max(document.count / 20, 9999)), Editor.digits(knownLineCount)) + 1
+        guard showLineNumbers else { return 0 }
+        return max(Editor.digits(max(document.count / 20, 9999)), Editor.digits(knownLineCount)) + 1
     }
 
     var textWidth: Int { max(width - gutterWidth, 4) }
@@ -1765,7 +1769,7 @@ public final class Editor {
             }
             let row = cache[index]
             for c in 0..<gutter { put(Cell(" ", .gutter), c, r, &frame) }
-            if row.startsLine {
+            if row.startsLine, gutter > 0 {
                 if !lineLookedUp {
                     lineNumber = try document.line(at: row.start)
                     lineLookedUp = true
