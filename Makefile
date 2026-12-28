@@ -8,7 +8,16 @@
 #   make uninstall          remove it from there
 #   make clean              delete build output
 
-SWIFT   ?= swift
+# Swift 6 or newer is needed. If the `swift` on the PATH is older (as with an older
+# Xcode), a separately installed toolchain is looked for: swiftly, then the
+# swift.org toolchains. To name one yourself: make SWIFT=/path/to/swift
+SWIFT_CANDIDATES = swift \
+	$(HOME)/.swiftly/bin/swift \
+	/Library/Developer/Toolchains/swift-latest.xctoolchain/usr/bin/swift \
+	$(HOME)/Library/Developer/Toolchains/swift-latest.xctoolchain/usr/bin/swift
+SWIFT ?= $(shell for s in $(SWIFT_CANDIDATES); do \
+	v=`$$s --version 2>/dev/null | sed -n 's/.*Swift version \([0-9][0-9]*\).*/\1/p' | head -1`; \
+	if [ -n "$$v" ] && [ "$$v" -ge 6 ]; then echo $$s; exit 0; fi; done; echo swift)
 PREFIX  ?= /usr/local
 DESTDIR ?=
 BINDIR   = $(DESTDIR)$(PREFIX)/bin
@@ -47,3 +56,4 @@ clean:
 
 help:
 	@sed -n '1,10p' Makefile
+	@echo "Using: $(SWIFT)"
