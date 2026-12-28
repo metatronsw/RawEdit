@@ -78,7 +78,7 @@ extension Document {
     }
 
     /// Where a write to `path` really goes: the file a symbolic link points to.
-    private static func destination(of path: String) -> String {
+    static func destination(of path: String) -> String {
         #if os(Windows)
         return path
         #else
@@ -144,9 +144,14 @@ extension Document {
     ///
     /// After an in-place save, snapshots taken earlier are invalid and `lineIndexer`
     /// may be a new object that needs to be run again.
+    ///
+    /// With journaling on, a save in place is announced in the journal first, so
+    /// that it can be finished if it is interrupted. If the journal cannot be
+    /// written, the save throws `saveNotProtected` and nothing is touched; pass
+    /// `unprotected` to save anyway.
     @discardableResult
     public func save(
-        mode: SaveMode = .inPlace, ignoringExternalChanges: Bool = false,
+        mode: SaveMode = .inPlace, ignoringExternalChanges: Bool = false, unprotected: Bool = false,
         progress: ((_ written: Int, _ total: Int) -> Void)? = nil
     ) throws -> SavePlan {
         guard let path else { throw RawEditError.noPath }
@@ -161,10 +166,18 @@ extension Document {
         case .rewrite:
             try rewrite(to: path, progress: progress)
         case .patchInPlace, .shiftInPlace:
-            if isInMemory {
-                try saveMemoryInPlace(path: path, plan: plan, progress: progress)
-            } else {
-                try saveInPlace(path: path, plan: plan, progress: progress)
+            let protected = try protectsSaveInPlace(unprotected: unprotected)
+            journal.unprotectedSave = !protected
+            defer { journal.unprotectedSave = false }
+            do {
+                if isInMemory {
+                    try saveMemoryInPlace(path: path, plan: plan, protected: protected, progress: progress)
+                } else {
+                    try saveInPlace(path: path, plan: plan, protected: protected, progress: progress)
+                }
+            } catch {
+                saveWasInterrupted(error)
+                throw error
             }
         }
         return plan
@@ -229,14 +242,29 @@ extension Document {
 
     /// Writes the changed bytes into the file, which must still hold what was read
     /// from it (or last saved to it).
-    private func saveMemoryInPlace(path: String, plan: SavePlan, progress: ((Int, Int) -> Void)?) throws {
+    private func saveMemoryInPlace(
+        path: String, plan: SavePlan, protected: Bool, progress: ((Int, Int) -> Void)?
+    ) throws {
         guard let copy = diskCopy else { throw RawEditError.noPath }
         let content = try bytes(in: 0..<count)
-        let file = try openFile(path: path, mode: .readWrite)
+        let opened = try openFile(path: path, mode: .readWrite)
+        let file = tuning.wrapFile?(opened) ?? opened
         // The stamp (size and time) can miss a change; writing a few bytes into a
         // file that holds something else would leave a mixture of the two.
         guard try holdsOriginal(file) else { throw RawEditError.fileChangedOnDisk(path: path) }
         try keepOriginalBytesForUndo()
+        if protected {
+            if journal.sealed != nil {
+                // An earlier attempt that never got as far as the file: start over.
+                journal.writer?.remove()
+                journal.writer = nil
+                journal.sealed = nil
+                journal.problem = nil
+            }
+            // Moved data is not read back from the file here, so the journal must
+            // hold every byte that is about to be written.
+            try sealMemorySave(content: content)
+        }
 
         var done = 0
         var doc = 0
@@ -328,50 +356,103 @@ extension Document {
         _ = try? lineIndexer.run()
     }
 
-    private func saveInPlace(path: String, plan: SavePlan, progress: ((Int, Int) -> Void)?) throws {
+    /// What `saveInPlace` is doing when it finishes a save that was begun earlier.
+    func resumedPlan() -> SavePlan {
+        let ops = saveOps()
+        let bytes = ops.moves.reduce(0) { $0 + $1.piece.length } + ops.writes.reduce(0) { $0 + $1.piece.length }
+        return SavePlan(strategy: ops.moves.isEmpty ? .patchInPlace : .shiftInPlace, bytesToWrite: bytes, keepsUndo: false)
+    }
+
+    func saveInPlace(path: String, plan: SavePlan, protected: Bool, progress: ((Int, Int) -> Void)?) throws {
         guard let oldSource = original as? FileSource else { throw RawEditError.noPath }
         let ops = saveOps()
-        let file = try openFile(path: path, mode: .readWrite)
+        let opened = try openFile(path: path, mode: .readWrite)
+        let file = tuning.wrapFile?(opened) ?? opened
         let oldCount = original.count
         let newCount = table.count
+        let movedBytes = ops.moves.reduce(0) { $0 + $1.piece.length }
+
+        // Protected: the journal is told before the file is touched. Its two
+        // slots then carry each step of moving data, so that the save can be
+        // taken up again wherever it stops.
+        var slots: SaveSlots?
+        var resuming = false
+        if let sealed = journal.sealed {
+            guard case .file(let info) = sealed.kind, sealed.version == version, info.oldCount == oldCount,
+                info.newCount == newCount, let writer = journal.writer
+            else {
+                throw RawEditError.journal(
+                    "an earlier save left the file half-written; open the file again to finish that save")
+            }
+            slots = SaveSlots(journal: writer, info: info)
+            resuming = true
+        } else if protected {
+            slots = try sealFileSave(oldCount: oldCount, newCount: newCount, movedBytes: movedBytes, moves: ops.moves.count)
+        }
+
         let size = tuning.ioBufferSize
-        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: size, alignment: 1)
+        let batchSize = slots.map { max($0.info.batchSize, 1) } ?? size
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: max(size, batchSize), alignment: 1)
         defer { buffer.deallocate() }
         var done = 0
 
         // 1. Move original data to its new place. The order makes sure nothing is
         //    overwritten before it has been read: data moving towards the end goes
         //    last-to-first, data moving towards the start goes first-to-last.
-        for move in ops.moves.reversed() where move.doc > move.piece.offset {
-            var remaining = move.piece.length
-            while remaining > 0 {
-                let n = min(size, remaining)
-                remaining -= n
-                let slice = UnsafeMutableRawBufferPointer(rebasing: buffer[0..<n])
-                try file.read(at: move.piece.offset + remaining, into: slice)
-                try file.write(at: move.doc + remaining, from: UnsafeRawBufferPointer(slice))
-                done += n
-                progress?(done, plan.bytesToWrite)
+        var planner = MovePlanner(
+            moves: ops.moves.map { MoveChunk(source: $0.piece.offset, dest: $0.doc, length: $0.piece.length) },
+            chunk: batchSize, maxEntries: slots?.info.maxEntries ?? 1)
+        var sequence = 0
+        var firstToDo = 0
+        // File writes that the disk has not confirmed yet.
+        var unsynced = false
+        if resuming, let last = slots?.latest() {
+            // The step that was under way: done again from its slot. The steps
+            // before it are complete; the ones after it have not begun.
+            try last.data.withUnsafeBytes { data in
+                var at = 0
+                for entry in last.entries {
+                    try file.write(at: entry.dest, from: UnsafeRawBufferPointer(rebasing: data[at..<at + entry.length]))
+                    at += entry.length
+                }
             }
+            firstToDo = last.sequence + 1
+            unsynced = true
         }
-        for move in ops.moves where move.doc < move.piece.offset {
-            var position = 0
-            while position < move.piece.length {
-                let n = min(size, move.piece.length - position)
-                let slice = UnsafeMutableRawBufferPointer(rebasing: buffer[0..<n])
-                try file.read(at: move.piece.offset + position, into: slice)
-                try file.write(at: move.doc + position, from: UnsafeRawBufferPointer(slice))
-                position += n
-                done += n
-                progress?(done, plan.bytesToWrite)
+        while let batch = planner.nextBatch() {
+            let bytes = batch.reduce(0) { $0 + $1.length }
+            if sequence >= firstToDo {
+                var at = 0
+                for chunk in batch {
+                    try file.read(at: chunk.source, into: UnsafeMutableRawBufferPointer(rebasing: buffer[at..<at + chunk.length]))
+                    at += chunk.length
+                }
+                if let slots {
+                    // A slot is reused two steps later: by then its step must be on disk.
+                    if unsynced {
+                        try file.sync()
+                        unsynced = false
+                    }
+                    try slots.write(sequence: sequence, entries: batch, data: UnsafeRawBufferPointer(rebasing: buffer[0..<bytes]))
+                }
+                at = 0
+                for chunk in batch {
+                    try file.write(at: chunk.dest, from: UnsafeRawBufferPointer(rebasing: buffer[at..<at + chunk.length]))
+                    at += chunk.length
+                }
+                unsynced = true
             }
+            sequence += 1
+            done += bytes
+            progress?(done, plan.bytesToWrite)
         }
 
         // 2. Write the new bytes. For a pure overwrite we look at the bytes being
         //    replaced: to keep the line index valid without rescanning the file,
         //    and to keep them for undo.
         let oldIndex = indexes[0]
-        let sameLayout = newCount == oldCount && ops.moves.isEmpty
+        // (Not when taking a save up again: the old bytes may be gone already.)
+        let sameLayout = newCount == oldCount && ops.moves.isEmpty && !resuming
         let trackLines = sameLayout && oldIndex.isComplete
         let keepUndo = plan.keepsUndo && sameLayout
         let oldBuffer: UnsafeMutableRawBufferPointer? =
@@ -479,5 +560,81 @@ extension Document {
         for g in redoStack.indices {
             for r in redoStack[g].indices { redoStack[g][r].removed = remap(redoStack[g][r].removed) }
         }
+    }
+}
+
+/// Where a run of original data is, and where the save puts it.
+struct MoveChunk {
+    var source: Int
+    var dest: Int
+    var length: Int
+}
+
+/// Deals out the data a save has to move, in steps and in an order in which no
+/// step overwrites what a later one still has to read. The steps depend only on
+/// the moves and the two limits, so an interrupted save finds its place again.
+struct MovePlanner {
+    private let moves: [MoveChunk]
+    private let chunk: Int
+    private let maxEntries: Int
+    private var towardsEnd = true
+    private var index: Int
+    /// How much of `moves[index]` has been dealt out.
+    private var taken = 0
+    private var carried: MoveChunk?
+
+    init(moves: [MoveChunk], chunk: Int, maxEntries: Int) {
+        self.moves = moves
+        self.chunk = max(chunk, 1)
+        self.maxEntries = max(maxEntries, 1)
+        index = moves.count - 1
+    }
+
+    private mutating func nextChunk() -> MoveChunk? {
+        if towardsEnd {
+            while index >= 0 {
+                let move = moves[index]
+                if move.dest > move.source, taken < move.length {
+                    let remaining = move.length - taken
+                    let n = min(chunk, remaining)
+                    taken += n
+                    return MoveChunk(source: move.source + remaining - n, dest: move.dest + remaining - n, length: n)
+                }
+                index -= 1
+                taken = 0
+            }
+            towardsEnd = false
+            index = 0
+            taken = 0
+        }
+        while index < moves.count {
+            let move = moves[index]
+            if move.dest < move.source, taken < move.length {
+                let n = min(chunk, move.length - taken)
+                let at = taken
+                taken += n
+                return MoveChunk(source: move.source + at, dest: move.dest + at, length: n)
+            }
+            index += 1
+            taken = 0
+        }
+        return nil
+    }
+
+    /// The next step: runs of data that are read first and then all written.
+    mutating func nextBatch() -> [MoveChunk]? {
+        var batch: [MoveChunk] = []
+        var bytes = 0
+        while batch.count < maxEntries {
+            guard let next = carried ?? nextChunk() else { break }
+            carried = nil
+            if !batch.isEmpty, bytes + next.length > chunk {
+                carried = next
+                break
+            }
+            batch.append(next)
+            bytes += next.length
+        }
+        return batch.isEmpty ? nil : batch
     }
 }

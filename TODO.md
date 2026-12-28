@@ -21,37 +21,74 @@ Amire figyelni kell:
   határon érvényes.
 - A README, a súgó és a `LaunchOptions.usage` frissítése az új kódolásokkal.
 
-## Naplózott mentés
+## Szerkesztési napló (folyamatos mentés külön fájlba)
 
-- [ ] Helyben mentésnél napló, hogy egy félbeszakadt mentés (összeomlás,
-  áramszünet) után a fájl helyreállítható legyen. Minta: a Caxton „patch
-  journal"-ja (<https://caxton.app/docs/how-it-works>).
+Egyetlen mechanizmus két célra: összeomlás után visszahozza a nem mentett
+szerkesztéseket, és a félbeszakadt helyben mentést befejezhetővé teszi. Minta: a
+vim `.swp` fájlja, a BigText és a Caxton „recovery journal"-ja. Ez váltja a
+korábbi, csak a mentés idejére szóló napló tervét.
 
-A mostani helyzet (`Saving.swift`): a `saveInPlace` napló nélkül ír.
+A mostani helyzet (`Saving.swift`): a `saveInPlace` védelem nélkül ír. Félbeszakadt
+`shiftInPlace` után sérült fájl maradhat, félbeszakadt `patchInPlace` után a régi
+és az új bájtok keveredhetnek (ez utóbbi `--safe-save` mellett is).
 
-- `shiftInPlace`: félbeszakadva sérült fájl maradhat. A `--safe-save` ezt elkerüli,
-  de teljes másolatnyi szabad hely kell hozzá.
-- `patchInPlace`: félbeszakadva a régi és az új bájtok keveredhetnek, `--safe-save`
-  mellett is, mert a tiszta felülírás ott is helyben történik.
+### Döntések (2026-12-28)
 
-A Caxton megoldása: az első írás előtt minden érintett rész eredeti bájtjait
-naplóba írja és lemezre üríti; ha a program közben leáll, a következő indításkor
-felajánlja a visszaállítást.
+- **Alapból be van kapcsolva**; kapcsolóval (`--no-journal`) és a Mac appban
+  menüponttal kapcsolható ki. Kikapcsolva a mentés védelem nélküli, mint ma.
+- **Félbeszakadt mentés után a mentés befejeződik** (nem visszaáll): a napló az új
+  bájtokat tartalmazza, a szerkesztések megmaradnak.
+- **Lemezre ürítés (fsync) kb. másodpercenként** és mentés előtt; maga a kiírás
+  minden szerkesztés után azonnal megtörténik.
+- **Helye**: a szerkesztett fájl mellett (`név.rawedit-journal`; symlinknél a cél
+  mellett); ha ott nem írható, saját mappában (macOS:
+  `~/Library/Application Support/RawEdit`, Linux: `~/.local/state/rawedit`).
+- **Ha nem írható**: az állapotsor jelzi, a szerkesztés védelem nélkül
+  folytatódik, helyben mentés előtt a program rákérdez.
 
-Terv:
+### Terv
 
-- [ ] `patchInPlace`: a Caxton módszere szerint. A napló mérete a módosított
-  bájtokéval arányos.
-- [ ] `shiftInPlace`: az eredeti bájtok teljes naplózása itt akár a fájl
-  méretét is elérné. Javaslat: korlátos méretű napló a mentés tervével, az új
-  bájtokkal, a haladással és az éppen mozgatott darabbal, amelyből a mentés
-  **befejezhető** (nem visszavonható). Eldöntendő.
-- [ ] Sorrend: napló lemezre ürítve, utána írás a fájlba, a fájl ürítése, végül a
-  napló törlése.
-- [ ] Megnyitáskor: ha van napló a fájlhoz, a `Session` kérdezzen rá a
-  helyreállításra. A napló azonosítsa a fájlt, hogy közben kicserélt fájlra ne
-  lehessen ráengedni.
-- [ ] Eldöntendő: hol legyen a napló (a fájl mellett vagy saját mappában), és mi
-  történjen, ha nem írható vagy nincs hely.
-- [ ] Teszt: a mentés megszakítása minden írási lépésnél, utána helyreállítás és
-  bájtonkénti összevetés. Mérés: mennyit lassít a mentésen.
+1. Napló a magban (`RawEditCore`)
+   - [ ] Formátum: fejléc (verzió, a fájl azonosítója, mérete, módosítási ideje),
+     utána hozzáfűzött bejegyzések hosszal és ellenőrző összeggel, hogy a csonka
+     vég felismerhető és eldobható legyen.
+   - [ ] Bejegyzések a `Document` szerkesztőfüggvényeiből: `replace`, `insert`,
+     `delete`, `overwrite`, `replace(ranges:)`, `undo`, `redo`, a csoportosítás
+     határai.
+   - [ ] A napló az első szerkesztéskor jön létre (megnyitás és nézegetés nem hagy
+     fájlt), sikeres mentés és tiszta bezárás után törlődik.
+   - [ ] Visszajátszás megnyitáskor: az eredeti fájl + a napló = a szerkesztett
+     állapot, a visszavonási előzményekkel együtt.
+2. Vezérlés (`RawEditSession`) és felületek
+   - [ ] Megnyitáskor, ha van napló: visszaállítás / eldobás / mégse. Ha a fájl
+     közben megváltozott (más azonosító, méret vagy idő), a napló nem játszható
+     rá: ezt közölni kell.
+   - [ ] Időzített ürítés (`tick()`), állapotsor-jelzés, ha a napló nem írható.
+   - [ ] `--no-journal` kapcsoló, Mac menüpont; README, F1 súgó és
+     `LaunchOptions.usage` frissítése.
+3. Védett helyben mentés
+   - [ ] Mentés előtt a napló ürítése, majd „mentés elkezdve" bejegyzés.
+   - [ ] `patchInPlace`: az írások megismételhetők, helyreállításkor a napló
+     alapján újra lefutnak.
+   - [ ] `shiftInPlace`: a mentés alatt a haladás és az éppen mozgatott darab is
+     a naplóba kerül (két váltott hely, hogy egy csonka írás ne vigye el a
+     haladást); a fájl ürítése megelőzi a hely újrahasználatát.
+   - [ ] Megnyitáskor „mentés elkezdve" bejegyzésnél a mentés befejezése,
+     folyamatjelzéssel.
+4. Tesztek és mérés
+   - [ ] Véletlenszerű szerkesztések: a visszajátszott állapot bájtra egyezik.
+   - [ ] A mentés megszakítása minden írási lépésnél, utána helyreállítás és
+     bájtonkénti összevetés.
+   - [ ] Mérés: gépelés késleltetése naplóval, a mentés lassulása.
+
+### Még eldöntendő
+
+- Mi legyen, ha ugyanazt a fájlt egy másik futó RawEdit már szerkeszti (a napló
+  zárolt): figyelmeztetés és megnyitás napló nélkül, vagy csak olvasásra.
+- Új, még el nem mentett dokumentum (nincs útvonala): az első változatban nincs
+  naplója.
+- Nagy beillesztés a naplót is megnöveli (1 GB beillesztés = 1 GB napló); kell-e
+  korlát vagy figyelmeztetés.
+- macOS-en a sima `fsync` nem üríti a lemez saját gyorsítótárát (`F_FULLFSYNC`
+  kellene hozzá, az lassabb): mérés után eldönteni.
+- Windows: semmi nincs kipróbálva.
