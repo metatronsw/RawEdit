@@ -116,16 +116,15 @@ do {
         try editor.setMode(.hex)
         editor.overwrite = true
     }
-    if let startLine {
-        // The requested line may not be indexed yet in a huge file; index up to it first.
-        try document.lineIndexer.run()
-        _ = try editor.goTo(line: startLine)
-    }
 } catch {
     terminal.restore()
     fail("rawedit: \(error)")
 }
 
-App(terminal: terminal, document: document, editor: editor, saveMode: saveMode).run()
+// The requested line may not be indexed yet in a huge file: the app goes there once it is.
+App(
+    terminal: terminal, document: document, editor: editor, saveMode: saveMode,
+    startLine: startLine.flatMap { $0 > 0 ? $0 : nil }
+).run()
 terminal.restore()
 #endif

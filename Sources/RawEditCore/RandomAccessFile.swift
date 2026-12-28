@@ -33,9 +33,31 @@ enum FileMode {
     case create
 }
 
+/// Which file this is, whatever it is called: the same after a rename, different
+/// for a new file that was put in its place.
+struct FileIdentity: Equatable, Sendable {
+    var device: UInt64
+    var inode: UInt64
+
+    /// Of the file that `path` names now (through symbolic links); nil if there is
+    /// none, or if it cannot be told on this platform.
+    static func of(path: String) -> FileIdentity? {
+        #if os(Windows)
+        return nil
+        #else
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        return FileIdentity(
+            device: UInt64(truncatingIfNeeded: info.st_dev), inode: UInt64(truncatingIfNeeded: info.st_ino))
+        #endif
+    }
+}
+
 /// Positioned file I/O. Reads and writes never depend on a shared file cursor.
 protocol RandomAccessFile: AnyObject, Sendable {
     var path: String { get }
+    /// Of the open file; nil if it cannot be told on this platform.
+    func identity() -> FileIdentity?
     func size() throws -> Int
     /// Fills the whole buffer or throws.
     func read(at offset: Int, into buffer: UnsafeMutableRawBufferPointer) throws
@@ -78,6 +100,13 @@ final class PosixFile: RandomAccessFile {
 
     private static func error(_ operation: String, _ path: String) -> RawEditError {
         .io(operation: operation, path: path, reason: String(cString: strerror(errno)))
+    }
+
+    func identity() -> FileIdentity? {
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { return nil }
+        return FileIdentity(
+            device: UInt64(truncatingIfNeeded: info.st_dev), inode: UInt64(truncatingIfNeeded: info.st_ino))
     }
 
     func size() throws -> Int {
@@ -164,6 +193,8 @@ final class FoundationFile: RandomAccessFile, @unchecked Sendable {
             throw RawEditError.io(operation: operation, path: path, reason: error.localizedDescription)
         }
     }
+
+    func identity() -> FileIdentity? { nil }
 
     func size() throws -> Int {
         try wrap("seek") { Int(try handle.seekToEnd()) }

@@ -18,5 +18,6 @@ let package = Package(
         .executableTarget(name: "rawedit", dependencies: ["RawEditCore", "RawEditEditor"]),
         .testTarget(name: "RawEditCoreTests", dependencies: ["RawEditCore"]),
         .testTarget(name: "RawEditEditorTests", dependencies: ["RawEditCore", "RawEditEditor"]),
+        .testTarget(name: "raweditTests", dependencies: ["rawedit"]),
     ]
 )

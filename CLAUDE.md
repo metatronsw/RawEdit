@@ -18,8 +18,9 @@ jelenleg a terminálos felület létezik.
   zárja ki őket (nem a `.gitignore`): `TOLSZTOJ.txt` (3,7 MB magyar szöveg),
   `LOREM_10GB.txt`, `ONE_LINE_10MB.json` (10 MB, egyetlen sor). Ezek csak a
   fejlesztői gépen vannak meg.
-- Ami nincs kipróbálva, azt mondd ki. macOS-en és Windowson a fejlesztés közben
-  semmi nem lett futtatva; macOS-en a felhasználó maga fordít.
+- Ami nincs kipróbálva, azt mondd ki. Windowson semmi nem lett futtatva. macOS-en
+  (13.7, x86_64) a tesztek és egy pty-s próba lefutott; a kézi használatot a
+  felhasználó maga próbálja.
 
 ## Fordítás, futtatás, teszt
 
@@ -39,7 +40,10 @@ make static               # Linux: --static-swift-stdlib (a fejlesztői gépen n
   `make SWIFT=/útvonal/usr/bin/swift`, vagy `export SWIFT=…`. Fordításhoz nem kell
   `sudo`, csak az `install`-hoz (ott a `SWIFT=` is kell, ha nem a PATH-on lévő jó).
 - A felhasználó Macjén a Swift 6.3 nem fut (macOS 14 kellene hozzá), a 6.0.3-mal
-  fordul.
+  fordul: `/Users/Metatron/X-Code/RunTime/Swift/6.0.3/usr/bin/swift` (a Makefile ezt
+  nem találja meg magától, `SWIFT=` kell).
+- Ott a `.build/x86_64-apple-macosx` a `sudo make install` miatt a root tulajdona:
+  felhasználóként `--scratch-path` máshová, vagy előbb `sudo chown`.
 
 ## Felépítés
 
@@ -127,7 +131,9 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `swift test`: 38 teszt (Swift Testing), köztük véletlenszerű tesztek, amelyek a
+- `swift test`: 48 teszt (Swift Testing) három tesztcélban; a `raweditTests` a
+  terminálos felület `InputParser`-ét próbálja (`@testable import rawedit`). Vannak
+  köztük véletlenszerű tesztek, amelyek a
   gyorsítótáras kirajzolást a nulláról számolt elrendezéssel vetik össze, és a
   hosszú sorok becsült/pontos oszlopait szerkesztés közben ellenőrzik. Az `Editor`
   belső hangolói (`longLineLimit`, `columnReach`, `checkpointSpacing`,
@@ -152,8 +158,12 @@ Megvan és Linuxon ki van próbálva: terminálos felület, szöveg- és hex né
 keresés és csere, visszavonás, mentés, külső változás figyelése, opcionális zárolás,
 kódolások, tördelési módok, százalékos és bájtra ugrás, egér.
 
-Nincs kipróbálva: macOS-en és FreeBSD-n a futás (macOS-en a felhasználó 6.0.3-mal
-lefordította), a `make static`.
+Nincs kipróbálva: FreeBSD-n a futás, a `make static`. A 2026-12-28-i javítások
+(lefagyás ismeretlen sorkezdet előtt, sorra ugrás összeomlása indexelés közben,
+mentés külső csere / törlés / symlink esetén, fél hex bájt újratöltés után,
+`+LINE` nem blokkol, kettévágott ESC-szekvencia, „Save as" rákérdez, összeomláskor
+a terminál visszaáll) csak macOS-en futottak; **Linuxon még nem** (ott főleg a
+`Terminal.swift` jelkezelőjét és a `FileIdentity` `stat` hívását kell megnézni).
 
 Még nem készült el (korábban szóba került, de nincs megrendelve):
 - macOS grafikus felület; a felhasználó saját Metal rácskonzolja mint megjelenítő

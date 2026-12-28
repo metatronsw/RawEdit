@@ -340,9 +340,10 @@ public final class Document {
             guard known < table.pieces.count else { return nil }
             let piece = table.pieces[known]
             let index = indexes[piece.source]
-            let covered = piece.offset..<min(piece.offset + piece.length, index.indexedLength)
-            guard !covered.isEmpty,
-                let found = try index.offsetOfNewline(target - lineCum[known], in: covered)
+            // (After a deletion the next piece can begin beyond what the indexer has covered.)
+            let coveredEnd = min(piece.offset + piece.length, index.indexedLength)
+            guard coveredEnd > piece.offset,
+                let found = try index.offsetOfNewline(target - lineCum[known], in: piece.offset..<coveredEnd)
             else { return nil }
             return table.starts[known] + (found - piece.offset) + 1
         }
@@ -395,8 +396,9 @@ public final class Document {
     public func reloadFromDisk(assumeAppendOnly: Bool = false) throws {
         guard let path else { throw RawEditError.noPath }
         let oldIndex = indexes[0]
-        (original as? FileSource)?.file.unlock()
+        // Opened first: if the file is gone, the document (and its lock) stays as it is.
         let source = try FileSource(path: path)
+        (original as? FileSource)?.file.unlock()
         if isLocked, !source.file.tryLock() { throw RawEditError.fileLocked(path: path) }
         lineIndexer.cancel()
         let index: NewlineIndex

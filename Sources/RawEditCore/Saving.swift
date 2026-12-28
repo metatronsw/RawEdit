@@ -60,9 +60,29 @@ extension Document {
         return ops
     }
 
+    /// False when `path` no longer names the file this document reads from: another
+    /// program removed it or put a new file in its place. Saving in place would then
+    /// write our changes into a file that holds something else.
+    private var fileIsStillInPlace: Bool {
+        guard let path, let source = original as? FileSource else { return false }
+        guard let opened = source.file.identity() else { return true }
+        return FileIdentity.of(path: path) == opened
+    }
+
+    /// Where a write to `path` really goes: the file a symbolic link points to.
+    private static func destination(of path: String) -> String {
+        #if os(Windows)
+        return path
+        #else
+        guard let resolved = realpath(path, nil) else { return path }
+        defer { free(resolved) }
+        return String(cString: resolved)
+        #endif
+    }
+
     public func savePlan(mode: SaveMode = .inPlace) -> SavePlan {
         let total = count
-        guard path != nil, original is FileSource else {
+        guard path != nil, original is FileSource, fileIsStillInPlace else {
             return SavePlan(strategy: .rewrite, bytesToWrite: total, keepsUndo: false)
         }
         let ops = saveOps()
@@ -115,21 +135,23 @@ extension Document {
 
     private func rewrite(to newPath: String, progress: ((Int, Int) -> Void)?) throws {
         let manager = FileManager.default
-        let temporary = newPath + ".rawedit-\(UUID().uuidString).tmp"
+        // Through a symbolic link the file it points to is replaced, not the link.
+        let target = Document.destination(of: newPath)
+        let temporary = target + ".rawedit-\(UUID().uuidString).tmp"
         do {
             try snapshot().write(to: temporary, bufferSize: tuning.ioBufferSize, progress: progress)
-            if let permissions = (try? manager.attributesOfItem(atPath: newPath))?[.posixPermissions] {
+            if let permissions = (try? manager.attributesOfItem(atPath: target))?[.posixPermissions] {
                 try? manager.setAttributes([.posixPermissions: permissions], ofItemAtPath: temporary)
             }
             #if os(Windows)
-            if manager.fileExists(atPath: newPath) {
-                _ = try manager.replaceItemAt(URL(fileURLWithPath: newPath), withItemAt: URL(fileURLWithPath: temporary))
+            if manager.fileExists(atPath: target) {
+                _ = try manager.replaceItemAt(URL(fileURLWithPath: target), withItemAt: URL(fileURLWithPath: temporary))
             } else {
-                try manager.moveItem(atPath: temporary, toPath: newPath)
+                try manager.moveItem(atPath: temporary, toPath: target)
             }
             #else
-            if rename(temporary, newPath) != 0 {
-                throw RawEditError.io(operation: "rename", path: newPath, reason: String(cString: strerror(errno)))
+            if rename(temporary, target) != 0 {
+                throw RawEditError.io(operation: "rename", path: target, reason: String(cString: strerror(errno)))
             }
             #endif
         } catch {

@@ -915,3 +915,67 @@ func referenceColumn(_ editor: Editor) throws -> (column: Int, count: Int) {
     editor.encoding = .latin2
     #expect(try editor.render()[61, 0].scalar == "Ă")
 }
+
+/// A file on disk whose line index has not been built (as right after opening a huge file).
+final class UnindexedFile {
+    let path: String
+    init(_ bytes: [UInt8]) {
+        path = FileManager.default.temporaryDirectory.appendingPathComponent("rawedit-tests-\(UUID().uuidString)").path
+        FileManager.default.createFile(atPath: path, contents: Data(bytes))
+    }
+    deinit { try? FileManager.default.removeItem(atPath: path) }
+}
+
+@Test func movingBeforeARowWhoseLineStartIsNotKnownYet() throws {
+    // One line of 3 MiB, wrapping off, index not built: the row the view shows starts
+    // somewhere inside the line. Going to just before that start used to never return.
+    let file = UnindexedFile([UInt8](repeating: 0x61, count: 3 << 20))
+    for viaKeys in [true, false] {
+        let editor = Editor(document: try Document(path: file.path), columns: 80, rows: 24)
+        editor.wrap = .none
+        try editor.goTo(offset: 2_500_000)
+        try editor.move(.lineStart)
+        let start = editor.cursor
+        #expect(start > 0 && start < 2_500_000)
+        if viaKeys {
+            try editor.move(.left)
+            #expect(editor.cursor == start - 1)
+            try editor.move(.wordLeft)
+        } else {
+            try editor.goTo(offset: start - 100)
+            #expect(editor.cursor == start - 100)
+            try editor.scroll(toFraction: Double(start - 5000) / Double(3 << 20))
+        }
+        let frame = try editor.render()
+        #expect(frame.text(row: 0).contains("aaaa"))
+        // Once the index is there, it is one line from the start of the file.
+        try editor.document.lineIndexer.run()
+        try editor.move(.lineStart)
+        #expect(editor.cursor == 0)
+    }
+}
+
+@Test func halfTypedHexByteAfterSaveAndReload() throws {
+    let file = UnindexedFile(Array("AB".utf8))
+    let doc = try Document(path: file.path)
+    let editor = Editor(document: doc, columns: 80, rows: 24)
+    try editor.setMode(.hex)
+    try editor.goTo(offset: 2)
+    // Saving between the two digits of a byte: the second digit still completes it.
+    try editor.insert(text: "4")
+    try doc.save()
+    try editor.insert(text: "1")
+    #expect(try doc.bytes(in: 0..<doc.count) == Array("ABA".utf8))
+    try doc.save()
+
+    // The file becomes shorter on disk between the two digits: the byte is gone, the
+    // second digit starts a new one (this used to read past the end).
+    try editor.goTo(offset: 3)
+    try editor.insert(text: "4")
+    try doc.save()
+    FileManager.default.createFile(atPath: file.path, contents: Data("A".utf8))
+    try doc.reloadFromDisk()
+    try editor.insert(text: "1")
+    #expect(try doc.bytes(in: 0..<doc.count) == [0x41, 0x10])
+    _ = try editor.render()
+}

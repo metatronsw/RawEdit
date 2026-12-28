@@ -69,11 +69,9 @@ struct InputParser {
 
             let byte = pending[i]
             if byte == 0x1B {
-                guard i + 1 < pending.count else {
-                    events.append(.key(KeyEvent(key: .escape)))
-                    i += 1
-                    continue
-                }
+                // Alone so far: the Escape key, or the start of a sequence whose rest is
+                // still on its way (a slow connection). `flush` decides when nothing follows.
+                guard i + 1 < pending.count else { break loop }
                 let next = pending[i + 1]
                 if next == 0x5B {  // CSI
                     var j = i + 2
@@ -162,6 +160,19 @@ struct InputParser {
         }
         pending.removeFirst(i)
         return events
+    }
+
+    /// Bytes are held back that may be the start of something longer: a lone ESC, half
+    /// an escape sequence, half a character. (Not inside a paste, which just goes on.)
+    var isWaiting: Bool { pasting == nil && !pending.isEmpty }
+
+    /// Nothing followed in time: a lone ESC is the Escape key; half a sequence or half
+    /// a character is dropped.
+    mutating func flush() -> [InputEvent] {
+        guard isWaiting else { return [] }
+        let held = pending
+        pending = []
+        return held == [0x1B] ? [.key(KeyEvent(key: .escape))] : []
     }
 
     /// Parses one plain key or a run of text at `index`. Returns how many bytes were used (0 = need more).

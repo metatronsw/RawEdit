@@ -66,14 +66,21 @@ final class App {
     /// Last bytes of the file as we know it, to tell "appended to" from "rewritten".
     private var tailSample: (range: Range<Int>, bytes: [UInt8])?
 
+    /// The line asked for when starting (+LINE), until the line index has got there
+    /// or the user does something else.
+    private var pendingLine: Int?
+    /// How long a lone ESC is held back to see whether it starts an escape sequence.
+    private static let escapeWait: Int32 = 50
+
     /// Saves that move or rewrite more than this ask first.
     private static let bigSave = 256 << 20
 
-    init(terminal: Terminal, document: Document, editor: Editor, saveMode: SaveMode) {
+    init(terminal: Terminal, document: Document, editor: Editor, saveMode: SaveMode, startLine: Int? = nil) {
         self.terminal = terminal
         self.document = document
         self.editor = editor
         self.saveMode = saveMode
+        pendingLine = startLine
         parser.backspaceIsControlH = terminal.backspaceIsControlH
     }
 
@@ -82,13 +89,14 @@ final class App {
     func run() {
         startIndexer()
         rememberTail()
+        goToPendingLine()
         var needsDraw = true
         while running {
             if needsDraw {
                 draw()
                 needsDraw = false
             }
-            let (input, wake) = terminal.wait(timeoutMilliseconds: 1000)
+            let (input, wake) = terminal.wait(timeoutMilliseconds: parser.isWaiting ? App.escapeWait : 1000)
             if wake.contains(wakeQuit) { break }
             if wake.contains(wakeResize) {
                 previousLines = []
@@ -100,6 +108,10 @@ final class App {
             if input {
                 guard let bytes = terminal.readInput() else { break }
                 for event in parser.feed(bytes) { handle(event) }
+                needsDraw = true
+            } else if wake.isEmpty, parser.isWaiting {
+                // Nothing followed a lone ESC: it was the Escape key.
+                for event in parser.flush() { handle(event) }
                 needsDraw = true
             }
             if Date().timeIntervalSince(lastTick) >= 1 {
@@ -128,6 +140,28 @@ final class App {
                 }
             }
             mailbox.post(.indexProgress)
+        }
+    }
+
+    /// Goes to the line given on the command line as soon as the line index knows
+    /// where it is, without holding up the start for a file of any size.
+    private func goToPendingLine() {
+        guard let line = pendingLine else { return }
+        do {
+            if try editor.goTo(line: line) {
+                pendingLine = nil
+                message = ""
+            } else if document.lineIndexer.isComplete {
+                pendingLine = nil
+                try goTo(line: line)  // says that there is no such line
+            } else {
+                let indexer = document.lineIndexer
+                let percent = indexer.totalBytes > 0 ? indexer.indexedBytes * 100 / indexer.totalBytes : 0
+                message = "Line \(line): waiting for the line index (\(percent)%); any key cancels"
+            }
+        } catch {
+            pendingLine = nil
+            message = "Error: \(error)"
         }
     }
 
@@ -202,6 +236,7 @@ final class App {
             measuring = false
             return result.map { editor.apply($0) } ?? false
         case .indexProgress:
+            goToPendingLine()
             return true
         case .failed(let id, let text):
             guard id == jobID else { return false }
@@ -289,6 +324,10 @@ final class App {
     // MARK: Input
 
     private func handle(_ event: InputEvent) {
+        if pendingLine != nil {
+            pendingLine = nil
+            message = ""
+        }
         switch state {
         case .help:
             // The release of the click that opened the help must not close it again.
@@ -689,14 +728,24 @@ final class App {
         guard document.path != nil else {
             state = .prompt(label: "Save as: ", text: "", fresh: false) { [self] answer in
                 guard let path = answer, !path.isEmpty else { return }
-                do {
-                    try document.save(to: (path as NSString).expandingTildeInPath)
-                    message = "Saved \(humanSize(document.count)) to \(path)"
-                    rememberTail()
-                    startIndexer()
-                    then?()
-                } catch {
-                    message = "Save failed: \(error)"
+                let target = (path as NSString).expandingTildeInPath
+                let write = { [self] in
+                    do {
+                        try document.save(to: target)
+                        message = "Saved \(humanSize(document.count)) to \(path)"
+                        rememberTail()
+                        startIndexer()
+                        then?()
+                    } catch {
+                        message = "Save failed: \(error)"
+                    }
+                }
+                guard FileManager.default.fileExists(atPath: target) else {
+                    write()
+                    return
+                }
+                state = .confirm(text: "\(path) already exists.  o = overwrite it   n = cancel", keys: "on") { answer in
+                    if answer == "o" { write() }
                 }
             }
             return

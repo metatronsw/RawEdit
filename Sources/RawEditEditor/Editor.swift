@@ -50,6 +50,8 @@ public final class Editor {
     public var notice: String?
 
     private var hexLowNibble = false
+    /// The byte as the first hex digit left it, while the second one is awaited.
+    private var hexPendingByte: UInt8 = 0
     private var preferredColumn: Int?
     private var cache: [Row] = []
     private var cacheVersion = -1
@@ -138,6 +140,14 @@ public final class Editor {
     /// Brings cached state in line with the document and the layout settings.
     private func sync() {
         let current = params
+        let count = document.count
+        // The document changed by something other than an edit made here (a reload, a
+        // save): a half-typed hex byte is only continued if it is still there.
+        if hexLowNibble, cacheVersion != document.version,
+            cursor >= count || (try? document.bytes(in: cursor..<cursor + 1)) != [hexPendingByte]
+        {
+            hexLowNibble = false
+        }
         if cacheVersion != document.version || cacheParams != current {
             cache.removeAll()
             // Column positions do not depend on the window width, only on how text is decoded.
@@ -149,7 +159,6 @@ public final class Editor {
             cacheVersion = document.version
             cacheParams = current
         }
-        let count = document.count
         cursor = min(cursor, count)
         if let a = anchor { anchor = min(a, count) }
         topOffset = min(topOffset, count)
@@ -750,9 +759,23 @@ public final class Editor {
         if !covers(offset) {
             let near = 64 << 10
             if let last = cache.last, offset >= last.end, offset - last.end < near {
-                while !covers(offset) { try extendForward(64) }
+                while !covers(offset) {
+                    let before = cache.count
+                    try extendForward(64)
+                    if cache.count == before {
+                        try rebuild(around: offset)
+                        break
+                    }
+                }
             } else if let first = cache.first, offset < first.start, first.start - offset < near {
-                while !covers(offset) { try extendBackward() }
+                while !covers(offset) {
+                    // Nothing can be laid out before a row that stands in for a line whose
+                    // start is not known yet: lay out afresh around the wanted place.
+                    if try extendBackward() == 0 {
+                        try rebuild(around: offset)
+                        break
+                    }
+                }
             } else {
                 try rebuild(around: offset)
             }
@@ -1351,9 +1374,11 @@ public final class Editor {
         if !hexLowNibble {
             if overwrite, cursor < document.count {
                 let old = try document.bytes(in: cursor..<cursor + 1)[0]
-                document.replace(cursor..<cursor + 1, with: [digit << 4 | old & 0x0F])
+                hexPendingByte = digit << 4 | old & 0x0F
+                document.replace(cursor..<cursor + 1, with: [hexPendingByte])
             } else {
-                document.replace(cursor..<cursor, with: [digit << 4])
+                hexPendingByte = digit << 4
+                document.replace(cursor..<cursor, with: [hexPendingByte])
             }
             didEdit(at: cursor)
             hexLowNibble = true

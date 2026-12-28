@@ -481,3 +481,73 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
         try check("round \(round) edited", complete: true)
     }
 }
+
+@Test func lineLookupBeyondADeletionThatTheIndexHasNotReached() throws {
+    let dir = TempDir()
+    var rng = SplitMix(11)
+    let bytes = randomBytes(4000, &rng)
+    let doc = try Document(path: dir.file("a", bytes), tuning: smallTuning)
+    // The indexer stops after its first 1000 bytes.
+    let indexer = doc.lineIndexer
+    _ = try indexer.run(bufferSize: 1000) { _, _ in indexer.cancel() }
+    #expect(indexer.indexedBytes == 1000)
+    // What follows the deletion begins beyond the indexed part.
+    doc.delete(500..<3000)
+    #expect(try doc.offset(ofLine: 100_000) == nil)
+    let known = lineStarts(Array(bytes[0..<500]))
+    #expect(try doc.offset(ofLine: known.count - 1) == known[known.count - 1])
+}
+
+@Test func savingOverAFileThatWasReplacedWritesTheWholeDocument() throws {
+    let dir = TempDir()
+    let path = dir.file("a", Array("0123456789".utf8))
+    let doc = try Document(path: path, tuning: smallTuning)
+    doc.overwrite(at: 0, with: Array("X".utf8))
+    #expect(doc.savePlan().strategy == .patchInPlace)
+
+    // Another program puts a different file in its place (as most editors save).
+    #expect(rename(dir.file("b", Array("abcdefghijKLMNOP".utf8)), path) == 0)
+    #expect(doc.hasChangedOnDisk())
+    #expect(throws: RawEditError.self) { try doc.save() }
+    #expect(doc.savePlan().strategy == .rewrite)
+    try doc.save(ignoringExternalChanges: true)
+    #expect(contents(path) == Array("X123456789".utf8))
+    #expect(try doc.bytes(in: 0..<doc.count) == Array("X123456789".utf8))
+    #expect(!doc.isModified)
+
+    // From here on it is the document's own file again.
+    doc.overwrite(at: 9, with: Array("Y".utf8))
+    #expect(try doc.save().strategy == .patchInPlace)
+    #expect(contents(path) == Array("X12345678Y".utf8))
+}
+
+@Test func savingAfterTheFileWasDeletedWritesItAgain() throws {
+    let dir = TempDir()
+    let path = dir.file("a", Array("0123456789".utf8))
+    let doc = try Document(path: path, tuning: smallTuning)
+    doc.overwrite(at: 0, with: Array("X".utf8))
+    try FileManager.default.removeItem(atPath: path)
+    #expect(throws: RawEditError.self) { try doc.save() }
+    try doc.save(ignoringExternalChanges: true)
+    #expect(contents(path) == Array("X123456789".utf8))
+    #expect(!doc.hasChangedOnDisk())
+}
+
+@Test func rewritingThroughASymbolicLinkKeepsTheLink() throws {
+    let dir = TempDir()
+    let real = dir.file("real", Array("0123456789".utf8))
+    let link = dir.url.appendingPathComponent("link").path
+    try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: real)
+    let doc = try Document(path: link, tuning: smallTuning)
+    doc.insert(Array("X".utf8), at: 0)
+    #expect(try doc.save(mode: .safeRewrite).strategy == .rewrite)
+    let type = (try FileManager.default.attributesOfItem(atPath: link))[.type] as? FileAttributeType
+    #expect(type == .typeSymbolicLink)
+    #expect(contents(real) == Array("X0123456789".utf8))
+    #expect(doc.path == link)
+    #expect(!doc.hasChangedOnDisk())
+    // And it goes on as that file.
+    doc.overwrite(at: 0, with: Array("Y".utf8))
+    #expect(try doc.save().strategy == .patchInPlace)
+    #expect(contents(real) == Array("Y0123456789".utf8))
+}

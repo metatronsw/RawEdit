@@ -26,6 +26,22 @@ private func onSignal(_ signal: Int32) {
     wakeMainLoop(signal == SIGWINCH ? wakeResize : wakeQuit)
 }
 
+/// Leaves the alternate screen and switches off what `Terminal` switched on.
+private let leaveSequence: StaticString =
+    "\u{1B}[0m\u{1B}[0 q\u{1B}[?2004l\u{1B}[?1006l\u{1B}[?1002l\u{1B}[?25h\u{1B}[?1049l"
+/// The terminal settings to go back to; written once, before the crash handlers are installed.
+nonisolated(unsafe) private let settingsBeforeRawMode = UnsafeMutablePointer<termios>.allocate(capacity: 1)
+
+/// A crash must not leave the terminal in raw mode on the alternate screen with
+/// mouse reporting on. Only does what is allowed inside a signal handler, then lets
+/// the signal end the program the usual way.
+private func onCrash(_ number: Int32) {
+    leaveSequence.withUTF8Buffer { _ = write(STDOUT_FILENO, $0.baseAddress, $0.count) }
+    tcsetattr(STDIN_FILENO, TCSANOW, settingsBeforeRawMode)
+    signal(number, SIG_DFL)
+    raise(number)
+}
+
 private func writeAll(_ bytes: [UInt8], to fd: Int32) {
     var done = 0
     bytes.withUnsafeBytes { buffer in
@@ -66,12 +82,14 @@ final class Terminal {
         for fd in fds { _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) }
 
         tcgetattr(STDIN_FILENO, &saved)
+        settingsBeforeRawMode.initialize(to: saved)
         var raw = saved
         cfmakeraw(&raw)
         tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw)
         signal(SIGWINCH, onSignal)
         signal(SIGTERM, onSignal)
         signal(SIGHUP, onSignal)
+        for number in [SIGILL, SIGTRAP, SIGABRT, SIGSEGV, SIGBUS, SIGFPE] { signal(number, onCrash) }
         // Alternate screen, mouse buttons + drag (SGR coordinates), bracketed paste.
         write("\u{1B}[?1049h\u{1B}[?1002h\u{1B}[?1006h\u{1B}[?2004h")
         active = true
@@ -80,7 +98,7 @@ final class Terminal {
     func restore() {
         guard active else { return }
         active = false
-        write("\u{1B}[0m\u{1B}[0 q\u{1B}[?2004l\u{1B}[?1006l\u{1B}[?1002l\u{1B}[?25h\u{1B}[?1049l")
+        write("\(leaveSequence)")
         tcsetattr(STDIN_FILENO, TCSAFLUSH, &saved)
     }
 
