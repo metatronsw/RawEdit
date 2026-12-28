@@ -3,6 +3,7 @@
 #   make                    optimized build: .build/release/rawedit
 #   make run FILE=big.txt   build and open a file (ARGS="--hex" passes options)
 #   make app                macOS: build RawEdit.app (the graphical version)
+#   make debug-app          macOS: the same as an unoptimized build with assertions
 #   make run-app FILE=...   macOS: build RawEdit.app and open it (with a file)
 #   make debug              unoptimized build with assertions
 #   make test               run the tests
@@ -34,8 +35,10 @@ SWIFTFLAGS = --scratch-path $(BUILD)
 RELEASE_BIN = $(BUILD)/release/rawedit
 DEBUG_BIN   = $(BUILD)/debug/rawedit
 APP         = RawEdit.app
+# What `make app` builds: release, or debug (as `make debug-app` asks for).
+CONFIG     ?= release
 
-.PHONY: all release debug static run app run-app test install uninstall clean help
+.PHONY: all release debug static run app debug-app run-app test install uninstall clean help
 
 all: release
 
@@ -58,13 +61,16 @@ run: release
 
 # The graphical version for macOS, as an application bundle in this folder.
 app:
-	$(SWIFT) build -c release --product RawEditMac $(SWIFTFLAGS)
+	$(SWIFT) build -c $(CONFIG) --product RawEditMac $(SWIFTFLAGS)
 	rm -rf "$(APP)"
 	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
-	cp "$(BUILD)/release/RawEditMac" "$(APP)/Contents/MacOS/RawEdit"
+	cp "$(BUILD)/$(CONFIG)/RawEditMac" "$(APP)/Contents/MacOS/RawEdit"
 	cp Support/macOS/Info.plist "$(APP)/Contents/Info.plist"
 	codesign --force --sign - "$(APP)"
-	@echo "Built $(APP)"
+	@echo "Built $(APP) ($(CONFIG))"
+
+debug-app:
+	$(MAKE) app CONFIG=debug
 
 run-app: app
 	open "$(APP)" $(if $(FILE),--args $(ARGS) "$(abspath $(FILE))",)
@@ -85,5 +91,5 @@ clean:
 	rm -rf "$(APP)"
 
 help:
-	@sed -n '1,16p' Makefile
+	@sed -n '1,17p' Makefile
 	@echo "Using: $(SWIFT)"

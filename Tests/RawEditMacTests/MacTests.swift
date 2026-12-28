@@ -305,3 +305,132 @@ func questionsAreAskedInSheets() async throws {
     try await press("Don't Save")
     #expect(closed && !window.isVisible)
 }
+
+@MainActor
+@Test func theTerminalsKeysWorkInTheWindow() throws {
+    let text = (1...400).map { "word\($0) and more words in line \($0)\n" }.joined()
+    let controller = try makeWindow(text)
+    let view = controller.gridView
+    let editor = controller.session.editor
+
+    func key(_ characters: String, code: UInt16 = 0, _ flags: NSEvent.ModifierFlags) {
+        view.keyDown(with: NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+            windowNumber: controller.window.windowNumber, context: nil, characters: characters,
+            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!)
+    }
+    func special(_ key: Int) -> String { String(Character(Unicode.Scalar(UInt16(key))!)) }
+    let up = special(NSUpArrowFunctionKey), down = special(NSDownArrowFunctionKey)
+    let left = special(NSLeftArrowFunctionKey), right = special(NSRightArrowFunctionKey)
+
+    // Ctrl-Right/Left by word, Ctrl-Down/Up 1%, Ctrl-Page Down 10%, Ctrl-End/Home.
+    key(right, [.control, .function])
+    #expect(editor.cursor == 6)
+    key(right, [.control, .shift, .function])
+    #expect(editor.selection == 6..<10)
+    key(left, [.control, .function])
+    #expect(editor.cursor == 6 && editor.selection == nil)
+    key(down, [.control, .function])
+    let onePercent = editor.cursor
+    // (To the start of the line that is 1% further on.)
+    #expect(onePercent > text.utf8.count / 200 && onePercent < text.utf8.count / 50)
+    key(special(NSPageDownFunctionKey), [.control, .function])
+    #expect(editor.cursor > text.utf8.count / 10)
+    key(up, [.control, .function])
+    key(special(NSEndFunctionKey), [.control, .function])
+    #expect(editor.cursor == text.utf8.count)
+    key(special(NSHomeFunctionKey), [.control, .function])
+    #expect(editor.cursor == 0)
+
+    // Alt-Down scrolls and leaves the cursor where it is.
+    key(down, [.option, .function])
+    #expect(editor.topOffset > 0 && editor.cursor == 0)
+    key(up, [.option, .function])
+    #expect(editor.topOffset == 0)
+
+    // Ctrl with a letter.
+    key("a", .control)
+    #expect(editor.selection == 0..<text.utf8.count)
+    view.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    #expect(editor.selection == nil)
+    view.doCommand(by: #selector(NSResponder.moveToBeginningOfDocument(_:)))
+    key(" ", .control)
+    #expect(controller.session.isSelecting)
+    // A plain arrow goes through the Mac's own bindings and selects now.
+    view.doCommand(by: #selector(NSResponder.moveRight(_:)))
+    #expect(editor.selection == 0..<1)
+    key("c", .control)
+    #expect(NSPasteboard.general.string(forType: .string) == "w")
+    key(" ", .control)
+    key("v", .control)
+    #expect(documentText(controller).hasPrefix("wword1 "))
+    key("z", .control)
+    #expect(documentText(controller) == text)
+    key("y", .control)
+    #expect(documentText(controller).hasPrefix("wword1 "))
+    key("z", .control)
+
+    key("h", .control)
+    #expect(editor.mode == .hex && editor.overwrite)
+    key("H", [.control, .shift])
+    #expect(editor.mode == .text)
+    key(special(NSHelpFunctionKey), .function)  // the Insert key of a PC keyboard
+    #expect(editor.overwrite)
+    key("o", .control)
+    #expect(!editor.overwrite)
+    key("w", .control)
+    #expect(editor.wrap == .character)
+    key("e", .control)
+    #expect(editor.encoding == .latin1)
+    key("k", .control)
+    #expect(!editor.showInvisibles)
+
+    // Questions open as they do from the menu (the sheet itself is not waited for here).
+    key("g", .control)
+    guard case .prompt(let prompt) = controller.session.interaction else {
+        Issue.record("Ctrl-G did not ask")
+        return
+    }
+    #expect(prompt.label.hasPrefix("Go to"))
+    controller.session.answer(prompt: nil)
+
+    // Ctrl-Q closes the document; this one has changes, so it asks first.
+    var closed = false
+    controller.onClose = { _ in closed = true }
+    key("q", .control)
+    guard case .choice(let choice) = controller.session.interaction else {
+        Issue.record("Ctrl-Q did not ask about the changes")
+        return
+    }
+    #expect(choice.options.map { $0.key } == ["s", "d", "c"] && !closed)
+    controller.session.answer(choice: "d")
+    controller.refresh()
+    #expect(closed)
+}
+
+@MainActor
+@Test func statusBarButtonsLightUpUnderTheMouse() throws {
+    let controller = try makeWindow(sample)
+    let bar = controller.statusBar
+    let button = bar.line
+    #expect(!button.isHidden && button.title == "Ln 1/4")
+    let before = try #require(snapshot(bar, "10-status-plain"))
+
+    func mouse(_ type: NSEvent.EventType) -> NSEvent {
+        NSEvent.enterExitEvent(
+            with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: controller.window.windowNumber,
+            context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!
+    }
+    button.mouseEntered(with: mouse(.mouseEntered))
+    #expect(button.isHovering)
+    let lit = try #require(snapshot(bar, "11-status-hover"))
+    // Something is drawn behind the button that was not there before.
+    let spot = NSPoint(x: button.frame.minX + 3, y: bar.bounds.midY)
+    func colour(_ image: NSBitmapImageRep) -> NSColor? {
+        let scale = CGFloat(image.pixelsWide) / bar.bounds.width
+        return image.colorAt(x: Int(spot.x * scale), y: Int(spot.y * scale))
+    }
+    #expect(colour(before) != colour(lit))
+    button.mouseExited(with: mouse(.mouseExited))
+    #expect(!button.isHovering)
+}

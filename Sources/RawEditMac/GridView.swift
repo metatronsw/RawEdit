@@ -11,6 +11,8 @@ protocol GridViewDelegate: AnyObject {
     func gridViewFocusChanged(_ view: GridView)
     func gridView(_ view: GridView, openFiles paths: [String])
     func gridViewShowHelp(_ view: GridView)
+    /// Paste from the system clipboard.
+    func gridViewPaste(_ view: GridView)
 }
 
 /// The part of the window that shows the document. It owns keyboard, mouse and
@@ -81,30 +83,77 @@ final class GridView: NSView {
 
     // MARK: Keyboard
 
+    /// Keys are taken in this order: the terminal version's keys (so that both
+    /// versions answer to the same ones), then the Mac's own text keys.
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let extend = flags.contains(.shift)
-        let far = flags.contains(.command) || flags.contains(.control)
-        // Keys that the system's text bindings give another meaning than an editor's
-        // (Home and End scroll there), and the function keys.
+        let shift = flags.contains(.shift)
+        let control = flags.contains(.control)
+        let option = flags.contains(.option)
+        let command = flags.contains(.command)
+
         switch event.specialKey {
-        case .home?: return send(.move(far ? .documentStart : .lineStart, extend: extend))
-        case .end?: return send(.move(far ? .documentEnd : .lineEnd, extend: extend))
+        // As in the terminal: Ctrl-Up/Down jumps 1%, Alt-Up/Down scrolls without
+        // moving the cursor, Ctrl-Left/Right goes by word. (Alt-Left/Right does that
+        // through the Mac's own bindings; with Cmd the arrows keep their Mac meaning.)
+        case .upArrow? where control && !command: return send(.jump(byFraction: -0.01, extend: shift))
+        case .downArrow? where control && !command: return send(.jump(byFraction: 0.01, extend: shift))
+        case .upArrow? where option && !command: return send(.scrollRows(-1))
+        case .downArrow? where option && !command: return send(.scrollRows(1))
+        case .leftArrow? where control && !command: return send(.move(.wordLeft, extend: shift))
+        case .rightArrow? where control && !command: return send(.move(.wordRight, extend: shift))
+        // Home and End are the line's (the Mac's own bindings would scroll); with Ctrl
+        // or Cmd the document's.
+        case .home?: return send(.move(control || command ? .documentStart : .lineStart, extend: shift))
+        case .end?: return send(.move(control || command ? .documentEnd : .lineEnd, extend: shift))
+        // Ctrl (or Alt) with Page Up/Down jumps 10%; Alt-Shift pages with selection.
         case .pageUp?:
-            return send(flags.contains(.option) ? .jump(byFraction: -0.10, extend: extend) : .move(.pageUp, extend: extend))
+            return send(control || (option && !shift) ? .jump(byFraction: -0.10, extend: shift) : .move(.pageUp, extend: shift))
         case .pageDown?:
-            return send(flags.contains(.option) ? .jump(byFraction: 0.10, extend: extend) : .move(.pageDown, extend: extend))
-        case .f1?, .help?:
+            return send(control || (option && !shift) ? .jump(byFraction: 0.10, extend: shift) : .move(.pageDown, extend: shift))
+        case .f1?:
             delegate?.gridViewShowHelp(self)
             return
-        case .f3?: return send(extend ? .findPrevious : .findNext)
+        case .f3?: return send(shift ? .findPrevious : .findNext)
         case .f4?: return send(.toggleHex)
-        case .insert?: return send(.toggleOverwrite)
+        // The Insert key of a PC keyboard arrives as the old Help key.
+        case .insert?, .help?: return send(.toggleOverwrite)
         default: break
         }
+        if control, !command, !option, controlKey(event) { return }
         // Everything else through the system: typed text (dead keys, input methods)
         // arrives in insertText, the editing keys as the selectors of doCommand.
         interpretKeyEvents([event])
+    }
+
+    /// Ctrl with a letter, as in the terminal version. False for a key that has no
+    /// meaning there (it keeps what the Mac makes of it).
+    private func controlKey(_ event: NSEvent) -> Bool {
+        guard let key = event.charactersIgnoringModifiers?.lowercased(), key.count == 1 else { return false }
+        switch key {
+        case "s": send(.save)
+        case "q": send(.quit)
+        case "z": send(.undo)
+        case "y": send(.redo)
+        case "f": send(.find)
+        case "r": send(.replace)
+        case "n": send(.findNext)
+        case "p": send(.findPrevious)
+        case "g": send(.goTo)
+        case "b": send(.goToByte)
+        case "h": send(.toggleHex)
+        case "k": send(.toggleInvisibles)
+        case "w": send(.nextWrap)
+        case "e": send(.nextEncoding)
+        case "o": send(.toggleOverwrite)
+        case "a": send(.selectAll)
+        case "c": send(.copy)
+        case "x": send(.cut)
+        case "v": delegate?.gridViewPaste(self)
+        case " ": send(.toggleSelecting)
+        default: return false
+        }
+        return true
     }
 
     override func doCommand(by selector: Selector) {

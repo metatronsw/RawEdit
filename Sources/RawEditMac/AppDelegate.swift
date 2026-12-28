@@ -194,6 +194,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           ⇧⌘K  hex view: line feed, carriage return, tab and other control characters as signs / dots
           Wrap and Encoding are in the View menu.      ⌘+  ⌘-  ⌘0  text size
 
+        The terminal version's keys work here too
+          Ctrl-S save   Ctrl-Q close   Ctrl-Z / Ctrl-Y undo / redo   Ctrl-F find   Ctrl-R replace
+          Ctrl-N / Ctrl-P next / previous   Ctrl-G go to   Ctrl-B go to byte   Ctrl-H hex view
+          Ctrl-K control characters   Ctrl-W next wrap mode   Ctrl-E next encoding
+          Insert / Ctrl-O overwrite   Ctrl-A select all   Ctrl-C Ctrl-X Ctrl-V copy, cut, paste
+          Ctrl-Space select with plain movement keys   Ctrl-←/→ by word   Ctrl-Home/End file
+          Ctrl-↑/↓ jump 1%   Ctrl-Page Up/Down jump 10%   ⌥↑ ⌥↓ scroll without moving the cursor
+          (Ctrl with arrows or Space only arrives if the system does not use it itself:
+          System Settings > Keyboard > Keyboard Shortcuts, Mission Control and Input Sources.)
+
         Col 23/50: the cursor's character in its line and the line's length in characters
         (~ estimated, ? not counted yet: very long lines are counted in the background).
 
@@ -204,7 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showKeys(_ sender: Any?) {
         if helpWindow == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 760, height: 520),
+                contentRect: NSRect(x: 0, y: 0, width: 780, height: 660),
                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true)
             window.title = "RawEdit Keys"
             window.isReleasedWhenClosed = false

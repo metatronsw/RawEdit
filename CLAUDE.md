@@ -11,6 +11,10 @@ jelenleg a terminálos és a macOS-es (AppKit) felület létezik.
 - **Előbb megbeszélés, utána kód.** Csak elfogadott változtatást kezdj el megírni.
   A nyitott döntésekhez kérdéspanelt (AskUserQuestion) szeret, ajánlással.
 - **Commit és push csak kérésre.** A távoli tár az `origin`, az ág a `main`.
+- **A macOS appot érintő minden változtatás után** építs új debug buildet és indítsd
+  el, hogy a felhasználó rögtön kipróbálhassa (2026-12-28-i kérés):
+  `make debug-app SWIFT=… BUILD=…`, majd `open -n RawEdit.app`. Csak azt a futó
+  példányt állítsd le, amelyet te indítottál; a felhasználóét ne.
 - **A README szövege a felhasználóé**: a platformokról (macOS, Linux, FreeBSD,
   Windows, mindegyikhez terminálos változat) és a szkriptelhetőségről (Lua, Swift)
   szóló állításokat ne írd át és ne tegyél melléjük megjegyzést.
@@ -30,6 +34,7 @@ make                      # optimalizált build: .build/release/rawedit
 make run FILE=valami.txt  # ARGS="--hex" kapcsolókat ad át
 make test                 # swift test (Swift Testing)
 make app                  # macOS: RawEdit.app ebbe a mappába (ad hoc aláírással)
+make debug-app            # ugyanaz optimalizálás nélkül, ellenőrzésekkel
 make run-app FILE=...     # macOS: megépíti és megnyitja
 make install              # mindig újrafordít, aztán másol a $(PREFIX)/bin alá
 make static               # Linux: --static-swift-stdlib (a fejlesztői gépen nem
@@ -110,12 +115,18 @@ Rétegek, lefelé függnek:
   ezt valósítja meg**; `DocumentWindowController.setRenderer` cseréli.
 - `CoreTextRenderer.swift`: a mostani megjelenítő (cellánként, betűnként; ami a
   fix szélességű betűből hiányzik, ahhoz a rendszer keres másikat).
-- `GridView.swift`: gazdanézet: billentyű (`interpretKeyEvents` → `insertText`,
-  `doCommand(by:)`; Home/End/PageUp/Down és F-billentyűk előtte), egér, görgő,
-  fájl ráhúzása. A megjelenítő nézete nem kap eseményt.
+- `GridView.swift`: gazdanézet: billentyű, egér, görgő, fájl ráhúzása. A
+  megjelenítő nézete nem kap eseményt. A billentyűk sorrendje a `keyDown`-ban:
+  előbb **a terminál billentyűi** (Ctrl-betűk, Ctrl/Alt-nyilak, Home/End, PageUp/Down,
+  F1/F3/F4, Insert: ezeknek a terminállal egyezniük kell, a felhasználó kérése),
+  utána a Mac sajátjai (`interpretKeyEvents` → `insertText`, `doCommand(by:)`). A
+  Ctrl-nyilakat és a Ctrl-Szóközt a rendszer elveheti (Mission Control, beviteli
+  forrás), akkor ide nem jutnak el.
 - `DocumentWindowController.swift`: ablakonként egy `Session`; görgetősáv (bájtban),
   kérdések lapként (`NSAlert`, `NSSavePanel`), vágólap, menüparancsok, bezárás.
-- `StatusBarView.swift`, `AppDelegate.swift` (menük, megnyitás, kilépés, súgó).
+- `StatusBarView.swift`: lábléc; a kattintható részek (`HoverButton`) egér alatt
+  kiemelődnek, a mutató kézzé válik.
+- `AppDelegate.swift`: menük, megnyitás, kilépés, súgó.
 - `Support/macOS/Info.plist`: a `make app` ezt teszi a csomagba.
 
 ## Fontos tervezési döntések
@@ -164,7 +175,7 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `swift test`: 60 teszt (Swift Testing) öt tesztcélban: a `raweditTests` az
+- `swift test`: 62 teszt (Swift Testing) öt tesztcélban: a `raweditTests` az
   `InputParser`-t, a `RawEditSessionTests` a közös vezérlést (keresés, csere,
   mentés, bezárás, ugrások), a `RawEditMacTests` a Mac felületet próbálja.
 - **Mac felület ellenőrzése**: képernyőfelvételre ebből a munkamenetből nincs jog,

@@ -12,7 +12,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
     let gridView: GridView
     private var renderer: FrameRenderer
     private let scroller = NSScroller(frame: NSRect(x: 0, y: 0, width: 16, height: 200))
-    private let statusBar = StatusBarView()
+    let statusBar = StatusBarView()
     private var tickTimer: Timer?
     private var blinkTimer: Timer?
     /// The question that a sheet has been put up for.
@@ -232,6 +232,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
     }
     func gridView(_ view: GridView, openFiles paths: [String]) { onOpenFiles?(paths) }
     func gridViewShowHelp(_ view: GridView) { onShowHelp?() }
+    func gridViewPaste(_ view: GridView) { pasteFromPasteboard() }
 
     func windowDidBecomeKey(_ notification: Notification) { refresh() }
     func windowDidResignKey(_ notification: Notification) { refresh() }

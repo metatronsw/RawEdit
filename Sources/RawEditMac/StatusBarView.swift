@@ -1,6 +1,49 @@
 import AppKit
 import RawEditSession
 
+/// A piece of the status bar that can be clicked: it lights up under the mouse and
+/// the pointer turns into a hand, so that it is seen to be a button.
+final class HoverButton: NSButton {
+    private(set) var isHovering = false {
+        didSet { if isHovering != oldValue { needsDisplay = true } }
+    }
+    private var tracking: NSTrackingArea?
+
+    override var intrinsicContentSize: NSSize {
+        // Room on both sides for the highlight.
+        let size = super.intrinsicContentSize
+        return NSSize(width: size.width + 12, height: max(size.height, 18))
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+    override func viewDidHide() {
+        super.viewDidHide()
+        isHovering = false
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if isHovering || isHighlighted {
+            NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.34 : 0.2).setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 0), xRadius: 4, yRadius: 4).fill()
+        }
+        super.draw(dirtyRect)
+    }
+}
+
 /// The strip under the text: what kind of view this is, the last message, and
 /// where the cursor is. The position parts can be clicked to type a new value.
 final class StatusBarView: NSView {
@@ -12,10 +55,10 @@ final class StatusBarView: NSView {
     private let message = StatusBarView.label()
     private let selection = StatusBarView.label()
     private let indexing = StatusBarView.label()
-    private let line = NSButton()
-    private let column = NSButton()
-    private let offset = NSButton()
-    private let percent = NSButton()
+    let line = HoverButton()
+    let column = HoverButton()
+    let offset = HoverButton()
+    let percent = HoverButton()
 
     static let height: CGFloat = 24
 
@@ -35,8 +78,8 @@ final class StatusBarView: NSView {
         info.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let buttons: [(NSButton, Field, String)] = [
-            (line, .line, "Go to line"), (column, .column, "Go to column"),
-            (offset, .offset, "Go to byte"), (percent, .percent, "Go to percent"),
+            (line, .line, "Click to go to a line"), (column, .column, "Click to go to a column of this line"),
+            (offset, .offset, "Click to go to a byte"), (percent, .percent, "Click to go to a percentage of the file"),
         ]
         for (button, field, tip) in buttons {
             button.isBordered = false
@@ -51,6 +94,9 @@ final class StatusBarView: NSView {
         let stack = NSStackView(views: [info, message, selection, line, column, offset, percent, indexing])
         stack.orientation = .horizontal
         stack.spacing = 12
+        // The buttons bring their own margins.
+        for button in [line, column, offset] { stack.setCustomSpacing(0, after: button) }
+        stack.setCustomSpacing(4, after: selection)
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
@@ -87,6 +133,7 @@ final class StatusBarView: NSView {
         left += " " + (status.overwrite ? "OVR" : "INS") + " " + status.encoding.displayName
         if status.mode == .text { left += " wrap:" + status.wrap.rawValue }
         if status.isLocked { left += " LOCKED" }
+        if status.isSelecting { left += " SELECT" }
         info.stringValue = left
         message.stringValue = text
 

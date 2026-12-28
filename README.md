@@ -129,7 +129,9 @@ until then the total reads `?` and a position that is only estimated is marked
 version, in a window per file, with the usual Mac menus and keys: ⌘O, ⌘S, ⌘Z,
 ⌘F and ⌘G to find, ⌥⌘F to replace, ⌘L to go to a line, offset or percentage,
 ⇧⌘H (or F4) for the hex view. Wrapping, encoding and text size are in the View
-menu, and **Help > RawEdit Keys** lists everything. Files can be opened from
+menu, and **Help > RawEdit Keys** lists everything. The keys of the terminal
+version (Ctrl-S, Ctrl-F, Ctrl-G, Ctrl-H and the rest of the table above) work in
+the window as well. Files can be opened from
 the Finder, dropped on a window, or given on the command line with the options
 above:
 
