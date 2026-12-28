@@ -131,7 +131,9 @@ until then the total reads `?` and a position that is only estimated is marked
 version, in a window per file, with the usual Mac menus and keys: ⌘O, ⌘S, ⌘Z,
 ⌘F and ⌘G to find, ⌥⌘F to replace, ⌘L to go to a line, offset or percentage,
 ⇧⌘H (or F4) for the hex view, ⇧⌘L for line numbers (for every window, and
-remembered). Wrapping, encoding and text size are in the View menu, and **Help > RawEdit Keys** lists everything. The keys of the terminal
+remembered). Everything a command-line option sets is in the **Options** menu
+(hex view, line numbers, wrap mode and column, encoding, file lock, safe save,
+the screens kept ready), text size is in the View menu, and **Help > RawEdit Keys** lists everything. The keys of the terminal
 version (Ctrl-S, Ctrl-F, Ctrl-G, Ctrl-H and the rest of the table above) work in
 the window as well. Files can be opened from
 the Finder, dropped on a window, or given on the command line with the options

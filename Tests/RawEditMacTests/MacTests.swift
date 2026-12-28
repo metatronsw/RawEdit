@@ -171,7 +171,17 @@ let sample = """
     _ = NSApplication.shared
     let delegate = AppDelegate()
     let bar = delegate.makeMenus()
-    #expect(bar.items.map { $0.title } == ["RawEdit", "File", "Edit", "View", "Go", "Window", "Help"])
+    #expect(bar.items.map { $0.title } == ["RawEdit", "File", "Edit", "Options", "View", "Go", "Window", "Help"])
+
+    // The rule: whatever a command-line option of the terminal version sets is in
+    // the Options menu. Each item there names the option it stands for.
+    var words = LaunchOptions.usage.components(separatedBy: CharacterSet(charactersIn: " \n[]"))
+    words = words.filter { $0.hasPrefix("--") }
+    let switches = Set(words).subtracting(["--help"])
+    let optionsMenu = try #require(bar.items.first { $0.title == "Options" }?.submenu)
+    let offered = Set(optionsMenu.items.compactMap { $0.representedObject as? String })
+    #expect(switches.count >= 9)
+    #expect(offered == switches, "command-line options and the Options menu differ")
 
     var keys: [String: String] = [:]
     var count = 0

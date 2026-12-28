@@ -11,6 +11,13 @@ jelenleg a terminálos és a macOS-es (AppKit) felület létezik.
 - **Előbb megbeszélés, utána kód.** Csak elfogadott változtatást kezdj el megírni.
   A nyitott döntésekhez kérdéspanelt (AskUserQuestion) szeret, ajánlással.
 - **Commit és push csak kérésre.** A távoli tár az `origin`, az ág a `main`.
+- **Ami a terminálban `--kapcsolóval` elérhető, annak a macOS appban az Options
+  menüben is ott kell lennie** (2026-12-28-i kérés). Új kapcsolónál: a
+  `LaunchOptions.usage`-be és a feldolgozásba, a `Session`-be parancsként (hogy
+  futás közben is állítható legyen, minden felületen), és az `AppDelegate`
+  Options menüjébe olyan menüpontként, amelynek `representedObject`-je a kapcsoló
+  neve. Az `everyMenuCommandHasAReceiverAndItsOwnKey` teszt elbukik, ha a két lista
+  eltér.
 - **A macOS appot érintő minden változtatás után** építs új debug buildet és indítsd
   el, hogy a felhasználó rögtön kipróbálhassa (2026-12-28-i kérés):
   `make debug-app SWIFT=… BUILD=…`, majd `open -n RawEdit.app`. Csak azt a futó
@@ -183,7 +190,7 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `swift test`: 63 teszt (Swift Testing) öt tesztcélban: a `raweditTests` az
+- `swift test`: 65 teszt (Swift Testing) öt tesztcélban: a `raweditTests` az
   `InputParser`-t, a `RawEditSessionTests` a közös vezérlést (keresés, csere,
   mentés, bezárás, ugrások), a `RawEditMacTests` a Mac felületet próbálja.
 - **Mac felület ellenőrzése**: képernyőfelvételre ebből a munkamenetből nincs jog,
@@ -242,7 +249,9 @@ Még nem készült el (korábban szóba került, de nincs megrendelve):
   folyamatot írja ki);
 - Windows terminál és zárolás, UTF-16;
 - Lua és Swift szkriptelés;
-- fix tördelési oszlop futás közbeni állítása, nano-szerű alsó súgósáv;
+- nano-szerű alsó súgósáv; a terminálban nincs billentyű a tördelési oszlopra, a
+  zárolásra, a biztonságos mentésre és a pufferre (a `Session` parancsai megvannak:
+  `.wrapColumn`, `.toggleLock`, `.toggleSafeSave`, `.bufferScreens`);
 - szótördeléssel a százalékos ugrás óriássoron belül 40–90 ms (tördelés nélkül
   3–4 ms): gyorsítható lenne.
 

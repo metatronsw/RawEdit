@@ -415,13 +415,10 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
     @objc func chooseWrap(_ sender: NSMenuItem) { perform(.setWrap(WrapMode.allCases[sender.tag])) }
     @objc func chooseEncoding(_ sender: NSMenuItem) { perform(.setEncoding(TextEncoding.allCases[sender.tag])) }
 
-    @objc func toggleSafeSave(_ sender: Any?) {
-        session.saveMode = session.saveMode == .inPlace ? .safeRewrite : .inPlace
-        session.message = session.saveMode == .safeRewrite
-            ? "Saves that have to move data write a new copy of the file"
-            : "Saves that have to move data shift it inside the file"
-        refresh()
-    }
+    @objc func toggleSafeSave(_ sender: Any?) { perform(.toggleSafeSave) }
+    @objc func toggleLock(_ sender: Any?) { perform(.toggleLock) }
+    @objc func chooseWrapColumn(_ sender: Any?) { perform(.wrapColumn) }
+    @objc func chooseBufferScreens(_ sender: Any?) { perform(.bufferScreens) }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
@@ -437,6 +434,13 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
         case #selector(chooseEncoding(_:)):
             item.state = TextEncoding.allCases[item.tag] == editor.encoding ? .on : .off
         case #selector(toggleSafeSave(_:)): item.state = session.saveMode == .safeRewrite ? .on : .off
+        case #selector(toggleLock(_:)): item.state = session.document.isLocked ? .on : .off
+        case #selector(chooseWrapColumn(_:)):
+            item.state = editor.wrapColumn == nil ? .off : .on
+            item.title = "Wrap at Column" + (editor.wrapColumn.map { " \($0)" } ?? "") + "…"
+            return editor.mode == .text
+        case #selector(chooseBufferScreens(_:)):
+            item.title = "Screens Kept Ready (\(editor.bufferScreens))…"
         case #selector(goToLine(_:)), #selector(goToColumn(_:)): return editor.mode == .text
         default: break
         }

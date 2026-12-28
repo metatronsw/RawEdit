@@ -551,3 +551,36 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
     #expect(try doc.save().strategy == .patchInPlace)
     #expect(contents(real) == Array("Y0123456789".utf8))
 }
+
+@Test func lockCanBeTakenAndGivenUpWhileOpen() throws {
+    let dir = TempDir()
+    let path = dir.file("a", Array("abc".utf8))
+    let first = try Document(path: path, tuning: smallTuning)
+    #expect(!first.isLocked)
+    try first.setLocked(true)
+    #expect(first.isLocked)
+    #expect(throws: RawEditError.self) { _ = try Document(path: path, options: .init(lock: true)) }
+
+    // Somebody else has it: asking for it fails and changes nothing.
+    let second = try Document(path: path, tuning: smallTuning)
+    #expect(throws: RawEditError.self) { try second.setLocked(true) }
+    #expect(!second.isLocked)
+    try first.setLocked(false)
+    #expect(!first.isLocked)
+    try second.setLocked(true)
+    #expect(second.isLocked)
+    // It stays through a save.
+    second.insert([0x41], at: 0)
+    try second.save(mode: .safeRewrite)
+    #expect(second.isLocked)
+    #expect(throws: RawEditError.self) { _ = try Document(path: path, options: .init(lock: true)) }
+
+    // A document without a file yet takes the lock when it is first saved.
+    let newPath = dir.url.appendingPathComponent("new").path
+    let fresh = Document(newFileAt: newPath)
+    try fresh.setLocked(true)
+    fresh.insert([0x42], at: 0)
+    try fresh.save()
+    #expect(fresh.isLocked)
+    #expect(throws: RawEditError.self) { _ = try Document(path: newPath, options: .init(lock: true)) }
+}

@@ -344,3 +344,48 @@ final class Harness {
     }
     #expect(lenient.paths == ["a.txt"])
 }
+
+@Test func optionsCanBeChangedWhileOpen() throws {
+    let dir = TempDir()
+    let path = dir.file("a", "some text that is long enough to wrap somewhere\n")
+    let harness = try Harness(path: path)
+    let session = harness.session
+
+    // --lock
+    #expect(!session.statusInfo().isLocked)
+    session.perform(.toggleLock)
+    #expect(session.statusInfo().isLocked && session.message == "The file is locked while it is open")
+    let other = try Harness(path: path)
+    other.session.perform(.toggleLock)
+    #expect(!other.session.statusInfo().isLocked && other.session.message.hasPrefix("Cannot lock"))
+    session.perform(.toggleLock)
+    #expect(!session.statusInfo().isLocked)
+
+    // --safe-save
+    #expect(session.saveMode == .inPlace)
+    session.perform(.toggleSafeSave)
+    #expect(session.saveMode == .safeRewrite)
+    session.perform(.toggleSafeSave)
+    #expect(session.saveMode == .inPlace)
+
+    // --wrap-column
+    session.perform(.wrapColumn)
+    #expect(harness.promptLabel?.hasPrefix("Wrap at column") == true)
+    session.answer(prompt: "20")
+    #expect(harness.editor.wrapColumn == 20 && session.message == "Wrap: at column 20")
+    session.perform(.wrapColumn)
+    if case .prompt(let prompt) = session.interaction { #expect(prompt.suggestion == "20") }
+    session.answer(prompt: "zero")
+    #expect(harness.editor.wrapColumn == 20 && session.message == "Did not understand \"zero\"")
+    session.perform(.wrapColumn)
+    session.answer(prompt: "")
+    #expect(harness.editor.wrapColumn == nil && session.message == "Wrap: at the window's width")
+
+    // --buffer
+    session.perform(.bufferScreens)
+    session.answer(prompt: "7")
+    #expect(harness.editor.bufferScreens == 7)
+    session.perform(.bufferScreens)
+    session.answer(prompt: "5000")
+    #expect(harness.editor.bufferScreens == 7)
+}

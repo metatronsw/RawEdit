@@ -78,6 +78,16 @@ public enum Command {
     case setWrap(WrapMode)
     case nextEncoding
     case setEncoding(TextEncoding)
+
+    // Options (what the command line can also set)
+    /// Asks for the column to wrap at (nothing = the window's width).
+    case wrapColumn
+    /// Asks how many screens of text to keep ready around the view.
+    case bufferScreens
+    /// The exclusive lock on the file, taken or given up.
+    case toggleLock
+    /// Whether saves that have to move data write a new copy instead.
+    case toggleSafeSave
 }
 
 /// One open document and everything that happens to it, independent of how it is
@@ -589,6 +599,54 @@ public final class Session {
             try setEncoding(all[(all.firstIndex(of: editor.encoding)! + 1) % all.count])
         case .setEncoding(let encoding):
             try setEncoding(encoding)
+
+        case .wrapColumn: promptWrapColumn()
+        case .bufferScreens: promptBufferScreens()
+        case .toggleLock:
+            do {
+                try document.setLocked(!document.isLocked)
+                message = document.isLocked
+                    ? "The file is locked while it is open" : "The file is no longer locked"
+            } catch {
+                message = "Cannot lock: \(error)"
+            }
+        case .toggleSafeSave:
+            saveMode = saveMode == .inPlace ? .safeRewrite : .inPlace
+            message = saveMode == .safeRewrite
+                ? "Saves that have to move data write a new copy of the file"
+                : "Saves that have to move data shift it inside the file"
+        }
+    }
+
+    private func promptWrapColumn() {
+        ask(
+            "Wrap at column (a number; nothing = the window's width): ",
+            suggestion: editor.wrapColumn.map { "\($0)" } ?? ""
+        ) { [self] answer in
+            guard let text = answer?.trimmingCharacters(in: .whitespaces) else { return }
+            if text.isEmpty {
+                editor.wrapColumn = nil
+                message = "Wrap: at the window's width"
+            } else if let column = Int(text), column > 0 {
+                editor.wrapColumn = column
+                message = "Wrap: at column \(column)"
+            } else {
+                message = "Did not understand \"\(text)\""
+                return
+            }
+            do { try editor.reveal() } catch { message = "Error: \(error)" }
+        }
+    }
+
+    private func promptBufferScreens() {
+        ask("Screens of text kept ready around the view (0-1000): ", suggestion: "\(editor.bufferScreens)") { [self] answer in
+            guard let text = answer?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return }
+            guard let screens = Int(text), (0...1000).contains(screens) else {
+                message = "Did not understand \"\(text)\""
+                return
+            }
+            editor.bufferScreens = screens
+            message = "Keeping \(screens) screens of text ready before and after the view"
         }
     }
 

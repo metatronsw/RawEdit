@@ -189,8 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static let keys = """
         Files
           ⌘N  new          ⌘O  open          ⌘S  save          ⇧⌘S  save as          ⌘W  close
-          Files can also be dropped on a window. "Safe Save" (File menu) makes saves that
-          have to move data write a new copy instead of shifting it inside the file.
+          Files can also be dropped on a window.
 
         Editing
           ⌘Z  undo         ⇧⌘Z  redo         ⌘X ⌘C ⌘V  cut, copy, paste      ⌘A  select all
@@ -211,7 +210,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           ⇧⌘H / F4  text <-> hex view        Tab (hex view)  switch between hex and text column
           ⇧⌘K  hex view: line feed, carriage return, tab and other control characters as signs / dots
           ⇧⌘L  line numbers on / off (for every window, and remembered)
-          Wrap and Encoding are in the View menu.      ⌘+  ⌘-  ⌘0  text size
+          ⌘+  ⌘-  ⌘0  text size
+
+        Options
+          Everything a command-line option of the terminal version sets is in the Options
+          menu: hex view, control characters, line numbers, wrap mode and column, encoding,
+          locking the file, safe save (saves that have to move data write a new copy
+          instead of shifting it inside the file), and the screens of text kept ready.
 
         The terminal version's keys work here too
           Ctrl-S save   Ctrl-Q close   Ctrl-Z / Ctrl-Y undo / redo   Ctrl-F find   Ctrl-R replace
@@ -233,7 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showKeys(_ sender: Any?) {
         if helpWindow == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 780, height: 660),
+                contentRect: NSRect(x: 0, y: 0, width: 780, height: 740),
                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true)
             window.title = "RawEdit Keys"
             window.isReleasedWhenClosed = false
@@ -292,8 +297,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(file, "Close", #selector(NSWindow.performClose(_:)), "w")
         add(file, "Save", #selector(Window.saveDocument(_:)), "s")
         add(file, "Save As…", #selector(Window.saveDocumentAs(_:)), "s", [.command, .shift])
-        file.addItem(.separator())
-        add(file, "Safe Save (Write a New Copy)", #selector(Window.toggleSafeSave(_:)))
 
         let edit = menu("Edit")
         add(edit, "Undo", #selector(Window.undo(_:)), "z")
@@ -311,23 +314,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         edit.addItem(.separator())
         add(edit, "Overwrite Mode", #selector(Window.toggleOverwrite(_:)), "o", [.command, .option])
 
-        let view = menu("View")
-        add(view, "Hex View", #selector(Window.toggleHex(_:)), "h", [.command, .shift])
-        add(view, "Switch Between Hex and Text Column", #selector(Window.switchHexColumn(_:)))
-        add(view, "Control Characters as Signs", #selector(Window.toggleInvisibles(_:)), "k", [.command, .shift])
-        add(view, "Line Numbers", #selector(Window.toggleLineNumbers(_:)), "l", [.command, .shift])
-        view.addItem(.separator())
+        // Everything a command-line option sets is here too, so that nothing needs a
+        // terminal. Each item names its option; a test holds the two lists together.
+        let options = menu("Options")
+        func option(_ item: NSMenuItem, _ name: String) { item.representedObject = name }
+        option(add(options, "Hex View", #selector(Window.toggleHex(_:)), "h", [.command, .shift]), "--hex")
+        option(
+            add(options, "Control Characters as Signs", #selector(Window.toggleInvisibles(_:)), "k", [.command, .shift]),
+            "--hide-invisibles")
+        option(add(options, "Line Numbers", #selector(Window.toggleLineNumbers(_:)), "l", [.command, .shift]), "--no-line-numbers")
+        options.addItem(.separator())
         let wrap = NSMenu(title: "Wrap")
-        add(view, "Wrap", nil).submenu = wrap
+        let wrapItem = add(options, "Wrap", nil)
+        wrapItem.submenu = wrap
+        option(wrapItem, "--wrap")
         let wrapNames: [WrapMode: String] = [.word: "At Words", .character: "At Any Character", .none: "Off"]
         for (index, mode) in WrapMode.allCases.enumerated() {
             add(wrap, wrapNames[mode] ?? mode.rawValue, #selector(Window.chooseWrap(_:)), tag: index)
         }
+        option(add(options, "Wrap at Column…", #selector(Window.chooseWrapColumn(_:))), "--wrap-column")
         let encoding = NSMenu(title: "Encoding")
-        add(view, "Encoding", nil).submenu = encoding
+        let encodingItem = add(options, "Encoding", nil)
+        encodingItem.submenu = encoding
+        option(encodingItem, "--encoding")
         for (index, one) in TextEncoding.allCases.enumerated() {
             add(encoding, one.displayName, #selector(Window.chooseEncoding(_:)), tag: index)
         }
+        options.addItem(.separator())
+        option(add(options, "Lock File While Open", #selector(Window.toggleLock(_:))), "--lock")
+        option(add(options, "Safe Save (Write a New Copy)", #selector(Window.toggleSafeSave(_:))), "--safe-save")
+        options.addItem(.separator())
+        option(add(options, "Screens Kept Ready…", #selector(Window.chooseBufferScreens(_:))), "--buffer")
+
+        let view = menu("View")
+        add(view, "Switch Between Hex and Text Column", #selector(Window.switchHexColumn(_:)))
         view.addItem(.separator())
         add(view, "Bigger", #selector(biggerText(_:)), "+")
         add(view, "Smaller", #selector(smallerText(_:)), "-")

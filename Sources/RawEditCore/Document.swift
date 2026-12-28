@@ -110,6 +110,20 @@ public final class Document {
         isLocked = options.lock
     }
 
+    /// Takes or gives up the exclusive lock on the file while the document is open.
+    /// A document without a file yet takes the lock when it is first saved.
+    public func setLocked(_ locked: Bool) throws {
+        guard locked != isLocked else { return }
+        if let source = original as? FileSource {
+            if locked {
+                guard source.file.tryLock() else { throw RawEditError.fileLocked(path: source.path) }
+            } else {
+                source.file.unlock()
+            }
+        }
+        isLocked = locked
+    }
+
     // MARK: Reading
 
     public var count: Int { table.count }
