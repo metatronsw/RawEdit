@@ -1829,24 +1829,32 @@ public final class Editor {
         let inHex = hexPane == .hex
 
         // UTF-8: a character of several bytes is shown at its first byte, the cells of
-        // its other bytes are filled in. Only where it fits: all its bytes in one row,
-        // and something to show (not a combining mark on its own). Per visible byte:
-        // 0 = shown as a single byte, 1 = filler, 2 = right half of a wide character,
-        // otherwise the character.
-        var whole = [UInt32](repeating: 0, count: bytes.count)
+        // its other bytes are filled in, also when its bytes are in two rows. (A wide
+        // character whose first byte is the last of a row takes one cell more to the
+        // right.) Not shown: what has no width of its own, a combining mark.
+        // Per byte, from `lead` bytes before the view to 3 after it: 0 = shown as a
+        // single byte, 1 = filler, 2 = right half of a wide character, otherwise the character.
+        let lead = min(3, topOffset)
+        var whole: [UInt32] = []
         if encoding == .utf8 {
+            let around = try document.bytes(
+                in: min(topOffset, count) - min(lead, count)..<min(count, topOffset + b * height + 3))
+            whole = [UInt32](repeating: 0, count: around.count)
             var i = 0
-            while i < bytes.count {
-                guard bytes[i] >= 0xC2 else {
+            while i < around.count {
+                guard around[i] >= 0xC2 else {
                     i += 1
                     continue
                 }
-                let (scalar, length) = encoding.decode(bytes, at: i)
-                if let scalar, length > 1, i % b + length <= b {
+                let (scalar, length) = encoding.decode(around, at: i)
+                if let scalar, length > 1 {
                     let cells = columnWidth(scalar)
-                    if cells >= 1, cells <= length {
+                    // Where in its row the first byte is.
+                    let place = ((i - lead) % b + b) % b
+                    let spills = cells == 2 && place == b - 1
+                    if cells >= 1, cells <= length, !spills || ascii + b < width {
                         whole[i] = scalar.value
-                        for k in 1..<length { whole[i + k] = k < cells ? 2 : 1 }
+                        for k in 1..<length { whole[i + k] = k < cells && place + k < b ? 2 : 1 }
                     }
                 }
                 i += length
@@ -1883,13 +1891,14 @@ public final class Editor {
                 put(Cell(Editor.hexDigits[Int(byte & 0xF)], hexStyle), column + 1, r, &frame)
 
                 var shown = Cell(".", textStyle.union(.dim))
-                let part = whole[offset - topOffset]
+                let part = whole.isEmpty ? 0 : whole[offset - topOffset + lead]
                 if part == 1 {
                     shown.scalar = "\u{B7}"
                 } else if part == 2 {
                     shown = .continuation
                 } else if part != 0, let scalar = Unicode.Scalar(part) {
                     shown = Cell(scalar, textStyle)
+                    if i == b - 1, columnWidth(scalar) == 2 { put(.continuation, ascii + b, r, &frame) }
                 } else if showInvisibles, byte != 0, byte < 0x20 || byte == 0x7F {
                     shown.scalar = Editor.sign(forControl: byte)
                 } else if byte >= 0x20, byte < 0x7F {

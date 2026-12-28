@@ -878,18 +878,32 @@ func referenceColumn(_ editor: Editor) throws -> (column: Int, count: Int) {
 
 @Test func hexViewShowsWholeCharactersAtTheirFirstByte() throws {
     // é (2 bytes), 漢 (3 bytes, double width), a combining accent on its own (2 bytes),
-    // an invalid byte, an emoji (4 bytes, double width); then ő split between two rows.
+    // an invalid byte, an emoji (4 bytes, double width); then ő split between two rows:
+    // it is shown where it starts, and its second byte is a filler in the next row.
     let bytes = Array("aé漢e\u{0301}".utf8) + [0xFF] + Array("😀xő".utf8)
     #expect(bytes.count == 17)
     let editor = Editor(document: Document(bytes: bytes), columns: 80, rows: 3)
     try editor.setMode(.hex)
     let frame = try editor.render()
     let text = (0..<16).map { frame[60 + $0, 0] }
-    let expected: [Unicode.Scalar] = ["a", "é", "·", "漢", "\u{0}", "·", "e", ".", ".", ".", "😀", "\u{0}", "·", "·", "x", "."]
+    let expected: [Unicode.Scalar] = ["a", "é", "·", "漢", "\u{0}", "·", "e", ".", ".", ".", "😀", "\u{0}", "·", "·", "x", "ő"]
     #expect(text.map(\.scalar) == expected)
     #expect(text[2].style == .dim && text[5].style == .dim)
     #expect(text[1].style == [])
-    #expect(frame[60, 1].scalar == ".")  // second half of the split character
+    #expect(frame[60, 1].scalar == "·")
+    #expect(frame[60, 1].style == .dim)
+
+    // A wide character starting at the last byte of a row takes one more cell there;
+    // scrolled so that it starts above the view, its other bytes are still fillers.
+    let wide = Editor(document: Document(bytes: Array(String(repeating: "x", count: 15).utf8) + Array("漢yz".utf8) + [UInt8](repeating: 0x41, count: 40)), columns: 80, rows: 2)
+    try wide.setMode(.hex)
+    var shown = try wide.render()
+    #expect(shown[75, 0].scalar == "漢" && shown[76, 0].isContinuation)
+    #expect(shown[60, 1].scalar == "·" && shown[61, 1].scalar == "·" && shown[62, 1].scalar == "y")
+    try wide.scroll(rows: 1)
+    shown = try wide.render()
+    #expect(wide.topOffset == 16)
+    #expect(shown[60, 0].scalar == "·" && shown[61, 0].scalar == "·" && shown[62, 0].scalar == "y")
 
     // Selecting the first byte of é marks that cell only; its second byte is its own cell.
     try editor.goTo(offset: 2)
