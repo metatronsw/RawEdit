@@ -132,6 +132,7 @@ final class StatusBarView: NSView {
         var left = humanSize(status.size) + "   " + (status.mode == .hex ? "HEX" : "TEXT")
         left += " " + (status.overwrite ? "OVR" : "INS") + " " + status.encoding.displayName
         if status.mode == .text { left += " wrap:" + status.wrap.rawValue }
+        if status.isInMemory { left += " MEM" }
         if status.isLocked { left += " LOCKED" }
         if status.isSelecting { left += " SELECT" }
         info.stringValue = left

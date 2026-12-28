@@ -637,7 +637,7 @@ func longLineText(_ n: Int, newlineOneIn: Int, _ rng: inout SplitMix) -> String 
     let path = dir.appendingPathComponent("big.txt").path
     FileManager.default.createFile(atPath: path, contents: Data(bytes))
 
-    let document = try Document(path: path)
+    let document = try Document(path: path, options: .init(memory: .never))
     let editor = Editor(document: document, columns: 60, rows: 6)
     editor.wrap = .none
     // Nothing is indexed: neither end of the long line can be found from its middle.
@@ -931,7 +931,7 @@ final class UnindexedFile {
     // somewhere inside the line. Going to just before that start used to never return.
     let file = UnindexedFile([UInt8](repeating: 0x61, count: 3 << 20))
     for viaKeys in [true, false] {
-        let editor = Editor(document: try Document(path: file.path), columns: 80, rows: 24)
+        let editor = Editor(document: try Document(path: file.path, options: .init(memory: .never)), columns: 80, rows: 24)
         editor.wrap = .none
         try editor.goTo(offset: 2_500_000)
         try editor.move(.lineStart)
@@ -957,7 +957,7 @@ final class UnindexedFile {
 
 @Test func halfTypedHexByteAfterSaveAndReload() throws {
     let file = UnindexedFile(Array("AB".utf8))
-    let doc = try Document(path: file.path)
+    let doc = try Document(path: file.path, options: .init(memory: .never))
     let editor = Editor(document: doc, columns: 80, rows: 24)
     try editor.setMode(.hex)
     try editor.goTo(offset: 2)

@@ -312,6 +312,13 @@ final class Harness {
     }
     #expect(options.startHex && options.encoding == .latin2 && options.wrap == .none && options.bufferScreens == 5)
     #expect(options.paths == ["file.txt"] && options.startLine == 12 && options.saveMode == .safeRewrite)
+    #expect(options.memory == .automatic)
+    if case .run(let always) = LaunchOptions.parse(["--memory"]), case .run(let never) = LaunchOptions.parse(["--no-memory"]) {
+        #expect(always.memory == .always && never.memory == .never)
+    } else {
+        Issue.record("--memory not parsed")
+    }
+    #expect(LaunchOptions.usage.contains("--memory") && LaunchOptions.usage.contains("--no-memory"))
 
     if case .failure(let text) = LaunchOptions.parse(["--nope"]) {
         #expect(text.hasPrefix("unknown option --nope"))
@@ -331,4 +338,137 @@ final class Harness {
         return
     }
     #expect(lenient.paths == ["a.txt"])
+}
+
+@Test func smallFilesAreEditedInMemory() throws {
+    let dir = TempDir()
+    let text = (1...500).map { "line \($0)\n" }.joined()
+    let path = dir.file("a", text)
+
+    // The whole line index is there before any background work has run.
+    let session = try LaunchOptions().makeSession(path: path)
+    #expect(session.document.isInMemory && session.statusInfo().isInMemory)
+    #expect(session.statusInfo().position?.lineCount == 501)
+    #expect(try session.editor.goTo(line: 400))
+    #expect(session.statusInfo().position?.line == 400)
+
+    var options = LaunchOptions()
+    options.memory = .never
+    #expect(try !options.makeSession(path: path).statusInfo().isInMemory)
+    // A file that does not exist yet has nowhere else to be until it is saved.
+    #expect(try options.makeSession(path: dir.path("b")).statusInfo().isInMemory)
+    #expect(try LaunchOptions().makeSession(path: nil).statusInfo().isInMemory)
+
+    // Undo goes back through a save that had to move data.
+    let harness = try Harness(path: path)
+    harness.type("first ")
+    harness.session.perform(.save)
+    #expect(harness.session.message.hasPrefix("Saved: moved and wrote"))
+    #expect(!harness.session.message.contains("undo history cleared"))
+    #expect(contents(path) == "first " + text)
+    #expect(!harness.session.statusInfo().isModified)
+    harness.session.perform(.undo)
+    #expect(harness.text == text && harness.session.statusInfo().isModified)
+    harness.session.perform(.save)
+    #expect(contents(path) == text)
+}
+
+@Test func aFileRemovedWhileOpenIsWrittenAgain() throws {
+    let dir = TempDir()
+    let path = dir.file("a", "one\ntwo\n")
+    let harness = try Harness(path: path)
+    let session = harness.session
+    try FileManager.default.removeItem(atPath: path)
+
+    // Said once; what is open stays as it is.
+    #expect(session.tick())
+    #expect(session.message.hasPrefix("Warning: this file was removed"))
+    #expect(!session.tick())
+    #expect(harness.text == "one\ntwo\n")
+    harness.type("zero\n")
+    #expect(harness.text == "zero\none\ntwo\n")
+
+    session.perform(.save)
+    #expect(harness.choiceKeys == "orn")
+    session.answer(choice: "o")
+    #expect(contents(path) == "zero\none\ntwo\n")
+    #expect(!session.statusInfo().isModified && !session.tick())
+    session.perform(.undo)
+    #expect(harness.text == "one\ntwo\n")
+
+    // Cut short by another program, with nothing unsaved: shown as it is on disk now.
+    session.perform(.redo)
+    try "ze".write(toFile: path, atomically: false, encoding: .utf8)
+    #expect(session.tick())
+    #expect(harness.text == "ze" && session.message == "File changed on disk: reloaded")
+}
+
+@Test func memoryLimitOption() throws {
+    // Bytes, or with a unit of 1024, 1024² or 1024³, in either case.
+    #expect(LaunchOptions.byteSize("12345") == 12345)
+    #expect(LaunchOptions.byteSize("0") == 0 && LaunchOptions.byteSize("0M") == 0)
+    #expect(LaunchOptions.byteSize("3K") == 3 * 1024 && LaunchOptions.byteSize("3k") == 3 * 1024)
+    #expect(LaunchOptions.byteSize("10M") == Document.defaultMemoryLimit)
+    #expect(LaunchOptions.byteSize("10m") == 10 * 1024 * 1024)
+    #expect(LaunchOptions.byteSize("2G") == 2 * 1024 * 1024 * 1024 && LaunchOptions.byteSize("2g") == 2 << 30)
+    #expect(LaunchOptions.byteSize("64MB") == 64 << 20 && LaunchOptions.byteSize("64MiB") == 64 << 20)
+    #expect(LaunchOptions.byteSize("1.5K") == 1536 && LaunchOptions.byteSize("0.5g") == 1 << 29)
+    for wrong in ["", "M", "abc", "-1", "+5", "1.5", "1e3", "5T", "5 M", "1.2.3M", ".5M", "5.M", "inf", "0x10", "99999999999G"] {
+        #expect(LaunchOptions.byteSize(wrong) == nil, "\(wrong)")
+    }
+
+    func parsed(_ arguments: String...) -> LaunchOptions? {
+        if case .run(let options) = LaunchOptions.parse(arguments) { return options }
+        return nil
+    }
+    #expect(parsed()?.memoryLimit == Document.defaultMemoryLimit)
+    #expect(parsed("--memory-limit", "64M")?.memoryLimit == 64 << 20)
+    #expect(parsed("--memory-limit", "64M")?.memory == .automatic)
+    // Nothing means what --no-memory does.
+    #expect(parsed("--memory-limit", "0")?.memory == .never)
+    // The last of the three counts.
+    #expect(parsed("--memory-limit", "1K", "--memory")?.memory == .always)
+    #expect(parsed("--memory", "--memory-limit", "1K")?.memory == .automatic)
+    #expect(parsed("--no-memory", "--memory-limit", "1K")?.memory == .automatic)
+    #expect(parsed("--memory-limit", "1K", "--no-memory")?.memory == .never)
+    #expect(parsed("--memory-limit", "0", "--memory-limit", "2K")?.memory == .automatic)
+    #expect(parsed("--memory-limit", "0", "--memory-limit", "2K")?.memoryLimit == 2048)
+
+    if case .failure(let text) = LaunchOptions.parse(["--memory-limit"]) {
+        #expect(text == "--memory-limit needs a value")
+    } else {
+        Issue.record("missing value accepted")
+    }
+    if case .failure(let text) = LaunchOptions.parse(["--memory-limit", "lots"]) {
+        #expect(text.hasPrefix("--memory-limit needs a size") && text.hasSuffix("not lots"))
+    } else {
+        Issue.record("wrong size accepted")
+    }
+    #expect(LaunchOptions.usage.contains("--memory-limit SIZE"))
+
+    // Up to the limit in memory, above it read from the file.
+    let dir = TempDir()
+    let options = parsed("--memory-limit", "1K")!
+    let line = String(repeating: "x", count: 15) + "\n"
+    let small = dir.file("small", String(repeating: line, count: 64))
+    let large = dir.file("large", String(repeating: line, count: 64) + "y")
+    #expect(try options.makeSession(path: small).statusInfo().isInMemory)
+    #expect(try !options.makeSession(path: large).statusInfo().isInMemory)
+    #expect(try !parsed("--memory-limit", "1023")!.makeSession(path: small).statusInfo().isInMemory)
+    #expect(try !parsed("--memory-limit", "0")!.makeSession(path: dir.file("empty", "")).statusInfo().isInMemory)
+    #expect(try parsed("--memory-limit", "1")!.makeSession(path: dir.path("empty")).statusInfo().isInMemory)
+
+    // Reloading decides by the same limit.
+    let harness = try Harness(options, path: small)
+    #expect(harness.session.statusInfo().isInMemory)
+    let handle = FileHandle(forWritingAtPath: small)!
+    try handle.seekToEnd()
+    try handle.write(contentsOf: Data("one more line\n".utf8))
+    try handle.close()
+    #expect(harness.session.tick())
+    #expect(harness.session.message == "File grew on disk: reloaded")
+    #expect(!harness.session.statusInfo().isInMemory)
+    #expect(harness.text.hasSuffix("x\none more line\n"))
+    harness.settle { harness.session.statusInfo().position?.lineCount == 66 }
+    #expect(harness.session.statusInfo().position?.lineCount == 66)
 }

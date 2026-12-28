@@ -79,6 +79,10 @@ rawedit [options] FILE [+LINE]
   --hex               start in hex view
   --lock              lock the file while it is open
   --safe-save         save by writing a new file instead of in place
+  --memory            read the whole file into memory, whatever its size
+  --no-memory         never read the whole file into memory
+  --memory-limit SIZE read files up to SIZE into memory (default 10M; bytes, or
+                      with K, M, G: 64M; 0 is --no-memory)
   --encoding NAME     utf8, latin1, latin2, cp1250, cp1252
   --wrap MODE         word, char, none
   --wrap-column N     wrap at a fixed column instead of the window width
@@ -156,6 +160,14 @@ RawEdit picks the cheapest way to save:
 In-place saving is fast and needs no extra disk space, but if a save that moves
 data is interrupted (power loss, killed process), the file is left damaged. Use
 `--safe-save` when that risk matters more than speed and disk space.
+
+**Small files** (up to 10 MB, or up to what `--memory-limit` says; any file with
+`--memory`, none with `--no-memory`; of these three the last one given counts)
+are read into memory when they are opened, and the status line shows `MEM`. Such
+a document no longer depends on its file: if another program deletes, replaces
+or cuts the file, what is open stays whole and can be saved again. Undo history
+survives every kind of save, and line numbers are known at once. Saving still
+writes only the changed bytes.
 
 ## Architecture
 

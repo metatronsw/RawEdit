@@ -42,6 +42,12 @@ func inode(_ path: String) -> Int {
 }
 
 let smallTuning = Document.Tuning(lineChunkShift: 4, ioBufferSize: 7, undoKeepLimit: 1 << 20)
+/// These files are tiny, but most tests here are about a document that reads its file.
+let onDisk = Document.Options(memory: .never)
+/// The same file read into memory, or left on disk.
+func openDocument(_ path: String, inMemory: Bool, lock: Bool = false) throws -> Document {
+    try Document(path: path, options: .init(lock: lock, memory: inMemory ? .always : .never), tuning: smallTuning)
+}
 
 /// Applies one random edit to both the document and the reference model.
 func randomEdit(_ doc: Document, _ model: inout [UInt8], _ rng: inout SplitMix) {
@@ -80,7 +86,7 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
     for round in 0..<30 {
         let dir = TempDir()
         let initial = randomBytes(Int.random(in: 0...300, using: &rng), &rng)
-        let doc = try Document(path: dir.file("a", initial), tuning: smallTuning)
+        let doc = try Document(path: dir.file("a", initial), options: onDisk, tuning: smallTuning)
         try doc.lineIndexer.run(bufferSize: 5)
         var model = initial
         var history = [model]
@@ -124,7 +130,7 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
     let initial = randomBytes(1000, &rng)
     let path = dir.file("a", initial)
     let node = inode(path)
-    let doc = try Document(path: path, tuning: smallTuning)
+    let doc = try Document(path: path, options: onDisk, tuning: smallTuning)
     try doc.lineIndexer.run()
     var model = initial
 
@@ -166,7 +172,7 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
         let dir = TempDir()
         let initial = randomBytes(Int.random(in: 50...400, using: &rng), &rng)
         let path = dir.file("a", initial)
-        let doc = try Document(path: path, tuning: smallTuning)
+        let doc = try Document(path: path, options: onDisk, tuning: smallTuning)
         try doc.lineIndexer.run()
         var model = initial
         var history = [model]
@@ -208,7 +214,7 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
         let initial = randomBytes(Int.random(in: 0...400, using: &rng), &rng)
         let path = dir.file("a", initial)
         let node = inode(path)
-        let doc = try Document(path: path, tuning: smallTuning)
+        let doc = try Document(path: path, options: onDisk, tuning: smallTuning)
         var model = initial
         for _ in 0..<3 {
             for _ in 0..<Int.random(in: 1...10, using: &rng) { randomEdit(doc, &model, &rng) }
@@ -229,7 +235,7 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
     let dir = TempDir()
     let initial = randomBytes(300, &rng)
     let path = dir.file("a", initial)
-    let doc = try Document(path: path, tuning: smallTuning)
+    let doc = try Document(path: path, options: onDisk, tuning: smallTuning)
     doc.insert([0x41], at: 100)
     #expect(doc.savePlan(mode: .inPlace).strategy == .shiftInPlace)
     #expect(doc.savePlan(mode: .inPlace).bytesToWrite == 201)
@@ -259,9 +265,20 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
     #expect(contents(path) == Array("hello\nworld".utf8))
     #expect(doc.path == path)
     doc.insert(Array("!".utf8), at: doc.count)
-    #expect(doc.savePlan() == SavePlan(strategy: .patchInPlace, bytesToWrite: 1, keepsUndo: false))
+    // A new document is in memory and stays there, so its history survives saving.
+    #expect(doc.isInMemory)
+    #expect(doc.savePlan() == SavePlan(strategy: .patchInPlace, bytesToWrite: 1, keepsUndo: true))
     try doc.save()
     #expect(contents(path) == Array("hello\nworld!".utf8))
+    #expect(doc.undo() != nil && doc.undo() != nil)
+    #expect(doc.count == 0 && doc.isModified)
+
+    // Unless memory was ruled out: then it goes on from its file, as any other.
+    let other = Document(options: .init(memory: .never))
+    other.insert(Array("abc".utf8), at: 0)
+    try other.save(to: path)
+    #expect(!other.isInMemory && !other.canUndo)
+    #expect(contents(path) == Array("abc".utf8))
 }
 
 @Test func batchReplace() throws {
@@ -322,7 +339,7 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
     var rng = SplitMix(9)
     let dir = TempDir()
     let initial = randomBytes(5000, &rng)
-    let doc = try Document(path: dir.file("a", initial), tuning: smallTuning)
+    let doc = try Document(path: dir.file("a", initial), options: onDisk, tuning: smallTuning)
     #expect(try doc.lineSummary().isComplete == false)
     #expect(try doc.offset(ofLine: 3) == nil)
     #expect(try doc.line(at: 100) == nil)
@@ -341,7 +358,7 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
 @Test func externalChangesAndReload() throws {
     let dir = TempDir()
     let path = dir.file("log", Array("one\ntwo\n".utf8))
-    let doc = try Document(path: path, tuning: smallTuning)
+    let doc = try Document(path: path, options: onDisk, tuning: smallTuning)
     try doc.lineIndexer.run()
     #expect(!doc.hasChangedOnDisk())
 
@@ -362,11 +379,11 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
     #expect(try doc.offset(ofLine: 2) == 8)
 }
 
-@Test func fileLockIsExclusive() throws {
+@Test(arguments: [false, true]) func fileLockIsExclusive(inMemory: Bool) throws {
     let dir = TempDir()
     let path = dir.file("a", Array("abc".utf8))
-    let first = try Document(path: path, options: .init(lock: true))
-    #expect(first.isLocked)
+    let first = try openDocument(path, inMemory: inMemory, lock: true)
+    #expect(first.isLocked && first.isInMemory == inMemory)
     #expect(throws: RawEditError.self) { _ = try Document(path: path, options: .init(lock: true)) }
     // The lock survives saving and is released when the document goes away.
     first.insert([0x41], at: 1)
@@ -376,13 +393,17 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
     try first.save(mode: .safeRewrite)
     #expect(throws: RawEditError.self) { _ = try Document(path: path, options: .init(lock: true)) }
     #expect(contents(path) == Array("BaAbc".utf8))
+    // Reloading takes the lock again, on whatever the file is by then.
+    try first.reloadFromDisk()
+    #expect(first.isLocked && first.isInMemory == inMemory)
+    #expect(throws: RawEditError.self) { _ = try Document(path: path, options: .init(lock: true)) }
 }
 
-@Test func lockIsReleasedOnClose() throws {
+@Test(arguments: [false, true]) func lockIsReleasedOnClose(inMemory: Bool) throws {
     let dir = TempDir()
     let path = dir.file("a", Array("abc".utf8))
     do {
-        let first = try Document(path: path, options: .init(lock: true))
+        let first = try openDocument(path, inMemory: inMemory, lock: true)
         #expect(first.isLocked)
     }
     let second = try Document(path: path, options: .init(lock: true))
@@ -412,7 +433,7 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
     let dir = TempDir()
     // 1000 lines of 10 bytes each.
     let bytes = Array((0..<1000).map { String(format: "line %04d", $0) + "\n" }.joined().utf8)
-    let doc = try Document(path: dir.file("a", bytes), tuning: smallTuning)
+    let doc = try Document(path: dir.file("a", bytes), options: onDisk, tuning: smallTuning)
     #expect(try doc.line(at: 500) == nil)
 
     // Stop the background pass after about a third of the file.
@@ -447,7 +468,7 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
         // Long stretches without line feeds, so most lookups have to go through the index.
         var bytes = [UInt8](repeating: 0x61, count: Int.random(in: 200...3000, using: &rng))
         for _ in 0..<Int.random(in: 0...6, using: &rng) { bytes[Int.random(in: 0..<bytes.count, using: &rng)] = 0x0A }
-        let doc = try Document(path: dir.file("f\(round)", bytes), tuning: smallTuning)
+        let doc = try Document(path: dir.file("f\(round)", bytes), options: onDisk, tuning: smallTuning)
         var model = bytes
         func check(_ note: String, complete: Bool) throws {
             let snapshot = doc.snapshot()
@@ -486,7 +507,7 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
     let dir = TempDir()
     var rng = SplitMix(11)
     let bytes = randomBytes(4000, &rng)
-    let doc = try Document(path: dir.file("a", bytes), tuning: smallTuning)
+    let doc = try Document(path: dir.file("a", bytes), options: onDisk, tuning: smallTuning)
     // The indexer stops after its first 1000 bytes.
     let indexer = doc.lineIndexer
     _ = try indexer.run(bufferSize: 1000) { _, _ in indexer.cancel() }
@@ -498,10 +519,10 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
     #expect(try doc.offset(ofLine: known.count - 1) == known[known.count - 1])
 }
 
-@Test func savingOverAFileThatWasReplacedWritesTheWholeDocument() throws {
+@Test(arguments: [false, true]) func savingOverAFileThatWasReplacedWritesTheWholeDocument(inMemory: Bool) throws {
     let dir = TempDir()
     let path = dir.file("a", Array("0123456789".utf8))
-    let doc = try Document(path: path, tuning: smallTuning)
+    let doc = try openDocument(path, inMemory: inMemory)
     doc.overwrite(at: 0, with: Array("X".utf8))
     #expect(doc.savePlan().strategy == .patchInPlace)
 
@@ -521,10 +542,10 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
     #expect(contents(path) == Array("X12345678Y".utf8))
 }
 
-@Test func savingAfterTheFileWasDeletedWritesItAgain() throws {
+@Test(arguments: [false, true]) func savingAfterTheFileWasDeletedWritesItAgain(inMemory: Bool) throws {
     let dir = TempDir()
     let path = dir.file("a", Array("0123456789".utf8))
-    let doc = try Document(path: path, tuning: smallTuning)
+    let doc = try openDocument(path, inMemory: inMemory)
     doc.overwrite(at: 0, with: Array("X".utf8))
     try FileManager.default.removeItem(atPath: path)
     #expect(throws: RawEditError.self) { try doc.save() }
@@ -533,12 +554,12 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
     #expect(!doc.hasChangedOnDisk())
 }
 
-@Test func rewritingThroughASymbolicLinkKeepsTheLink() throws {
+@Test(arguments: [false, true]) func rewritingThroughASymbolicLinkKeepsTheLink(inMemory: Bool) throws {
     let dir = TempDir()
     let real = dir.file("real", Array("0123456789".utf8))
     let link = dir.url.appendingPathComponent("link").path
     try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: real)
-    let doc = try Document(path: link, tuning: smallTuning)
+    let doc = try openDocument(link, inMemory: inMemory)
     doc.insert(Array("X".utf8), at: 0)
     #expect(try doc.save(mode: .safeRewrite).strategy == .rewrite)
     let type = (try FileManager.default.attributesOfItem(atPath: link))[.type] as? FileAttributeType

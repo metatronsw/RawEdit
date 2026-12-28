@@ -21,15 +21,52 @@ struct EditRecord {
     var removed: [Piece]
 }
 
-/// An editable sequence of bytes backed by a file that is never loaded into memory.
+/// An editable sequence of bytes backed by a file. A large file is never loaded
+/// into memory; a small one (see `Options.memoryLimit`) is read once when it is
+/// opened and the document then no longer depends on the file ("memory mode").
 ///
 /// Not thread-safe: use it from one thread (or actor). For background work take a
 /// `snapshot()`, and run `lineIndexer` on a background thread.
 public final class Document {
     public struct Options: Sendable {
+        /// Whether an opened file is read into memory as a whole.
+        public enum Memory: Sendable {
+            /// Files up to `memoryLimit` bytes are.
+            case automatic
+            case always
+            case never
+        }
+
         /// Hold an exclusive advisory lock on the file while it is open.
         public var lock: Bool
-        public init(lock: Bool = false) { self.lock = lock }
+        public var memory: Memory
+        /// The largest file, in bytes, that `.automatic` reads into memory.
+        public var memoryLimit: Int
+
+        public init(lock: Bool = false, memory: Memory = .automatic, memoryLimit: Int = Document.defaultMemoryLimit) {
+            self.lock = lock
+            self.memory = memory
+            self.memoryLimit = memoryLimit
+        }
+
+        func loadsIntoMemory(size: Int) -> Bool {
+            switch memory {
+            case .automatic: return size <= memoryLimit
+            case .always: return true
+            case .never: return false
+            }
+        }
+    }
+
+    /// Files up to this size are edited in memory unless asked otherwise: 10 MiB.
+    public static let defaultMemoryLimit = 10 << 20
+
+    /// What a document in memory knows about its file.
+    struct DiskCopy {
+        /// Which file was read or written; nil if it cannot be told on this platform.
+        var identity: FileIdentity?
+        /// The file is closed once it is in memory; it stays open only to hold a lock.
+        var lockFile: (any RandomAccessFile)?
     }
 
     struct Tuning {
@@ -45,6 +82,9 @@ public final class Document {
     /// Line indexes of [original, add].
     var indexes: [NewlineIndex]
     let tuning: Tuning
+    let options: Options
+    /// Set while `original` is a copy in memory of the file at `path`.
+    var diskCopy: DiskCopy?
 
     public internal(set) var path: String?
     /// Drives the line index of the file; run it in the background. Replaced after a
@@ -69,9 +109,10 @@ public final class Document {
 
     // MARK: Opening
 
-    init(source: any ByteSource, path: String?, tuning: Tuning) {
+    init(source: any ByteSource, path: String?, options: Options = Options(), tuning: Tuning) {
         original = source
         self.path = path
+        self.options = options
         self.tuning = tuning
         let originalIndex = NewlineIndex(source: source, shift: tuning.lineChunkShift)
         indexes = [originalIndex, NewlineIndex(source: add, shift: tuning.lineChunkShift)]
@@ -83,13 +124,13 @@ public final class Document {
     }
 
     /// New, empty, unnamed document.
-    public convenience init() {
-        self.init(source: MemorySource([]), path: nil, tuning: Tuning())
+    public convenience init(options: Options = Options()) {
+        self.init(source: MemorySource([]), path: nil, options: options, tuning: Tuning())
     }
 
     /// Empty document that will be written to `path` on its first save. Nothing is created until then.
-    public convenience init(newFileAt path: String) {
-        self.init(source: MemorySource([]), path: path, tuning: Tuning())
+    public convenience init(newFileAt path: String, options: Options = Options()) {
+        self.init(source: MemorySource([]), path: path, options: options, tuning: Tuning())
     }
 
     /// Document over bytes in memory (no file). Lines are indexed right away.
@@ -98,16 +139,47 @@ public final class Document {
         _ = try? lineIndexer.run()
     }
 
-    /// Opens a file. Nothing is read yet, so this is instant for any file size.
+    /// Opens a file. A file that goes into memory (see `Options`) is read now and
+    /// its lines are indexed; of any other nothing is read yet, so this is instant
+    /// for any file size.
     public convenience init(path: String, options: Options = Options()) throws {
         try self.init(path: path, options: options, tuning: Tuning())
     }
 
     convenience init(path: String, options: Options = Options(), tuning: Tuning) throws {
-        let source = try FileSource(path: path)
-        if options.lock, !source.file.tryLock() { throw RawEditError.fileLocked(path: path) }
-        self.init(source: source, path: path, tuning: tuning)
+        let before = FileStamp.read(path)
+        let file = try FileSource(path: path)
+        if options.lock, !file.file.tryLock() { throw RawEditError.fileLocked(path: path) }
+        let loaded = try Document.load(file, options: options, locked: options.lock)
+        self.init(source: loaded.source, path: path, options: options, tuning: tuning)
         isLocked = options.lock
+        adopt(loaded, stampBefore: before)
+    }
+
+    /// True when the content is held in memory and the file on disk is not read
+    /// any more: a small file, or a document that has no file yet.
+    public var isInMemory: Bool { !(original is FileSource) }
+
+    /// The open file that holds the lock, if there is one.
+    var heldFile: (any RandomAccessFile)? { (original as? FileSource)?.file ?? diskCopy?.lockFile }
+
+    typealias Loaded = (source: any ByteSource, copy: DiskCopy?)
+
+    /// Decides where source 0 lives: the open file itself, or a copy of it in memory.
+    static func load(_ file: FileSource, options: Options, locked: Bool) throws -> Loaded {
+        guard options.loadsIntoMemory(size: file.count) else { return (file, nil) }
+        let bytes = try file.bytes(in: 0..<file.count)
+        return (MemorySource(bytes), DiskCopy(identity: file.file.identity(), lockFile: locked ? file.file : nil))
+    }
+
+    /// Call after `loaded.source` became source 0. `stampBefore` is the file's stamp
+    /// from before it was read, so a change made while reading is noticed later.
+    func adopt(_ loaded: Loaded, stampBefore: FileStamp?) {
+        diskCopy = loaded.copy
+        guard loaded.copy != nil else { return }
+        if let stampBefore { stamp = stampBefore }
+        // Everything is at hand: no background pass, no line numbers that are not known yet.
+        _ = try? lineIndexer.run()
     }
 
     // MARK: Reading
@@ -392,15 +464,29 @@ public final class Document {
     }
 
     /// Drops all edits and undo history and shows the file as it is on disk now.
+    /// Its size now decides again whether it goes into memory.
     /// With `assumeAppendOnly` (log following) a file that only grew keeps its line index.
     public func reloadFromDisk(assumeAppendOnly: Bool = false) throws {
         guard let path else { throw RawEditError.noPath }
         let oldIndex = indexes[0]
+        let before = FileStamp.read(path)
         // Opened first: if the file is gone, the document (and its lock) stays as it is.
-        let source = try FileSource(path: path)
-        (original as? FileSource)?.file.unlock()
-        if isLocked, !source.file.tryLock() { throw RawEditError.fileLocked(path: path) }
+        let file = try FileSource(path: path)
+        let held = heldFile
+        held?.unlock()
+        let loaded: Loaded
+        do {
+            if isLocked, !file.file.tryLock() { throw RawEditError.fileLocked(path: path) }
+            loaded = try Document.load(file, options: options, locked: isLocked)
+        } catch {
+            if isLocked {
+                file.file.unlock()
+                _ = held?.tryLock()
+            }
+            throw error
+        }
         lineIndexer.cancel()
+        let source = loaded.source
         let index: NewlineIndex
         if assumeAppendOnly, source.count >= original.count {
             index = NewlineIndex(source: source, continuing: oldIndex)
@@ -408,6 +494,7 @@ public final class Document {
             index = NewlineIndex(source: source, shift: tuning.lineChunkShift)
         }
         rebase(onto: source, index: index, keepUndo: false)
+        adopt(loaded, stampBefore: before)
     }
 
     /// Points the document at `source`, whose content must equal the current document content
