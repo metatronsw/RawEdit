@@ -668,3 +668,160 @@ func longLineText(_ n: Int, newlineOneIn: Int, _ rng: inout SplitMix) -> String 
     try editor.move(.up)
     #expect(editor.cursor == 0)
 }
+
+/// Column (1-based, in characters) of the cursor and the number of characters in its
+/// line, counted from the line's start without any of the editor's bookkeeping.
+func referenceColumn(_ editor: Editor) throws -> (column: Int, count: Int) {
+    let bytes = try editor.document.bytes(in: 0..<editor.document.count)
+    var start = editor.cursor
+    while start > 0, bytes[start - 1] != 0x0A { start -= 1 }
+    var end = editor.cursor
+    while end < bytes.count, bytes[end] != 0x0A { end += 1 }
+    if end < bytes.count, end > start, bytes[end - 1] == 0x0D { end -= 1 }
+    let snapshot = editor.document.snapshot()
+    let from = TextLayout.Position(byte: start, column: 0)
+    let at = try TextLayout.advance(snapshot, editor.params, from: from, toByte: min(editor.cursor, end), contentEnd: end)
+    let whole = try TextLayout.advance(snapshot, editor.params, from: from, toByte: end, contentEnd: end)
+    return (at.character + 1, whole.character)
+}
+
+@Test func columnsAreCountedInCharacters() throws {
+    // Two-byte letters, a double-width character, a tab and a combining accent: each
+    // is one character, whatever it takes in bytes or on screen.
+    let first = "aé漢\tbe\u{0301}c"
+    let text = first + "\nárvíztűrő tükörfúrógép\r\n\nend"
+    for long in [false, true] {
+        for wrap in [WrapMode.word, .none] {
+            let editor = makeEditor(text, columns: 30, rows: 6)
+            editor.wrap = wrap
+            if long {
+                editor.longLineLimit = 4
+                editor.checkpointSpacing = 3
+            }
+            let note = "long \(long) wrap \(wrap)"
+            var status = try editor.status()
+            #expect(status.column == 1 && status.columnCount == 7, "\(note)")
+            // Before each character of the first line in turn; the accent goes with its letter.
+            let expected = [0: 1, 1: 2, 3: 3, 6: 4, 7: 5, 8: 6, 11: 7, 12: 8]
+            for (offset, column) in expected.sorted(by: { $0.key < $1.key }) {
+                try editor.goTo(offset: offset)
+                status = try editor.status()
+                #expect(status.column == column && status.columnCount == 7, "offset \(offset) \(note)")
+                #expect(!status.columnIsEstimate, "\(note)")
+            }
+            for (offset, column) in expected {
+                try editor.goTo(offset: 0)
+                #expect(try editor.goTo(column: column), "\(note)")
+                #expect(editor.cursor == offset, "column \(column) \(note)")
+            }
+            // Past the end of the line: its end.
+            #expect(try editor.goTo(column: 500))
+            #expect(editor.cursor == Array(first.utf8).count, "\(note)")
+            _ = try editor.goTo(line: 2)
+            try editor.move(.lineEnd)
+            status = try editor.status()
+            #expect(status.column == 23 && status.columnCount == 22, "\(note)")
+            _ = try editor.goTo(line: 3)
+            status = try editor.status()
+            #expect(status.column == 1 && status.columnCount == 0, "\(note)")
+            // Typing changes both.
+            _ = try editor.goTo(line: 4)
+            try editor.insert(text: "őő")
+            status = try editor.status()
+            #expect(status.column == 3 && status.columnCount == 5, "\(note)")
+        }
+    }
+}
+
+@Test func columnsInVeryLongLinesStayRightThroughEditsAndBecomeExactInTheBackground() throws {
+    var rng = SplitMix(47)
+    let moves: [Editor.Movement] = [.left, .right, .up, .down, .lineStart, .lineEnd, .pageDown, .wordLeft, .wordRight]
+    var sawEstimate = false
+    var sawUnknownCount = false
+    var keptAfterEdit = 0
+    for round in 0..<12 {
+        // Rounds without tabs: there, what is measured after an edit can always be kept.
+        var text = longLineText(Int.random(in: 2000...6000, using: &rng), newlineOneIn: [100_000, 1500][round % 2], &rng)
+        if round % 3 == 0 { text = text.replacingOccurrences(of: "\t", with: "_") }
+        let editor = makeEditor(
+            text, columns: Int.random(in: 20...60, using: &rng), rows: Int.random(in: 3...8, using: &rng))
+        editor.wrap = [.none, .word, .character][round % 3]
+        editor.longLineLimit = 32
+        editor.checkpointSpacing = 16
+        editor.columnReach = [40, 150, 600][round % 3]
+        editor.countReach = [20, 100][round % 2]
+        editor.columnJobSlice = [64, 300][round % 2]
+        editor.editReach = [8, 4096][round % 4 == 3 ? 0 : 1]
+
+        func finishMeasuring(_ note: String) throws {
+            var rounds = 0
+            while true {
+                _ = try editor.render()
+                _ = try editor.status()
+                guard let job = editor.columnJob() else { break }
+                editor.apply(try job.run())
+                rounds += 1
+                #expect(rounds < 10_000, "\(note)")
+                if rounds >= 10_000 { break }
+            }
+        }
+
+        for step in 0..<150 {
+            let note = "round \(round) step \(step)"
+            var edited = false
+            switch Int.random(in: 0..<14, using: &rng) {
+            case 0...3: try editor.move(moves.randomElement(using: &rng)!, extend: Int.random(in: 0..<5, using: &rng) == 0)
+            case 4: try editor.goTo(fraction: Double.random(in: 0...1, using: &rng))
+            case 5: try editor.jump(byFraction: Double.random(in: -0.3...0.3, using: &rng))
+            case 6: _ = try editor.goTo(column: Int.random(in: 1...3000, using: &rng))
+            case 7, 8:
+                try editor.insert(text: longLineText(Int.random(in: 1...3, using: &rng), newlineOneIn: 60, &rng))
+                edited = true
+            case 9:
+                try editor.deleteBackward()
+                edited = true
+            case 10:
+                try editor.deleteForward()
+                edited = true
+            case 11:
+                try editor.undo()
+                edited = true
+            case 12:
+                try editor.redo()
+                edited = true
+            default: try editor.move(.documentEnd)
+            }
+            _ = try editor.render()
+            let reference = try referenceColumn(editor)
+            var status = try editor.status()
+            // Whatever is shown as known is right.
+            if status.columnIsEstimate { sawEstimate = true } else { #expect(status.column == reference.column, "\(note)") }
+            if let count = status.columnCount {
+                #expect(count == reference.count, "\(note)")
+                if edited, reference.count > 400 { keptAfterEdit += 1 }
+            } else {
+                sawUnknownCount = true
+            }
+            if Int.random(in: 0..<3, using: &rng) == 0 {
+                try finishMeasuring(note)
+                status = try editor.status()
+                #expect(!status.columnIsEstimate, "\(note)")
+                #expect(status.column == reference.column, "\(note)")
+                #expect(status.columnCount == reference.count, "\(note)")
+                // Going to that column leads back here (unless the cursor was put inside a character).
+                let cursor = editor.cursor
+                try editor.move(.lineStart)
+                #expect(try editor.goTo(column: reference.column), "\(note)")
+                #expect(try referenceColumn(editor).column == reference.column, "\(note)")
+                // (The cursor may have been put before combining marks, which belong to the letter.)
+                #expect(editor.cursor >= cursor, "\(note)")
+                try editor.goTo(offset: cursor)
+                if editor.wrap == .none { try checkUnwrappedRender(editor, note) }
+            }
+        }
+    }
+    #expect(sawEstimate)
+    #expect(sawUnknownCount)
+    // Edits in long lines mostly keep the line's length known, without measuring again.
+    #expect(keptAfterEdit > 100, "kept \(keptAfterEdit)")
+}

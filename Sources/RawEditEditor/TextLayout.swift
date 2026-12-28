@@ -249,10 +249,13 @@ enum TextLayout {
 
     // MARK: Long lines
 
-    /// A character boundary inside a line and the display column it falls on.
+    /// A character boundary inside a line: the display column it falls on (tabs
+    /// expanded, double-width characters counting two) and how many characters come
+    /// before it in the line (each counting one; combining marks belong to their letter).
     struct Position: Sendable, Equatable {
         var byte: Int
         var column: Int
+        var character = 0
     }
 
     /// Display width of one decoded character at `column`, by the same rules as `rows`.
@@ -275,12 +278,27 @@ enum TextLayout {
     /// always a boundary (at most a few bytes past `toByte`).
     static func advance(
         _ snapshot: DocumentSnapshot, _ params: LayoutParams, from start: Position,
-        toByte: Int, contentEnd: Int, toColumn: Int = .max, spacing: Int = 0,
+        toByte: Int, contentEnd: Int, toColumn: Int = .max, toCharacter: Int = .max, spacing: Int = 0,
         _ mark: (Position) -> Void = { _ in }
     ) throws -> Position {
+        var sawTab = false
+        return try advance(
+            snapshot, params, from: start, toByte: toByte, contentEnd: contentEnd, toColumn: toColumn,
+            toCharacter: toCharacter, spacing: spacing, sawTab: &sawTab, mark)
+    }
+
+    /// As above; also sets `sawTab` if a tab was passed (after one, columns depend on
+    /// the column the text starts at).
+    static func advance(
+        _ snapshot: DocumentSnapshot, _ params: LayoutParams, from start: Position,
+        toByte: Int, contentEnd: Int, toColumn: Int = .max, toCharacter: Int = .max, spacing: Int = 0,
+        sawTab: inout Bool, _ mark: (Position) -> Void = { _ in }
+    ) throws -> Position {
         let tabWidth = max(params.tabWidth, 1)
+        let utf8 = params.encoding == .utf8
         var position = start.byte
         var column = start.column
+        var character = start.character
         var nextMark = spacing > 0 ? position + spacing : Int.max
         var window: [UInt8] = []
         var base = 0
@@ -291,31 +309,47 @@ enum TextLayout {
                 window = try snapshot.bytes(in: position..<min(position + (1 << 16), contentEnd))
                 index = 0
             }
-            // Printable ASCII is one column per byte in every supported encoding: skip runs of it.
-            let room = min(
-                window.count - index, toByte - position,
-                toColumn == .max ? Int.max : max(toColumn - column, 0), max(nextMark - position, 0))
-            let run = window.withUnsafeBufferPointer { bytes -> Int in
+            // Printable ASCII is one column per byte in every supported encoding, and in
+            // UTF-8 the two-byte letters below U+0300 are one column each: skip runs of those.
+            let room = min(window.count - index, toByte - position, max(nextMark - position, 0))
+            let most = min(
+                toColumn == .max ? Int.max : max(toColumn - column, 0),
+                toCharacter == .max ? Int.max : max(toCharacter - character, 0))
+            let (run, letters) = window.withUnsafeBufferPointer { bytes -> (Int, Int) in
                 var n = 0
-                while n < room, bytes[index + n] >= 0x20, bytes[index + n] < 0x7F { n += 1 }
-                return n
+                var count = 0
+                while n < room, count < most {
+                    let byte = bytes[index + n]
+                    if byte >= 0x20, byte < 0x7F {
+                        n += 1
+                    } else if utf8, byte >= 0xC2, byte <= 0xCB, n + 2 <= room, bytes[index + n + 1] & 0xC0 == 0x80 {
+                        n += 2
+                    } else {
+                        break
+                    }
+                    count += 1
+                }
+                return (n, count)
             }
             if run > 0 {
                 position += run
-                column += run
+                column += letters
+                character += letters
                 continue
             }
             let (decoded, length) = params.encoding.decode(window, at: index)
             let width = cellWidth(decoded, column: column, tabWidth: tabWidth)
-            if width > 0, column + width > toColumn { break }
+            if width > 0, column + width > toColumn || character >= toCharacter { break }
             if position >= nextMark {
-                mark(Position(byte: position, column: column))
+                mark(Position(byte: position, column: column, character: character))
                 nextMark = position + spacing
             }
+            if window[index] == 0x09 { sawTab = true }
             position += length
             column += width
+            if width > 0 { character += 1 }
         }
-        return Position(byte: position, column: column)
+        return Position(byte: position, column: column, character: character)
     }
 
     /// The cells of some columns of a long line.

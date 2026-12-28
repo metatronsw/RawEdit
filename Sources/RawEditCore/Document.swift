@@ -218,6 +218,9 @@ public final class Document {
         public var lowestOffset: Int
         /// The range that now holds the restored content of the last reverted edit.
         public var affected: Range<Int>
+        /// The smallest range that now holds everything that changed (what was restored
+        /// and whatever lies between the places it was restored to).
+        public var changed: Range<Int>
     }
 
     public var canUndo: Bool { !undoStack.isEmpty }
@@ -244,13 +247,27 @@ public final class Document {
         var inverse: [EditRecord] = []
         var lowest = Int.max
         var affected = 0..<0
+        var changed: Range<Int>?
         for edit in group.reversed() {
             let restoredLength = edit.removed.reduce(0) { $0 + $1.length }
+            // Follow the changed range through this replacement of `insertedLength`
+            // bytes at `offset` by `restoredLength` bytes.
+            let newEnd = edit.offset + restoredLength
+            if let range = changed {
+                let oldEnd = edit.offset + edit.insertedLength
+                let upper =
+                    range.upperBound >= oldEnd
+                    ? range.upperBound + restoredLength - edit.insertedLength
+                    : (range.upperBound <= edit.offset ? range.upperBound : newEnd)
+                changed = min(range.lowerBound, edit.offset)..<max(upper, newEnd)
+            } else {
+                changed = edit.offset..<newEnd
+            }
             inverse.append(apply(edit.offset..<edit.offset + edit.insertedLength, edit.removed))
             lowest = min(lowest, edit.offset)
             affected = edit.offset..<edit.offset + restoredLength
         }
-        return (inverse, UndoResult(lowestOffset: lowest, affected: affected))
+        return (inverse, UndoResult(lowestOffset: lowest, affected: affected, changed: changed ?? affected))
     }
 
     @discardableResult

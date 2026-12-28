@@ -53,6 +53,8 @@ public final class Editor {
     private var cacheParams: LayoutParams?
     /// What is known about the columns of the long lines in view, by line start.
     private var maps: [Int: ColumnMap] = [:]
+    /// Start of the line the status was last asked about (the cursor's line).
+    private var statusLineStart: Int?
     /// Progress of the line index when rows with unknown bounds were last looked at.
     private var provisionalStamp = -1
     /// Tunable for tests; see `TextLayout.longLineLimit` and `ColumnMap`.
@@ -62,6 +64,12 @@ public final class Editor {
     /// be much more than a screen's width, or the view and the cursor would be
     /// estimated separately and drift apart.
     var estimateReach = 64 << 10
+    /// The longest piece of line counted at once just to show how many characters the
+    /// line has; a longer one is counted in the background.
+    var countReach = 1 << 20
+    /// The largest insertion (and distance to the measured positions around an edit)
+    /// for which positions after the edit are carried over instead of measured again.
+    var editReach = 1 << 20
     var checkpointSpacing = 16 << 10
     var columnJobSlice = 16 << 20
     private var knownLineCount = 1
@@ -180,7 +188,7 @@ public final class Editor {
                 shift = exact.column
             } else {
                 var map = ColumnMap(start: row.start)
-                map.anchor = TextLayout.Position(byte: old, column: shift)
+                map.anchor = TextLayout.Position(byte: old, column: shift, character: shift)
                 maps[row.start] = map
             }
         } else {
@@ -209,6 +217,15 @@ public final class Editor {
         /// The last element of `exact` is where a lookup happened to end, not a regularly
         /// spaced one; the next lookup that goes a little further replaces it.
         var lastIsLoose = false
+        /// Where the line's content ends, as last seen (a limit for reading), and
+        /// whether that is the real end rather than a stand-in.
+        var end = 0
+        var endIsKnown = false
+        /// Somebody wants the whole line measured (to show how many characters it has).
+        var measureToEnd = false
+        /// The measured part has a tab in it: columns after it depend on the column the
+        /// text before it ends at.
+        var hasTabs = false
 
         /// Records that everything up to `position` has been measured exactly.
         mutating func extend(to position: TextLayout.Position, spacing: Int) {
@@ -227,30 +244,49 @@ public final class Editor {
     private enum ColumnTarget {
         case byte(Int)
         case column(Int)
+        /// The position before the n-th (0-based) character of the line.
+        case character(Int)
     }
 
-    /// The position in a long line of a byte offset, or of the character covering a
-    /// column (the end of the line's content if the line is shorter than that).
     private func locate(_ row: Row, _ wanted: ColumnTarget) throws -> TextLayout.Position {
+        try locate(start: row.start, end: row.start + row.contentLength, endIsKnown: !row.endIsProvisional, wanted)
+    }
+
+    /// The position in a line (from `start` to the end of its content at `end`) of a
+    /// byte offset, of the character covering a column, or of the n-th character;
+    /// the end of the line's content if the line is shorter than that.
+    private func locate(
+        start: Int, end: Int, endIsKnown: Bool = true, _ wanted: ColumnTarget
+    ) throws -> TextLayout.Position {
         typealias Position = TextLayout.Position
-        let end = row.start + row.contentLength
         let snapshot = document.snapshot()
         let layout = params
-        var map = maps[row.start] ?? ColumnMap(start: row.start)
-        defer { maps[row.start] = map }
+        var map = maps[start] ?? ColumnMap(start: start)
+        map.end = end
+        map.endIsKnown = endIsKnown
+        if endIsKnown, map.exact[map.exact.count - 1].byte > end {
+            // The line has become shorter than what was measured.
+            map.exact.removeAll { $0.byte > end }
+            map.lastIsLoose = false
+            if let hint = map.hint, hint.byte > end { map.hint = nil }
+            if let anchor = map.anchor, anchor.byte > end { map.anchor = nil }
+        }
+        defer { maps[start] = map }
         var target = wanted
 
         func isAtOrBefore(_ position: Position) -> Bool {
             switch target {
             case .byte(let byte): return position.byte <= byte
             case .column(let column): return position.column <= column
+            case .character(let character): return position.character <= character
             }
         }
-        /// How far the walk from `position` to the target is (a column is about a byte).
+        /// How far the walk from `position` to the target is (a column or character is about a byte).
         func distance(from position: Position) -> Int {
             switch target {
             case .byte(let byte): return byte - position.byte
             case .column(let column): return column - position.column
+            case .character(let character): return character - position.character
             }
         }
         /// The nearest exact position at or before the target.
@@ -267,13 +303,15 @@ public final class Editor {
         }
         /// Measures exactly from the end of the measured part up to `byte`.
         func measure(to byte: Int) throws {
+            var tab = false
             let reached = try TextLayout.advance(
                 snapshot, layout, from: map.exact[map.exact.count - 1], toByte: byte, contentEnd: end,
-                spacing: checkpointSpacing
+                spacing: checkpointSpacing, sawTab: &tab
             ) {
                 map.exact.append($0)
                 map.lastIsLoose = false
             }
+            if tab { map.hasTabs = true }
             map.extend(to: reached, spacing: checkpointSpacing)
         }
 
@@ -296,15 +334,21 @@ public final class Editor {
                 // Twice the columns covers two-byte characters; the margin saves doing
                 // this again for every further step to the left.
                 case .column(let column): back = (anchor.column - column) * 2 + min(4096, near / 4)
+                case .character(let character): back = (anchor.character - character) * 2 + min(4096, near / 4)
                 }
                 let place = try characterBoundary(
                     atOrAfter: max(anchor.byte - back - min(256, near / 8), from.byte), snapshot: snapshot)
                 if place <= map.exact[map.exact.count - 1].byte {
                     // The measured part is that near: measure the rest up to the estimate,
-                    // which makes it exact. A wanted column was an estimated one: correct it.
+                    // which makes it exact. A wanted column or character number was an
+                    // estimated one: correct it.
                     try measure(to: anchor.byte)
-                    let correction = try settleEstimate(&map, lineStart: row.start, contentEnd: end, snapshot, layout)
-                    if case .column(let column) = target { target = .column(max(column + correction, 0)) }
+                    let correction = try settleEstimate(&map, lineStart: start, contentEnd: end, snapshot, layout)
+                    switch target {
+                    case .byte: break
+                    case .column(let column): target = .column(max(column + correction.column, 0))
+                    case .character(let character): target = .character(max(character + correction.character, 0))
+                    }
                     (low, from) = nearestExact()
                     exact = true
                     break
@@ -312,32 +356,35 @@ public final class Editor {
                 // Move the estimate back, keeping what lies between at the columns it had
                 // (as measured from the new place).
                 var column = max(anchor.column - (anchor.byte - place), from.column)
+                var characters = 0
                 // The width depends on where tab stops fall, which depends on the column
                 // it starts from: measure again from the column the first pass gives.
                 for _ in 0..<2 {
-                    let width = try TextLayout.advance(
+                    let reached = try TextLayout.advance(
                         snapshot, layout, from: Position(byte: place, column: column), toByte: anchor.byte,
-                        contentEnd: end
-                    ).column - column
-                    let better = max(anchor.column - width, from.column)
+                        contentEnd: end)
+                    characters = reached.character
+                    let better = max(anchor.column - (reached.column - column), from.column)
                     if better == column { break }
                     column = better
                 }
-                map.anchor = Position(byte: place, column: column)
+                map.anchor = Position(
+                    byte: place, column: column, character: max(anchor.character - characters, from.character))
                 slid = true
             }
             if !exact {
                 if let anchor = map.anchor, isAtOrBefore(anchor), slid || distance(from: anchor) <= near {
                     from = anchor
                 } else {
-                    // Far from everything known: estimate one column per byte. A wanted byte
-                    // is taken as it is; a wanted column must not land inside a character.
+                    // Far from everything known: estimate one column and one character per
+                    // byte. A wanted byte is taken as it is; otherwise the place must not
+                    // be inside a character.
                     var place: Int
                     switch target {
                     case .byte(let wanted):
                         place = min(max(wanted, from.byte), end)
-                    case .column(let column):
-                        place = min(max(from.byte + (column - from.column), from.byte), end)
+                    case .column, .character:
+                        place = min(max(from.byte + distance(from: from), from.byte), end)
                         if encoding == .utf8, place < end {
                             let low = max(place - 3, from.byte)
                             let bytes = try snapshot.bytes(in: low..<place + 1)
@@ -346,7 +393,8 @@ public final class Editor {
                             place = low + i
                         }
                     }
-                    from = Position(byte: place, column: from.column + (place - from.byte))
+                    let walked = place - from.byte
+                    from = Position(byte: place, column: from.column + walked, character: from.character + walked)
                     map.anchor = from
                 }
             }
@@ -354,23 +402,27 @@ public final class Editor {
 
         var toByte = end
         var toColumn = Int.max
+        var toCharacter = Int.max
         switch target {
         case .byte(let byte): toByte = min(max(byte, from.byte), end)
         case .column(let column): toColumn = column
+        case .character(let character): toCharacter = character
         }
         let extendsExact = exact && from.byte >= map.exact[map.exact.count - 1].byte
+        var tab = false
         let found = try TextLayout.advance(
             snapshot, layout, from: from, toByte: toByte, contentEnd: end, toColumn: toColumn,
-            spacing: extendsExact ? checkpointSpacing : 0
+            toCharacter: toCharacter, spacing: extendsExact ? checkpointSpacing : 0, sawTab: &tab
         ) {
             map.exact.append($0)
             map.lastIsLoose = false
         }
+        if tab, extendsExact { map.hasTabs = true }
         if exact {
             map.hint = found
             // Remember how far the line is measured, so that this place stays within reach.
             if extendsExact { map.extend(to: found, spacing: checkpointSpacing) }
-            try settleEstimate(&map, lineStart: row.start, contentEnd: end, snapshot, layout)
+            try settleEstimate(&map, lineStart: start, contentEnd: end, snapshot, layout)
         }
         return found
     }
@@ -378,12 +430,12 @@ public final class Editor {
     /// Once the exactly measured part of a line has reached its estimated position,
     /// drops the estimate. If the cursor is in the part that was estimated, also moves
     /// the view by what the estimate was off, so that the same text stays on screen.
-    /// Returns that difference (exact minus estimated column).
+    /// Returns those differences (exact minus estimated).
     @discardableResult
     private func settleEstimate(
         _ map: inout ColumnMap, lineStart: Int, contentEnd: Int, _ snapshot: DocumentSnapshot, _ layout: LayoutParams
-    ) throws -> Int {
-        guard let anchor = map.anchor, map.exact[map.exact.count - 1].byte >= anchor.byte else { return 0 }
+    ) throws -> (column: Int, character: Int) {
+        guard let anchor = map.anchor, map.exact[map.exact.count - 1].byte >= anchor.byte else { return (0, 0) }
         map.anchor = nil
         var low = 0
         var high = map.exact.count - 1
@@ -394,11 +446,12 @@ public final class Editor {
         let exact = try TextLayout.advance(
             snapshot, layout, from: map.exact[low], toByte: anchor.byte, contentEnd: contentEnd)
         let correction = exact.column - anchor.column
-        if correction != 0, cursor >= anchor.byte, covers(cursor), cache[find(cursor)].start == lineStart {
+        // Only an unwrapped view is positioned by columns of the line.
+        if correction != 0, wrap == .none, cursor >= anchor.byte, covers(cursor), cache[find(cursor)].start == lineStart {
             horizontalScroll = max(horizontalScroll + correction, 0)
             preferredColumn = nil
         }
-        return correction
+        return (correction, exact.character - anchor.character)
     }
 
     /// Column of `offset` in its row.
@@ -413,24 +466,133 @@ public final class Editor {
         return try locate(row, .column(max(column, 0))).byte
     }
 
-    /// Forgets column positions that an edit at `offset` made wrong.
-    private func invalidateMaps(from offset: Int) {
-        for (start, var map) in maps {
+    /// Brings column positions in line with an edit that replaced `removed` bytes at
+    /// `offset` by `inserted` bytes (nil when it was not one such replacement). What
+    /// was measured after the edit is kept, moved by what the edit changed, wherever
+    /// that is certain to be right; the rest is forgotten and measured again when needed.
+    private func invalidateMaps(from offset: Int, removed: Int?, inserted: Int?) {
+        let snapshot = document.snapshot()
+        let layout = params
+        // Taken out one by one, so that each map's positions can be changed in place.
+        var old = maps
+        maps = [:]
+        for start in Array(old.keys) {
+            guard var map = old.removeValue(forKey: start) else { continue }
             if start > offset {
-                // The line begins after the edit, so all its offsets moved.
-                maps[start] = nil
+                // A line that begins after the edit: its text is the same, further on.
+                guard let removed, let inserted, start >= offset + removed else { continue }
+                let delta = inserted - removed
+                if delta != 0 {
+                    map.exact.withUnsafeMutableBufferPointer { positions in
+                        for i in positions.indices { positions[i].byte += delta }
+                    }
+                    map.hint?.byte += delta
+                    map.anchor?.byte += delta
+                    map.end += delta
+                }
+                map.measureToEnd = false
+                maps[start + delta] = map
                 continue
             }
-            map.exact.removeAll { $0.byte > offset }
+            /// Index of the first position at or after `byte`.
+            func firstIndex(atOrAfter byte: Int) -> Int {
+                var low = 0
+                var high = map.exact.count
+                while low < high {
+                    let mid = (low + high) >> 1
+                    if map.exact[mid].byte < byte { low = mid + 1 } else { high = mid }
+                }
+                return low
+            }
+            // Positions up to the edit stay as they are (the line's start is always one).
+            let kept = firstIndex(atOrAfter: offset + 1)
             map.lastIsLoose = false
+            // Where the line ends has to be looked up again.
+            map.endIsKnown = false
             if let hint = map.hint, hint.byte > offset { map.hint = nil }
             if let anchor = map.anchor, anchor.byte > offset { map.anchor = nil }
-            maps[start] = map
+            defer { maps[start] = map }
+
+            // The part after the edit: measure across the edit to the first position known
+            // after it. How far that one moved is how far all the later ones did.
+            var carried = false
+            if let removed, let inserted, mode == .text, inserted <= editReach, kept > 0 {
+                let first = firstIndex(atOrAfter: max(offset + removed, offset + 1))
+                let from = map.exact[kept - 1]
+                if first < map.exact.count, map.exact[first].byte - removed - from.byte <= editReach,
+                    let text = try? snapshot.bytes(in: offset..<offset + inserted), !text.contains(0x0A)
+                {
+                    let delta = inserted - removed
+                    let target = map.exact[first].byte + delta
+                    var marks: [TextLayout.Position] = []
+                    var tab = false
+                    if let reached = try? TextLayout.advance(
+                        snapshot, layout, from: from, toByte: target, contentEnd: target,
+                        spacing: checkpointSpacing, sawTab: &tab, { marks.append($0) }),
+                        reached.byte == target
+                    {
+                        let columns = reached.column - map.exact[first].column
+                        let characters = reached.character - map.exact[first].character
+                        // After a tab, columns move by the same amount only in whole tab stops.
+                        if !map.hasTabs || columns % max(layout.tabWidth, 1) == 0 {
+                            if delta != 0 || columns != 0 || characters != 0 {
+                                map.exact.withUnsafeMutableBufferPointer { positions in
+                                    for i in first..<positions.count {
+                                        positions[i].byte += delta
+                                        positions[i].column += columns
+                                        positions[i].character += characters
+                                    }
+                                }
+                            }
+                            map.exact.replaceSubrange(kept..<first, with: marks)
+                            if tab { map.hasTabs = true }
+                            map.lastIsLoose = true
+                            carried = true
+                        }
+                    }
+                }
+            }
+            if !carried { map.exact.removeSubrange(kept...) }
         }
     }
 
+    /// The line the cursor is in: where it starts, and where its content ends if
+    /// that is known. Nil if the line index has not reached the cursor yet.
+    private func cursorLine() throws -> (start: Int, end: Int?)? {
+        guard let line = try document.line(at: cursor), let start = try document.offset(ofLine: line) else { return nil }
+        let snapshot = document.snapshot()
+        switch try snapshot.lineFeed(atOrAfter: cursor, directScan: TextLayout.directScan) {
+        case .found(let at):
+            if at > start, try snapshot.bytes(in: at - 1..<at) == [0x0D] { return (start, at - 1) }
+            return (start, at)
+        case .none: return (start, document.count)
+        case .unknown: return (start, nil)
+        }
+    }
+
+    /// Moves within the cursor's line to the 1-based character `column` (to the end of
+    /// the line if it has fewer). False if the line's bounds are not known yet.
+    public func goTo(column: Int) throws -> Bool {
+        sync()
+        guard let line = try cursorLine(), let end = line.end else { return false }
+        let wanted = max(column, 1) - 1
+        let found: TextLayout.Position
+        if end - line.start <= longLineLimit {
+            found = try TextLayout.advance(
+                document.snapshot(), params, from: TextLayout.Position(byte: line.start, column: 0),
+                toByte: end, contentEnd: end, toCharacter: wanted)
+        } else {
+            found = try locate(start: line.start, end: end, .character(wanted))
+            if maps[line.start]?.anchor != nil {
+                notice = "This line is not measured that far yet: the column is approximate for now"
+            }
+        }
+        try goTo(offset: found.byte)
+        return true
+    }
+
     /// Background work that measures a very long line from where its exact column
-    /// positions end, towards a place that is only estimated so far.
+    /// positions end: towards a place that is only estimated so far, or to its end.
     public struct ColumnJob: Sendable {
         let snapshot: DocumentSnapshot
         let params: LayoutParams
@@ -443,12 +605,13 @@ public final class Editor {
 
         public func run() throws -> ColumnResult {
             var marks: [TextLayout.Position] = []
+            var tab = false
             let reached = try TextLayout.advance(
-                snapshot, params, from: from, toByte: toByte, contentEnd: contentEnd, spacing: spacing
+                snapshot, params, from: from, toByte: toByte, contentEnd: contentEnd, spacing: spacing, sawTab: &tab
             ) { marks.append($0) }
             return ColumnResult(
                 version: version, params: params, lineStart: lineStart, contentEnd: contentEnd, from: from,
-                marks: marks, reached: reached)
+                marks: marks, reached: reached, sawTab: tab)
         }
     }
 
@@ -460,25 +623,36 @@ public final class Editor {
         let from: TextLayout.Position
         let marks: [TextLayout.Position]
         let reached: TextLayout.Position
+        let sawTab: Bool
     }
 
-    /// Next piece of column measuring, or nil when no line in view has estimated columns.
+    /// Next piece of measuring, or nil when no line needs any.
     public func columnJob() -> ColumnJob? {
         sync()
-        guard mode == .text, wrap == .none else { return nil }
-        for row in cache where row.isLong {
-            guard let map = maps[row.start], let anchor = map.anchor else { continue }
+        // The cursor's line first.
+        var starts = statusLineStart.map { [$0] } ?? []
+        if mode == .text, wrap == .none {
+            for row in cache where row.isLong && row.start != statusLineStart { starts.append(row.start) }
+        }
+        for start in starts {
+            guard let map = maps[start] else { continue }
             let from = map.exact[map.exact.count - 1]
-            guard from.byte < anchor.byte else { continue }
+            var goal: Int?
+            if let anchor = map.anchor, from.byte < anchor.byte {
+                goal = anchor.byte
+            } else if map.measureToEnd, map.endIsKnown, from.byte < map.end {
+                goal = map.end
+            }
+            guard let goal else { continue }
             return ColumnJob(
-                snapshot: document.snapshot(), params: params, version: document.version, lineStart: row.start,
-                from: from, toByte: min(from.byte + columnJobSlice, anchor.byte),
-                contentEnd: row.start + row.contentLength, spacing: checkpointSpacing)
+                snapshot: document.snapshot(), params: params, version: document.version, lineStart: start,
+                from: from, toByte: min(from.byte + columnJobSlice, goal), contentEnd: map.end,
+                spacing: checkpointSpacing)
         }
         return nil
     }
 
-    /// Takes over measured columns. Returns true if the view changed and should be redrawn.
+    /// Takes over measured columns. Returns true if what is shown changed and should be redrawn.
     @discardableResult
     public func apply(_ result: ColumnResult) -> Bool {
         sync()
@@ -490,11 +664,18 @@ public final class Editor {
             map.lastIsLoose = false
         }
         map.extend(to: result.reached, spacing: checkpointSpacing)
+        if result.sawTab { map.hasTabs = true }
         let hadEstimate = map.anchor != nil
         _ = try? settleEstimate(
             &map, lineStart: result.lineStart, contentEnd: result.contentEnd, document.snapshot(), params)
+        var changed = hadEstimate && map.anchor == nil
+        if map.measureToEnd, map.endIsKnown, map.exact[map.exact.count - 1].byte >= map.end {
+            // The whole line is measured: its length can be shown.
+            map.measureToEnd = false
+            changed = true
+        }
         maps[result.lineStart] = map
-        return hadEstimate && map.anchor == nil
+        return changed
     }
 
     /// State of the long-line column maps (diagnostics for tests).
@@ -611,13 +792,13 @@ public final class Editor {
         if top > margin { cache.removeSubrange(0..<top - margin) }
         if maps.count > 64 {
             let kept = Set(cache.lazy.filter { $0.isLong }.map { $0.start })
-            maps = maps.filter { kept.contains($0.key) }
+            maps = maps.filter { kept.contains($0.key) || $0.key == statusLineStart }
         }
     }
 
-    private func didEdit(at offset: Int) {
+    private func didEdit(at offset: Int, removed: Int? = nil, inserted: Int? = nil) {
         invalidateCache(from: offset)
-        invalidateMaps(from: offset)
+        invalidateMaps(from: offset, removed: removed, inserted: inserted)
         cacheVersion = document.version
         match = nil
         preferredColumn = nil
@@ -1127,7 +1308,7 @@ public final class Editor {
             coalesce = true
         }
         document.replace(range, with: bytes, coalesce: coalesce)
-        didEdit(at: range.lowerBound)
+        didEdit(at: range.lowerBound, removed: range.count, inserted: bytes.count)
         cursor = range.lowerBound + bytes.count
         anchor = nil
         typingRun = typed ? (.insert, cursor, document.version) : nil
@@ -1174,7 +1355,7 @@ public final class Editor {
             coalesce = true
         }
         document.replace(range, with: [], coalesce: coalesce)
-        didEdit(at: range.lowerBound)
+        didEdit(at: range.lowerBound, removed: range.count, inserted: 0)
         cursor = range.lowerBound
         anchor = nil
         typingRun = kind.map { ($0, cursor, document.version) }
@@ -1219,8 +1400,12 @@ public final class Editor {
     public func undo() throws -> Bool {
         sync()
         typingRun = nil
+        let before = document.count
         guard let result = document.undo() else { return false }
-        didEdit(at: result.lowestOffset)
+        // As one replacement: the range that changed, and what it took the place of.
+        let changed = result.changed
+        didEdit(
+            at: changed.lowerBound, removed: changed.count - (document.count - before), inserted: changed.count)
         cursor = min(result.affected.upperBound, document.count)
         anchor = nil
         try reveal(center: true)
@@ -1231,8 +1416,12 @@ public final class Editor {
     public func redo() throws -> Bool {
         sync()
         typingRun = nil
+        let before = document.count
         guard let result = document.redo() else { return false }
-        didEdit(at: result.lowestOffset)
+        // As one replacement: the range that changed, and what it took the place of.
+        let changed = result.changed
+        didEdit(
+            at: changed.lowerBound, removed: changed.count - (document.count - before), inserted: changed.count)
         cursor = min(result.affected.upperBound, document.count)
         anchor = nil
         try reveal(center: true)
@@ -1367,7 +1556,7 @@ public final class Editor {
             return
         }
         document.replace(selected, with: bytes)
-        didEdit(at: selected.lowerBound)
+        didEdit(at: selected.lowerBound, removed: selected.count, inserted: bytes.count)
         cursor = selected.lowerBound + bytes.count
         anchor = nil
         typingRun = nil
@@ -1395,8 +1584,14 @@ public final class Editor {
         public var count: Int
         /// 1-based line of the cursor; nil while the line index has not reached it.
         public var line: Int?
-        /// 1-based byte column within the line; nil when the line is unknown.
+        /// 1-based position of the cursor within its line, counted in characters;
+        /// nil when the line is unknown.
         public var column: Int?
+        /// Number of characters in the line; nil until it has been measured.
+        public var columnCount: Int?
+        /// `column` is an estimate: the line is too long to have been measured up to
+        /// the cursor yet (a background job is doing that).
+        public var columnIsEstimate = false
         /// Total number of lines; nil until the index is complete.
         public var lineCount: Int?
         /// How much of the document the line index covers, 0...1.
@@ -1423,9 +1618,40 @@ public final class Editor {
                 status.indexedFraction = Double(indexer.indexedBytes) / Double(indexer.totalBytes)
             }
         }
+        statusLineStart = nil
         if let line = try document.line(at: cursor) {
             status.line = line + 1
-            if let start = try document.offset(ofLine: line) { status.column = cursor - start + 1 }
+            if let span = try cursorLine() {
+                if let end = span.end, end - span.start <= longLineLimit {
+                    // An ordinary line: counted as it is.
+                    let snapshot = document.snapshot()
+                    let from = TextLayout.Position(byte: span.start, column: 0)
+                    let at = try TextLayout.advance(
+                        snapshot, params, from: from, toByte: min(cursor, end), contentEnd: end)
+                    status.column = at.character + 1
+                    status.columnCount = try TextLayout.advance(
+                        snapshot, params, from: at, toByte: end, contentEnd: end
+                    ).character
+                } else {
+                    // A long line: positions in it are kept, and measured in the background
+                    // where they are too far to walk to now.
+                    statusLineStart = span.start
+                    if wrap != .none, maps.count > 4 { maps = maps.filter { $0.key == span.start } }
+                    let end = span.end ?? document.count
+                    let at = try locate(
+                        start: span.start, end: end, endIsKnown: span.end != nil, .byte(min(cursor, end)))
+                    status.column = at.character + 1
+                    if let anchor = maps[span.start]?.anchor, anchor.byte <= cursor { status.columnIsEstimate = true }
+                    if let known = span.end, var map = maps[span.start] {
+                        if map.anchor == nil, known - map.exact[map.exact.count - 1].byte <= min(countReach, columnReach) {
+                            status.columnCount = try locate(start: span.start, end: known, .byte(known)).character
+                        } else {
+                            map.measureToEnd = true
+                            maps[span.start] = map
+                        }
+                    }
+                }
+            }
         }
         return status
     }

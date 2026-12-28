@@ -663,7 +663,7 @@ final class App {
                 do { try goTo(line: number) } catch { message = "Error: \(error)" }
             }
         case .column:
-            state = .prompt(label: "Go to column: ", text: "", fresh: false) { [self] answer in
+            state = .prompt(label: "Go to column (character in this line): ", text: "", fresh: false) { [self] answer in
                 guard let text = answer?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return }
                 guard let number = Int(text), number > 0 else {
                     message = "Did not understand \"\(text)\""
@@ -674,28 +674,9 @@ final class App {
         }
     }
 
-    /// Moves within the cursor's line to a 1-based byte column, stopping at the line's end.
+    /// Moves within the cursor's line to a 1-based column, counted in characters.
     private func goTo(column: Int) throws {
-        guard let line = try document.line(at: editor.cursor), let start = try document.offset(ofLine: line) else {
-            message = "This line is not indexed yet"
-            return
-        }
-        let count = document.count
-        var end = count
-        if let next = try document.offset(ofLine: line + 1) {
-            end = next - 1
-            if end > start, try document.bytes(in: end - 1..<end) == [0x0D] { end -= 1 }
-        }
-        var target = min(start + column - 1, end)
-        if editor.encoding == .utf8, target < count {
-            // Do not stop inside a multi-byte character.
-            let low = max(target - 3, start)
-            let bytes = try document.bytes(in: low..<target + 1)
-            var i = bytes.count - 1
-            while i > 0, bytes[i] & 0xC0 == 0x80 { i -= 1 }
-            target = low + i
-        }
-        try editor.goTo(offset: target)
+        if try !editor.goTo(column: column) { message = "This line is not indexed yet" }
     }
 
     // MARK: Saving and quitting
@@ -898,7 +879,9 @@ final class App {
                     add("Ln \(line)/" + (status.lineCount.map { "\($0)" } ?? "?"), .line)
                     if let column = status.column {
                         add(" ")
-                        add("Col \(column)", .column)
+                        add(
+                            "Col " + (status.columnIsEstimate ? "~" : "") + "\(column)/"
+                                + (status.columnCount.map { "\($0)" } ?? "?"), .column)
                     }
                 } else {
                     add("Ln ?", .line)
@@ -939,6 +922,8 @@ final class App {
         "  Alt-Up/Down  scroll without moving the cursor",
         "  Shift with any movement selects (Alt-Shift-PageUp/Down if the terminal keeps Shift-PageUp/Down)",
         "  Mouse: click, drag, wheel; click Ln, Col, the offset, % or F1 help in the status line",
+        "  Col 23/50: the cursor's character in its line and the line's length in characters",
+        "             (~ estimated, ? not counted yet: very long lines are counted in the background)",
         "",
         "  Overwriting bytes saves only those bytes. Inserting or deleting moves the",
         "  rest of the file when saving; the save message tells how much was written.",
@@ -955,6 +940,9 @@ final class App {
         var cursor: (column: Int, row: Int)?
         var showsDocument = false
 
+        // The status first: counting the line's characters can settle an estimate that
+        // the view is positioned by.
+        let status = statusLine(size.columns)
         if case .help = state {
             for row in 0..<textRows {
                 lines.append(Array(App.fit(row < App.help.count ? "  " + App.help[row] : "", size.columns).utf8))
@@ -970,7 +958,7 @@ final class App {
                 message = "Error: \(error)"
             }
         }
-        lines.append(Array(statusLine(size.columns).utf8))
+        lines.append(Array(status.utf8))
 
         var bottom = message
         switch state {

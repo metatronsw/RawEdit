@@ -108,6 +108,13 @@ In the status line, click **Ln**, **Col**, the byte offset or the **%** indicato
 to type where to go, and **F1 help** to open the help. Some terminals keep Shift-PageUp/PageDown
 for their own scrollback; Alt-Shift-PageUp/PageDown selects by page there.
 
+**Col** shows where the cursor is in its line and how long the line is, counted
+in characters: `Col 23/50`. An accented letter, a tab or a double-width
+character is one character each, whatever it takes in bytes or on screen. In a
+line too long to count at once the numbers are filled in by a background pass:
+until then the total reads `?` and a position that is only estimated is marked
+`~`. Edits keep what has been counted.
+
 ## Saving
 
 RawEdit picks the cheapest way to save:
