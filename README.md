@@ -68,6 +68,9 @@ swift build -c release
 .build/release/rawedit FILE
 ```
 
+On macOS, `make app` builds the graphical version as `RawEdit.app` in this
+folder (`make run-app FILE=...` builds and opens it).
+
 ## Usage
 
 ```
@@ -120,6 +123,23 @@ line too long to count at once the numbers are filled in by a background pass:
 until then the total reads `?` and a position that is only estimated is marked
 `~`. Edits keep what has been counted.
 
+## The macOS app
+
+`RawEdit.app` shows the same document, text and hex views as the terminal
+version, in a window per file, with the usual Mac menus and keys: ⌘O, ⌘S, ⌘Z,
+⌘F and ⌘G to find, ⌥⌘F to replace, ⌘L to go to a line, offset or percentage,
+⇧⌘H (or F4) for the hex view. Wrapping, encoding and text size are in the View
+menu, and **Help > RawEdit Keys** lists everything. Files can be opened from
+the Finder, dropped on a window, or given on the command line with the options
+above:
+
+```sh
+RawEdit.app/Contents/MacOS/RawEdit --hex FILE +120
+```
+
+Drawing goes through a small protocol (`FrameRenderer`), so the Core Text
+renderer can be exchanged for another one without touching the rest of the app.
+
 ## Saving
 
 RawEdit picks the cheapest way to save:
@@ -137,16 +157,18 @@ data is interrupted (power loss, killed process), the file is left damaged. Use
 
 ## Architecture
 
-RawEdit is a core with front ends attached, in three layers:
+RawEdit is a core with front ends attached:
 
 | Module | Role |
 |---|---|
 | `RawEditCore` | The document: on-demand reading, edits, undo, saving, line index, search, locking. No UI. |
 | `RawEditEditor` | Editor state shared by all front ends: cursor, selection, views, wrapping, encodings. Its output is a grid of character cells. |
-| `rawedit` | The terminal front end: draws the grid and feeds in keys and mouse events. |
+| `RawEditSession` | What happens to one open document, shared by all front ends: commands, questions to the user, background work, the steps of saving, changes made by other programs. |
+| `rawedit` | The terminal front end: draws the grid and turns keys and mouse events into commands. |
+| `RawEditMac` | The macOS front end (AppKit): windows, menus, dialogs, and a renderer for the grid. |
 
-A new front end only has to draw a cell grid and forward input; both libraries
-can be used from other Swift packages.
+A new front end only has to draw a cell grid, turn input into commands and show
+the session's questions; the libraries can be used from other Swift packages.
 
 ## Tests
 

@@ -1,7 +1,9 @@
-# Builds the terminal version of RawEdit (macOS, Linux, FreeBSD).
+# Builds RawEdit: the terminal version (macOS, Linux, FreeBSD) and the macOS app.
 #
 #   make                    optimized build: .build/release/rawedit
 #   make run FILE=big.txt   build and open a file (ARGS="--hex" passes options)
+#   make app                macOS: build RawEdit.app (the graphical version)
+#   make run-app FILE=...   macOS: build RawEdit.app and open it (with a file)
 #   make debug              unoptimized build with assertions
 #   make test               run the tests
 #   make static             Linux: a build that needs no Swift installed where it runs
@@ -9,6 +11,8 @@
 #                           (default /usr/local/bin)
 #   make uninstall          remove it from there
 #   make clean              delete build output
+#
+# Build output goes to .build; to put it elsewhere: make BUILD=/some/folder
 
 # Swift 6 or newer is needed. If the `swift` on the PATH is older (as with an older
 # Xcode), a separately installed toolchain is looked for: swiftly, then the
@@ -24,32 +28,49 @@ PREFIX  ?= /usr/local
 DESTDIR ?=
 BINDIR   = $(DESTDIR)$(PREFIX)/bin
 
-RELEASE_BIN = .build/release/rawedit
-DEBUG_BIN   = .build/debug/rawedit
+BUILD   ?= .build
+SWIFTFLAGS = --scratch-path $(BUILD)
 
-.PHONY: all release debug static run test install uninstall clean help
+RELEASE_BIN = $(BUILD)/release/rawedit
+DEBUG_BIN   = $(BUILD)/debug/rawedit
+APP         = RawEdit.app
+
+.PHONY: all release debug static run app run-app test install uninstall clean help
 
 all: release
 
 release:
-	$(SWIFT) build -c release --product rawedit
+	$(SWIFT) build -c release --product rawedit $(SWIFTFLAGS)
 	@echo "Built $(RELEASE_BIN)"
 
 debug:
-	$(SWIFT) build --product rawedit
+	$(SWIFT) build --product rawedit $(SWIFTFLAGS)
 	@echo "Built $(DEBUG_BIN)"
 
 # The Swift runtime is linked into the program. Linux only: on macOS the runtime is
 # part of the system and the ordinary build already runs on any Mac of the same kind.
 static:
-	$(SWIFT) build -c release --product rawedit --static-swift-stdlib
+	$(SWIFT) build -c release --product rawedit --static-swift-stdlib $(SWIFTFLAGS)
 	@echo "Built $(RELEASE_BIN) (Swift runtime included)"
 
 run: release
 	$(RELEASE_BIN) $(ARGS) $(FILE)
 
+# The graphical version for macOS, as an application bundle in this folder.
+app:
+	$(SWIFT) build -c release --product RawEditMac $(SWIFTFLAGS)
+	rm -rf "$(APP)"
+	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
+	cp "$(BUILD)/release/RawEditMac" "$(APP)/Contents/MacOS/RawEdit"
+	cp Support/macOS/Info.plist "$(APP)/Contents/Info.plist"
+	codesign --force --sign - "$(APP)"
+	@echo "Built $(APP)"
+
+run-app: app
+	open "$(APP)" $(if $(FILE),--args $(ARGS) "$(abspath $(FILE))",)
+
 test:
-	$(SWIFT) test
+	$(SWIFT) test $(SWIFTFLAGS)
 
 install: release
 	install -d "$(BINDIR)"
@@ -60,8 +81,9 @@ uninstall:
 	rm -f "$(BINDIR)/rawedit"
 
 clean:
-	$(SWIFT) package clean
+	$(SWIFT) package clean $(SWIFTFLAGS)
+	rm -rf "$(APP)"
 
 help:
-	@sed -n '1,12p' Makefile
+	@sed -n '1,16p' Makefile
 	@echo "Using: $(SWIFT)"

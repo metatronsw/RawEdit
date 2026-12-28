@@ -1,0 +1,275 @@
+import AppKit
+import RawEditEditor
+import RawEditSession
+
+@MainActor
+protocol GridViewDelegate: AnyObject {
+    func gridView(_ view: GridView, perform command: Command)
+    /// The number of cells that fit has changed.
+    func gridViewDidResize(_ view: GridView)
+    /// Having or losing the keyboard changes how the cursor is drawn.
+    func gridViewFocusChanged(_ view: GridView)
+    func gridView(_ view: GridView, openFiles paths: [String])
+    func gridViewShowHelp(_ view: GridView)
+}
+
+/// The part of the window that shows the document. It owns keyboard, mouse and
+/// scroll wheel and turns them into commands; the drawing is left to a
+/// `FrameRenderer`, whose view fills this one.
+final class GridView: NSView {
+    weak var delegate: GridViewDelegate?
+
+    var renderer: FrameRenderer {
+        didSet {
+            oldValue.view.removeFromSuperview()
+            install(renderer)
+        }
+    }
+
+    private var scrollRemainderX: CGFloat = 0
+    private var scrollRemainderY: CGFloat = 0
+    /// Text an input method is still composing (not shown; it arrives when finished).
+    private var markedText = ""
+    private var lastSize = CGSize.zero
+
+    init(renderer: FrameRenderer) {
+        self.renderer = renderer
+        super.init(frame: .zero)
+        install(renderer)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    private func install(_ renderer: FrameRenderer) {
+        renderer.view.frame = bounds
+        renderer.view.autoresizingMask = [.width, .height]
+        addSubview(renderer.view)
+    }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    override func becomeFirstResponder() -> Bool {
+        delegate?.gridViewFocusChanged(self)
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        delegate?.gridViewFocusChanged(self)
+        return true
+    }
+
+    /// How many whole cells fit.
+    var gridSize: (columns: Int, rows: Int) {
+        let cell = renderer.cellSize
+        return (max(Int(bounds.width / cell.width), 1), max(Int(bounds.height / cell.height), 1))
+    }
+
+    override func layout() {
+        super.layout()
+        if bounds.size != lastSize {
+            lastSize = bounds.size
+            delegate?.gridViewDidResize(self)
+        }
+    }
+
+    private func send(_ command: Command) {
+        delegate?.gridView(self, perform: command)
+    }
+
+    // MARK: Keyboard
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let extend = flags.contains(.shift)
+        let far = flags.contains(.command) || flags.contains(.control)
+        // Keys that the system's text bindings give another meaning than an editor's
+        // (Home and End scroll there), and the function keys.
+        switch event.specialKey {
+        case .home?: return send(.move(far ? .documentStart : .lineStart, extend: extend))
+        case .end?: return send(.move(far ? .documentEnd : .lineEnd, extend: extend))
+        case .pageUp?:
+            return send(flags.contains(.option) ? .jump(byFraction: -0.10, extend: extend) : .move(.pageUp, extend: extend))
+        case .pageDown?:
+            return send(flags.contains(.option) ? .jump(byFraction: 0.10, extend: extend) : .move(.pageDown, extend: extend))
+        case .f1?, .help?:
+            delegate?.gridViewShowHelp(self)
+            return
+        case .f3?: return send(extend ? .findPrevious : .findNext)
+        case .f4?: return send(.toggleHex)
+        case .insert?: return send(.toggleOverwrite)
+        default: break
+        }
+        // Everything else through the system: typed text (dead keys, input methods)
+        // arrives in insertText, the editing keys as the selectors of doCommand.
+        interpretKeyEvents([event])
+    }
+
+    override func doCommand(by selector: Selector) {
+        switch selector {
+        case #selector(moveLeft(_:)), #selector(moveBackward(_:)): send(.move(.left))
+        case #selector(moveRight(_:)), #selector(moveForward(_:)): send(.move(.right))
+        case #selector(moveUp(_:)): send(.move(.up))
+        case #selector(moveDown(_:)): send(.move(.down))
+        case #selector(moveLeftAndModifySelection(_:)), #selector(moveBackwardAndModifySelection(_:)):
+            send(.move(.left, extend: true))
+        case #selector(moveRightAndModifySelection(_:)), #selector(moveForwardAndModifySelection(_:)):
+            send(.move(.right, extend: true))
+        case #selector(moveUpAndModifySelection(_:)), #selector(moveParagraphBackwardAndModifySelection(_:)):
+            send(.move(.up, extend: true))
+        case #selector(moveDownAndModifySelection(_:)), #selector(moveParagraphForwardAndModifySelection(_:)):
+            send(.move(.down, extend: true))
+
+        case #selector(moveWordLeft(_:)), #selector(moveWordBackward(_:)): send(.move(.wordLeft))
+        case #selector(moveWordRight(_:)), #selector(moveWordForward(_:)): send(.move(.wordRight))
+        case #selector(moveWordLeftAndModifySelection(_:)), #selector(moveWordBackwardAndModifySelection(_:)):
+            send(.move(.wordLeft, extend: true))
+        case #selector(moveWordRightAndModifySelection(_:)), #selector(moveWordForwardAndModifySelection(_:)):
+            send(.move(.wordRight, extend: true))
+
+        case #selector(moveToBeginningOfLine(_:)), #selector(moveToLeftEndOfLine(_:)),
+            #selector(moveToBeginningOfParagraph(_:)):
+            send(.move(.lineStart))
+        case #selector(moveToEndOfLine(_:)), #selector(moveToRightEndOfLine(_:)), #selector(moveToEndOfParagraph(_:)):
+            send(.move(.lineEnd))
+        case #selector(moveToBeginningOfLineAndModifySelection(_:)), #selector(moveToLeftEndOfLineAndModifySelection(_:)),
+            #selector(moveToBeginningOfParagraphAndModifySelection(_:)):
+            send(.move(.lineStart, extend: true))
+        case #selector(moveToEndOfLineAndModifySelection(_:)), #selector(moveToRightEndOfLineAndModifySelection(_:)),
+            #selector(moveToEndOfParagraphAndModifySelection(_:)):
+            send(.move(.lineEnd, extend: true))
+
+        case #selector(moveToBeginningOfDocument(_:)), #selector(scrollToBeginningOfDocument(_:)):
+            send(.move(.documentStart))
+        case #selector(moveToEndOfDocument(_:)), #selector(scrollToEndOfDocument(_:)): send(.move(.documentEnd))
+        case #selector(moveToBeginningOfDocumentAndModifySelection(_:)): send(.move(.documentStart, extend: true))
+        case #selector(moveToEndOfDocumentAndModifySelection(_:)): send(.move(.documentEnd, extend: true))
+
+        case #selector(pageUp(_:)), #selector(scrollPageUp(_:)): send(.move(.pageUp))
+        case #selector(pageDown(_:)), #selector(scrollPageDown(_:)): send(.move(.pageDown))
+        case #selector(pageUpAndModifySelection(_:)): send(.move(.pageUp, extend: true))
+        case #selector(pageDownAndModifySelection(_:)): send(.move(.pageDown, extend: true))
+
+        case #selector(deleteBackward(_:)), #selector(deleteBackwardByDecomposingPreviousCharacter(_:)):
+            send(.deleteBackward)
+        case #selector(deleteForward(_:)): send(.deleteForward)
+        case #selector(deleteWordBackward(_:)):
+            send(.move(.wordLeft, extend: true))
+            send(.deleteBackward)
+        case #selector(deleteWordForward(_:)):
+            send(.move(.wordRight, extend: true))
+            send(.deleteForward)
+        case #selector(deleteToBeginningOfLine(_:)):
+            send(.move(.lineStart, extend: true))
+            send(.deleteBackward)
+        case #selector(deleteToEndOfLine(_:)), #selector(deleteToEndOfParagraph(_:)):
+            send(.move(.lineEnd, extend: true))
+            send(.deleteForward)
+
+        case #selector(insertNewline(_:)), #selector(insertLineBreak(_:)),
+            #selector(insertNewlineIgnoringFieldEditor(_:)):
+            send(.newline)
+        case #selector(insertTab(_:)), #selector(insertBacktab(_:)), #selector(insertTabIgnoringFieldEditor(_:)):
+            send(.tab)
+        case #selector(cancelOperation(_:)): send(.escape)
+        default: break
+        }
+    }
+
+    // MARK: Mouse
+
+    private func cell(at event: NSEvent) -> (column: Int, row: Int) {
+        let point = convert(event.locationInWindow, from: nil)
+        let cell = renderer.cellSize
+        return (Int((point.x / cell.width).rounded(.down)), Int((point.y / cell.height).rounded(.down)))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        let (column, row) = cell(at: event)
+        send(.click(column: max(column, 0), row: max(row, 0), extend: event.modifierFlags.contains(.shift)))
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let (column, row) = cell(at: event)
+        // Dragging past the top or bottom edge scrolls on.
+        if row < 0 { send(.scrollRows(-1)) }
+        if row >= gridSize.rows { send(.scrollRows(1)) }
+        send(.click(column: max(column, 0), row: min(max(row, 0), gridSize.rows - 1), extend: true))
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let cell = renderer.cellSize
+        var rows = 0
+        var columns = 0
+        if event.hasPreciseScrollingDeltas {
+            // A trackpad reports points: collect them until they make a whole cell.
+            scrollRemainderY += event.scrollingDeltaY
+            scrollRemainderX += event.scrollingDeltaX
+            rows = Int(scrollRemainderY / cell.height)
+            columns = Int(scrollRemainderX / cell.width)
+            scrollRemainderY -= CGFloat(rows) * cell.height
+            scrollRemainderX -= CGFloat(columns) * cell.width
+        } else {
+            rows = Int((event.scrollingDeltaY * 3).rounded(.awayFromZero))
+            columns = Int((event.scrollingDeltaX * 3).rounded(.awayFromZero))
+        }
+        if rows != 0 { send(.scrollRows(-rows)) }
+        if columns != 0 { send(.scrollColumns(-columns)) }
+    }
+
+    // MARK: Files dropped on the window
+
+    private func droppedPaths(_ sender: NSDraggingInfo) -> [String] {
+        let urls = sender.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        return (urls ?? []).map { $0.path }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        droppedPaths(sender).isEmpty ? [] : .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let paths = droppedPaths(sender)
+        guard !paths.isEmpty else { return false }
+        delegate?.gridView(self, openFiles: paths)
+        return true
+    }
+}
+
+// MARK: Text input
+
+/// The least the system needs to deliver typed text, including what dead keys and
+/// input methods produce. Text that is still being composed is not shown; it
+/// arrives in `insertText` when it is finished.
+extension GridView: @preconcurrency NSTextInputClient {
+    func insertText(_ string: Any, replacementRange: NSRange) {
+        markedText = ""
+        let text = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+        if !text.isEmpty { send(.insert(text: text)) }
+    }
+
+    func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        markedText = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+    }
+
+    func unmarkText() { markedText = "" }
+    func hasMarkedText() -> Bool { !markedText.isEmpty }
+    func markedRange() -> NSRange {
+        markedText.isEmpty ? NSRange(location: NSNotFound, length: 0) : NSRange(location: 0, length: markedText.utf16.count)
+    }
+    func selectedRange() -> NSRange { NSRange(location: NSNotFound, length: 0) }
+    func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
+    func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? { nil }
+    func characterIndex(for point: NSPoint) -> Int { 0 }
+
+    /// Where an input method puts its window: at the view's top left corner.
+    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        let cell = renderer.cellSize
+        let local = NSRect(x: 0, y: 0, width: cell.width, height: cell.height)
+        return window?.convertToScreen(convert(local, to: nil)) ?? .zero
+    }
+}

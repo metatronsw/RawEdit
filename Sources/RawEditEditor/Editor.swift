@@ -41,6 +41,8 @@ public final class Editor {
     /// Offset of the first visible row.
     public private(set) var topOffset = 0
     public private(set) var horizontalScroll = 0
+    /// Offset where the last row that `render` drew ends (for a scroll bar).
+    public private(set) var visibleEnd = 0
     /// Current search hit (highlighted).
     public private(set) var match: Range<Int>?
     public private(set) var width: Int
@@ -1750,6 +1752,7 @@ public final class Editor {
         while top + height > cache.count, let last = cache.last, !last.isLast {
             try extendForward(top + height - cache.count)
         }
+        visibleEnd = cache[min(top + height, cache.count) - 1].end
         let selected = selection
         var lineNumber: Int?
         var lineLookedUp = false
@@ -1846,6 +1849,7 @@ public final class Editor {
         let count = document.count
         topOffset = topOffset / b * b
         let bytes = try document.bytes(in: min(topOffset, count)..<min(count, topOffset + b * height))
+        visibleEnd = min(count, topOffset + b * height)
         let selected = selection
         let ascii = asciiStart
         // The bytes the cursor is on (or the selection) are marked in both columns: as

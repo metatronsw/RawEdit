@@ -1,0 +1,334 @@
+import Foundation
+import Testing
+import RawEditCore
+import RawEditEditor
+@testable import RawEditSession
+
+final class TempDir {
+    let url: URL
+    init() {
+        url = FileManager.default.temporaryDirectory.appendingPathComponent("rawedit-tests-\(UUID().uuidString)")
+        try! FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    }
+    deinit { try? FileManager.default.removeItem(at: url) }
+    func path(_ name: String) -> String { url.appendingPathComponent(name).path }
+    func file(_ name: String, _ text: String) -> String {
+        FileManager.default.createFile(atPath: path(name), contents: Data(text.utf8))
+        return path(name)
+    }
+}
+
+func contents(_ path: String) -> String { String(decoding: FileManager.default.contents(atPath: path)!, as: UTF8.self) }
+
+/// A session as a front end would run it, with the background work waited for.
+final class Harness {
+    let session: Session
+    private let woke = DispatchSemaphore(value: 0)
+    var copied: [UInt8] = []
+
+    init(_ options: LaunchOptions = LaunchOptions(), path: String?) throws {
+        session = try options.makeSession(path: path)
+        let woke = self.woke
+        session.wake = { woke.signal() }
+        session.copyToSystemClipboard = { [unowned self] in copied = $0 }
+        session.start()
+    }
+
+    var editor: Editor { session.editor }
+    var text: String { String(decoding: try! session.document.bytes(in: 0..<session.document.count), as: UTF8.self) }
+
+    /// Lets background results arrive until `done` holds (at most a few seconds).
+    func settle(until done: () -> Bool = { true }) {
+        let deadline = Date().addingTimeInterval(5)
+        session.drain()
+        while !done() || isBusy, Date() < deadline {
+            _ = woke.wait(timeout: .now() + 0.05)
+            session.drain()
+        }
+    }
+
+    var isBusy: Bool {
+        if case .busy = session.interaction { return true }
+        return false
+    }
+
+    var promptLabel: String? {
+        if case .prompt(let prompt) = session.interaction { return prompt.label }
+        return nil
+    }
+
+    var choiceKeys: String? {
+        if case .choice(let choice) = session.interaction { return String(choice.options.map { $0.key }) }
+        return nil
+    }
+
+    func type(_ text: String) { session.perform(.insert(text: text)) }
+}
+
+@Test func findAndInteractiveReplace() throws {
+    let dir = TempDir()
+    let harness = try Harness(path: dir.file("a", "one two one two one\n"))
+    let session = harness.session
+
+    session.perform(.find)
+    #expect(harness.promptLabel == "Find: ")
+    session.answer(prompt: "two")
+    harness.settle()
+    #expect(harness.editor.selection == 4..<7)
+    session.perform(.findNext)
+    harness.settle()
+    #expect(harness.editor.selection == 12..<15)
+    session.perform(.findPrevious)
+    harness.settle()
+    #expect(harness.editor.selection == 4..<7)
+
+    // Replace: yes for the first, skip the second, all for the rest.
+    session.perform(.move(.documentStart))
+    session.perform(.replace)
+    session.answer(prompt: "one")
+    #expect(harness.promptLabel == "Replace with: ")
+    session.answer(prompt: "1")
+    harness.settle()
+    #expect(harness.choiceKeys == "ynaq")
+    session.answer(choice: "x")  // not an option: ignored
+    #expect(harness.choiceKeys == "ynaq")
+    session.answer(choice: "y")
+    harness.settle()
+    #expect(harness.text == "1 two one two one\n")
+    session.answer(choice: "n")
+    harness.settle()
+    #expect(harness.choiceKeys == "ynaq")
+    session.answer(choice: "a")
+    harness.settle()
+    #expect(harness.text == "1 two 1 two 1\n")
+    #expect(session.message.hasPrefix("Replaced 2 occurrences"))
+
+    session.perform(.undo)
+    #expect(harness.text == "1 two one two one\n")
+
+    // A search that finds nothing, and one that is cancelled.
+    session.perform(.find)
+    session.answer(prompt: "zebra")
+    harness.settle()
+    #expect(session.message == "Not found")
+    session.perform(.findNext)
+    session.cancelBusy()
+    #expect(session.message == "Cancelled")
+    harness.settle()
+    #expect(session.message == "Cancelled")
+}
+
+@Test func savingAndClosing() throws {
+    let dir = TempDir()
+    let path = dir.file("a", "hello\n")
+    let harness = try Harness(path: path)
+    let session = harness.session
+
+    // Unchanged: closes at once.
+    session.perform(.quit)
+    #expect(session.isFinished)
+
+    let second = try Harness(path: path)
+    second.session.perform(.toggleOverwrite)
+    second.type("J")
+    #expect(second.session.statusInfo().isModified)
+    second.session.perform(.quit)
+    #expect(second.choiceKeys == "sdc")
+    second.session.answer(choice: nil)  // Esc: stays open
+    #expect(!second.session.isFinished)
+    second.session.perform(.quit)
+    second.session.answer(choice: "s")
+    #expect(second.session.isFinished)
+    #expect(contents(path) == "Jello\n")
+
+    // Another program changes the file while there are unsaved edits.
+    let third = try Harness(path: path)
+    third.type("X")
+    try "changed by someone else, and longer\n".write(toFile: path, atomically: false, encoding: .utf8)
+    #expect(third.session.tick())
+    #expect(third.session.message.hasPrefix("Warning"))
+    third.session.perform(.save)
+    #expect(third.choiceKeys == "orn")
+    third.session.answer(choice: "r")
+    #expect(third.text == "changed by someone else, and longer\n")
+    #expect(!third.session.statusInfo().isModified)
+
+    // Without edits it is reloaded by itself; growth keeps the cursor at the end.
+    third.session.perform(.move(.documentEnd))
+    let handle = FileHandle(forWritingAtPath: path)!
+    try handle.seekToEnd()
+    try handle.write(contentsOf: Data("more\n".utf8))
+    try handle.close()
+    #expect(third.session.tick())
+    #expect(third.session.message == "File grew on disk: reloaded")
+    #expect(third.editor.cursor == third.session.document.count)
+}
+
+@Test func saveAsAsksBeforeReplacingAFile() throws {
+    let dir = TempDir()
+    let existing = dir.file("existing", "keep me\n")
+    let harness = try Harness(path: nil)
+    let session = harness.session
+    harness.type("new text")
+
+    session.perform(.save)
+    guard case .prompt(let prompt) = session.interaction else {
+        Issue.record("no prompt")
+        return
+    }
+    #expect(prompt.kind == .savePath)
+    session.answer(prompt: existing)
+    #expect(harness.choiceKeys == "on")
+    session.answer(choice: "n")
+    #expect(contents(existing) == "keep me\n")
+    #expect(session.document.path == nil)
+
+    // A front end whose file dialog has asked already.
+    session.confirmsOverwrite = false
+    session.perform(.saveAs(path: existing))
+    #expect(contents(existing) == "new text")
+    #expect(session.document.path == existing)
+    #expect(session.statusInfo().fileName == "existing")
+
+    // And to a new name later on.
+    harness.type("!")
+    session.perform(.saveAs(path: dir.path("other")))
+    #expect(contents(dir.path("other")) == "new text!")
+    #expect(contents(existing) == "new text")
+}
+
+@Test func goToPromptsAndStartLine() throws {
+    let dir = TempDir()
+    let text = (1...500).map { "line \($0)\n" }.joined()
+    var options = LaunchOptions()
+    options.startLine = 300
+    let harness = try Harness(options, path: dir.file("a", text))
+    let session = harness.session
+    harness.settle { session.statusInfo().position?.line == 300 }
+    #expect(session.statusInfo().position?.line == 300)
+
+    session.perform(.goTo)
+    session.answer(prompt: "17")
+    #expect(session.statusInfo().position?.line == 17)
+    session.perform(.goTo)
+    session.answer(prompt: "$")
+    #expect(harness.editor.cursor == session.document.count)
+    session.perform(.goToByte)
+    session.answer(prompt: "0x10")
+    #expect(harness.editor.cursor == 16)
+    session.perform(.goToPercent)
+    session.answer(prompt: "0")
+    #expect(harness.editor.cursor == 0)
+    session.perform(.goToLine)
+    session.answer(prompt: "9999")
+    #expect(session.message == "There is no line 9999 (the file has 501 lines)")
+    session.perform(.goToColumn)
+    session.answer(prompt: "3")
+    #expect(session.statusInfo().position?.column == 3)
+    session.perform(.goTo)
+    session.answer(prompt: "what")
+    #expect(session.message == "Did not understand \"what\"")
+
+    // A line that does not exist is reported once the index is complete.
+    options.startLine = 100_000
+    let late = try Harness(options, path: dir.file("b", text))
+    late.settle { late.session.message.hasPrefix("There is no line") }
+    #expect(late.session.message == "There is no line 100000 (the file has 501 lines)")
+
+    #expect(Session.byteOffset("7Bh") == 123)
+    #expect(Session.byteOffset("1 000") == 1000)
+    #expect(Session.byteOffset("ff") == 255)
+    #expect(Session.byteOffset("x") == nil)
+}
+
+@Test func editingCommandsAndViewSwitches() throws {
+    let harness = try Harness(path: nil)
+    let session = harness.session
+    harness.type("abc def")
+    session.perform(.newline)
+    harness.type("ghi")
+    #expect(harness.text == "abc def\nghi")
+
+    // Selecting with plain movement keys.
+    session.perform(.move(.documentStart))
+    session.perform(.toggleSelecting)
+    #expect(session.statusInfo().isSelecting)
+    session.perform(.move(.wordRight))
+    #expect(harness.editor.selection == 0..<4)
+    session.perform(.copy)
+    #expect(harness.copied == Array("abc ".utf8))
+    session.perform(.escape)
+    #expect(!session.statusInfo().isSelecting && harness.editor.selection == nil)
+
+    session.perform(.move(.documentEnd))
+    session.perform(.pasteClipboard)
+    session.perform(.paste(bytes: Array("!".utf8)))
+    #expect(harness.text == "abc def\nghiabc !")
+    session.perform(.selectAll)
+    session.perform(.cut)
+    #expect(harness.text.isEmpty)
+    session.perform(.undo)
+    #expect(harness.text == "abc def\nghiabc !")
+    session.perform(.redo)
+    session.perform(.redo)
+    #expect(session.message == "Nothing to redo")
+
+    // Hex view starts in overwrite mode; a paste into the hex column is hex digits.
+    session.perform(.undo)
+    session.perform(.toggleHex)
+    #expect(session.statusInfo().mode == .hex && session.statusInfo().overwrite)
+    session.perform(.move(.documentStart))
+    session.perform(.toggleOverwrite)
+    session.perform(.paste(bytes: Array("41 42\n".utf8)))
+    #expect(harness.text.hasPrefix("ABabc def"))
+    session.perform(.tab)
+    #expect(harness.editor.hexPane == .ascii)
+    session.perform(.toggleHex)
+    #expect(session.statusInfo().mode == .text && !session.statusInfo().overwrite)
+
+    session.perform(.nextWrap)
+    #expect(session.statusInfo().wrap == .character && session.message == "Wrap: character")
+    session.perform(.setWrap(.none))
+    #expect(harness.editor.wrap == .none)
+    session.perform(.setEncoding(.latin2))
+    #expect(session.message == "Encoding: Latin-2")
+    session.perform(.nextEncoding)
+    #expect(harness.editor.encoding == .windows1250)
+
+    // While a question is open, commands wait.
+    session.perform(.find)
+    harness.type("ignored")
+    #expect(harness.promptLabel == "Find: ")
+    session.answer(prompt: nil)
+    #expect(!harness.text.contains("ignored"))
+}
+
+@Test func launchOptionsAreParsed() throws {
+    guard case .run(let options) = LaunchOptions.parse(
+        ["--hex", "--encoding", "Latin2", "--wrap", "none", "--buffer", "5", "file.txt", "+12", "--safe-save"])
+    else {
+        Issue.record("not parsed")
+        return
+    }
+    #expect(options.startHex && options.encoding == .latin2 && options.wrap == .none && options.bufferScreens == 5)
+    #expect(options.paths == ["file.txt"] && options.startLine == 12 && options.saveMode == .safeRewrite)
+
+    if case .failure(let text) = LaunchOptions.parse(["--nope"]) {
+        #expect(text.hasPrefix("unknown option --nope"))
+    } else {
+        Issue.record("unknown option accepted")
+    }
+    if case .failure(let text) = LaunchOptions.parse(["--encoding"]) {
+        #expect(text == "--encoding needs a value")
+    } else {
+        Issue.record("missing value accepted")
+    }
+    if case .help = LaunchOptions.parse(["-h"]) {} else { Issue.record("no help") }
+    // What the system hands a graphical app is skipped.
+    guard case .run(let lenient) = LaunchOptions.parse(["-NSDocumentRevisionsDebugMode", "YES", "--odd", "a.txt"], lenient: true)
+    else {
+        Issue.record("not lenient")
+        return
+    }
+    #expect(lenient.paths == ["a.txt"])
+}

@@ -3,7 +3,7 @@
 Swift nyelvű szöveg- és hexszerkesztő óriási fájlokhoz. Alapelv: **a fájlméret nem
 számíthat**. Mindig korlátos mennyiséget olvas, soha nem fagy le, mentéskor csak a
 megváltozott bájtokat írja. A mag önálló, különböző felületek csatlakoznak rá;
-jelenleg a terminálos felület létezik.
+jelenleg a terminálos és a macOS-es (AppKit) felület létezik.
 
 ## Munkaszabályok (a felhasználó kérései)
 
@@ -20,7 +20,8 @@ jelenleg a terminálos felület létezik.
   fejlesztői gépen vannak meg.
 - Ami nincs kipróbálva, azt mondd ki. Windowson semmi nem lett futtatva. macOS-en
   (13.7, x86_64) a tesztek és egy pty-s próba lefutott; a kézi használatot a
-  felhasználó maga próbálja.
+  felhasználó maga próbálja. A közös réteg (`RawEditSession`) bevezetése és a
+  terminál átállítása óta **Linuxon semmi nem futott**.
 
 ## Fordítás, futtatás, teszt
 
@@ -28,6 +29,8 @@ jelenleg a terminálos felület létezik.
 make                      # optimalizált build: .build/release/rawedit
 make run FILE=valami.txt  # ARGS="--hex" kapcsolókat ad át
 make test                 # swift test (Swift Testing)
+make app                  # macOS: RawEdit.app ebbe a mappába (ad hoc aláírással)
+make run-app FILE=...     # macOS: megépíti és megnyitja
 make install              # mindig újrafordít, aztán másol a $(PREFIX)/bin alá
 make static               # Linux: --static-swift-stdlib (a fejlesztői gépen nem
                           # fordult le, mert a csomagból telepített Swiftben
@@ -35,7 +38,8 @@ make static               # Linux: --static-swift-stdlib (a fejlesztői gépen n
 ```
 
 - Swift 6 kell (`swift-tools-version: 6.0`), külső függőség nincs; a kapcsolókat a
-  `main.swift` kézzel dolgozza fel (nincs swift-argument-parser).
+  `LaunchOptions` (RawEditSession) kézzel dolgozza fel, mindkét felületnek.
+- `make BUILD=/mappa`: a build kimenete máshová megy (`--scratch-path`).
 - A Makefile magától keres Swift 6-ot, ha a `swift` régebbi; egyébként
   `make SWIFT=/útvonal/usr/bin/swift`, vagy `export SWIFT=…`. Fordításhoz nem kell
   `sudo`, csak az `install`-hoz (ott a `SWIFT=` is kell, ha nem a PATH-on lévő jó).
@@ -47,13 +51,15 @@ make static               # Linux: --static-swift-stdlib (a fejlesztői gépen n
 
 ## Felépítés
 
-Három réteg, lefelé függnek:
+Rétegek, lefelé függnek:
 
 | Cél | Mappa | Szerep |
 |---|---|---|
 | `RawEditCore` | `Sources/RawEditCore` | Felületfüggetlen motor. Nem függhet termináltól, AppKit-től. |
 | `RawEditEditor` | `Sources/RawEditEditor` | Felületfüggetlen szerkesztőállapot; cellarácsot (`Frame`) ad ki. |
+| `RawEditSession` | `Sources/RawEditSession` | Felületfüggetlen vezérlés egy nyitott dokumentumhoz. Csak Foundation. |
 | `rawedit` | `Sources/rawedit` | Vékony terminálos felület saját ANSI réteggel. |
+| `RawEditMac` | `Sources/RawEditMac` | macOS felület (AppKit). A `Package.swift`-ben `#if os(macOS)` alatt. |
 
 ### RawEditCore
 - `PieceTable.swift`, `Document.swift`: darabtábla megváltoztathatatlan források
@@ -79,12 +85,38 @@ Három réteg, lefelé függnek:
 - `TextEncoding.swift`: UTF-8, Latin-1, Latin-2, Windows-1250, Windows-1252;
   `columnWidth` a megjelenítési szélességhez.
 
+### RawEditSession
+- `Session.swift`: egy dokumentum + `Editor` vezérlése. A felület `Command`-okat ad
+  (`perform`), a `Session` kérdez vissza adatként (`interaction`: `.prompt`,
+  `.choice`, `.busy`), amire a felület `answer(prompt:)` / `answer(choice:)` /
+  `cancelBusy()` hívással felel. Itt vannak a háttérmunkák (indexelés, előtöltés,
+  oszlopmérés, keresés), a mentés lépései, a külső változás figyelése (`tick()`),
+  a `+LINE`, az állapotsor adatai (`statusInfo()`).
+- A felület adja: `wake` (bármely szálról hívható; utána a saját szálán `drain()`),
+  `copyToSystemClipboard`, `showProgress`, és `confirmsOverwrite`.
+- Egy szálon használandó. Minden esemény után `scheduleBackgroundWork()`.
+- `LaunchOptions.swift`: kapcsolók, használati szöveg, `makeSession(path:)`.
+
 ### rawedit
-- `App.swift`: főciklus, billentyűk, kérdéssor, állapotsor kattintható zónákkal,
-  kirajzolás.
+- `App.swift`: főciklus, billentyűk → `Command`, a kérdéssor szövegének gépelése,
+  állapotsor kattintható zónákkal, F1 súgó, kirajzolás.
 - `Input.swift`: billentyű- és egérdekódoló (SGR egér, beillesztés).
-- `Terminal.swift`: nyers mód, alternatív képernyő, ébresztő cső.
-- `main.swift`: kapcsolók.
+- `Terminal.swift`: nyers mód, alternatív képernyő, ébresztő cső, jelkezelők.
+- `main.swift`: indítás.
+
+### RawEditMac
+- `FrameRenderer.swift`: a cserélhető megjelenítő protokollja: egy `Frame`-et kap és
+  megmutatja (`view`, `cellSize`, `fontSize`, `show`). **A leendő Metal megjelenítő
+  ezt valósítja meg**; `DocumentWindowController.setRenderer` cseréli.
+- `CoreTextRenderer.swift`: a mostani megjelenítő (cellánként, betűnként; ami a
+  fix szélességű betűből hiányzik, ahhoz a rendszer keres másikat).
+- `GridView.swift`: gazdanézet: billentyű (`interpretKeyEvents` → `insertText`,
+  `doCommand(by:)`; Home/End/PageUp/Down és F-billentyűk előtte), egér, görgő,
+  fájl ráhúzása. A megjelenítő nézete nem kap eseményt.
+- `DocumentWindowController.swift`: ablakonként egy `Session`; görgetősáv (bájtban),
+  kérdések lapként (`NSAlert`, `NSSavePanel`), vágólap, menüparancsok, bezárás.
+- `StatusBarView.swift`, `AppDelegate.swift` (menük, megnyitás, kilépés, súgó).
+- `Support/macOS/Info.plist`: a `make app` ezt teszi a csomagba.
 
 ## Fontos tervezési döntések
 
@@ -125,15 +157,23 @@ Három réteg, lefelé függnek:
 ## Billentyűk és kapcsolók
 
 A teljes lista a `README.md`-ben és az F1 súgóban (`App.help`) van; **ha billentyű
-vagy kapcsoló változik, mindhármat frissíteni kell** (README, súgó, `main.swift`
-használati szöveg). Az állapotsorban kattintható: `Ln`, `Col`, a hex bájtpozíció,
+vagy kapcsoló változik, mindhármat frissíteni kell** (README, súgó,
+`LaunchOptions.usage`). A Mac billentyűi a menükben és az `AppDelegate.keys`
+szövegében vannak. Az állapotsorban kattintható: `Ln`, `Col`, a hex bájtpozíció,
 a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `swift test`: 48 teszt (Swift Testing) három tesztcélban; a `raweditTests` a
-  terminálos felület `InputParser`-ét próbálja (`@testable import rawedit`). Vannak
-  köztük véletlenszerű tesztek, amelyek a
+- `swift test`: 60 teszt (Swift Testing) öt tesztcélban: a `raweditTests` az
+  `InputParser`-t, a `RawEditSessionTests` a közös vezérlést (keresés, csere,
+  mentés, bezárás, ugrások), a `RawEditMacTests` a Mac felületet próbálja.
+- **Mac felület ellenőrzése**: képernyőfelvételre ebből a munkamenetből nincs jog,
+  ezért a tesztek képernyőn kívül rajzolják ki az ablakot; `RAWEDIT_SNAPSHOT_DIR=mappa`
+  mellett PNG-ket is írnak, azokat lehet megnézni. `RAWEDIT_UI_TESTS=1` mellett fut
+  az a teszt, amely valódi lapokat tesz ki és valódi billentyűeseményeket küld (egy
+  pillanatra ablak jelenik meg). Főszálat blokkoló tesztben a `Task { @MainActor }`
+  nem fut le: az ilyen teszt legyen `async`.
+- Vannak köztük véletlenszerű tesztek, amelyek a
   gyorsítótáras kirajzolást a nulláról számolt elrendezéssel vetik össze, és a
   hosszú sorok becsült/pontos oszlopait szerkesztés közben ellenőrzik. Az `Editor`
   belső hangolói (`longLineLimit`, `columnReach`, `checkpointSpacing`,
@@ -154,9 +194,17 @@ Legutóbbi mért értékek (Linux, release build):
 
 ## Állapot
 
-Megvan és Linuxon ki van próbálva: terminálos felület, szöveg- és hex nézet,
-keresés és csere, visszavonás, mentés, külső változás figyelése, opcionális zárolás,
-kódolások, tördelési módok, százalékos és bájtra ugrás, egér.
+Megvan és Linuxon ki volt próbálva (a közös réteg előtt): terminálos felület,
+szöveg- és hex nézet, keresés és csere, visszavonás, mentés, külső változás
+figyelése, opcionális zárolás, kódolások, tördelési módok, százalékos és bájtra
+ugrás, egér.
+
+macOS app (2026-12-28): minden, amit a terminál tud, natív ablakban. Tesztelve:
+kirajzolás (pillanatképek), gépelés és szerkesztőbillentyűk, egér, görgetősáv,
+vágólap, menük bekötése, kérdéslapok, bezárás. **Élőben, kézzel még senki nem
+próbálta**: megnyitás Finderből és ráhúzással, mentés másként, kilépés több
+módosított ablakkal, beviteli módszerek (a szerkesztés alatti szöveg nem látszik),
+nagy fájlok viselkedése az ablakban.
 
 Nincs kipróbálva: FreeBSD-n a futás, a `make static`. A 2026-12-28-i javítások
 (lefagyás ismeretlen sorkezdet előtt, sorra ugrás összeomlása indexelés közben,
@@ -166,8 +214,13 @@ a terminál visszaáll) csak macOS-en futottak; **Linuxon még nem** (ott főleg
 `Terminal.swift` jelkezelőjét és a `FileIdentity` `stat` hívását kell megnézni).
 
 Még nem készült el (korábban szóba került, de nincs megrendelve):
-- macOS grafikus felület; a felhasználó saját Metal rácskonzolja mint megjelenítő
-  (ne ehhez igazíts most semmit, de a képernyőn kívüli pufferelés maradjon);
+- a felhasználó saját Metal rácskonzolja mint megjelenítő (`FrameRenderer`
+  megvalósításaként; a képernyőn kívüli pufferelés maradjon);
+- Linux grafikus felület (a `RawEditSession`-re épülhet, mint a másik kettő);
+- Mac: ikon, „Open Recent" menü, dupla kattintásos szókijelölés, vízszintes
+  görgetősáv, a beviteli módszer szerkesztés alatti szövegének megjelenítése; a
+  mentés a főszálon fut (nagy mentés alatt az ablak nem válaszol, csak a
+  folyamatot írja ki);
 - Windows terminál és zárolás, UTF-16;
 - Lua és Swift szkriptelés;
 - fix tördelési oszlop futás közbeni állítása, nano-szerű alsó súgósáv;

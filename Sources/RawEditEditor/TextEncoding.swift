@@ -74,6 +74,19 @@ public enum TextEncoding: String, CaseIterable, Sendable {
         return (nil, 1)
     }
 
+    /// Text for `bytes` in this encoding; bytes that are not valid in it become U+FFFD.
+    public func string(from bytes: [UInt8]) -> String {
+        if self == .utf8 { return String(decoding: bytes, as: UTF8.self) }
+        var scalars = String.UnicodeScalarView()
+        var index = 0
+        while index < bytes.count {
+            let (scalar, length) = decode(bytes, at: index)
+            scalars.append(scalar ?? "\u{FFFD}")
+            index += length
+        }
+        return String(scalars)
+    }
+
     /// Bytes for `text` in this encoding; characters it cannot express become "?".
     public func encode(_ text: String) -> [UInt8] {
         switch self {

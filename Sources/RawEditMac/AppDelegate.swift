@@ -1,0 +1,330 @@
+import AppKit
+import RawEditCore
+import RawEditEditor
+import RawEditSession
+
+/// The application: the menu bar, the open windows, opening files and quitting.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private(set) var controllers: [DocumentWindowController] = []
+    private var options = LaunchOptions()
+    private var launchProblem: String?
+    private var hasLaunched = false
+    private var isTerminating = false
+    private var helpWindow: NSWindow?
+
+    private static let fontSizeKey = "FontSize"
+    private static let defaultFontSize: CGFloat = 13
+    private var fontSize: CGFloat {
+        get {
+            let stored = UserDefaults.standard.double(forKey: AppDelegate.fontSizeKey)
+            return stored >= 8 && stored <= 40 ? CGFloat(stored) : AppDelegate.defaultFontSize
+        }
+        set {
+            let size = min(max(newValue, 8), 40)
+            UserDefaults.standard.set(Double(size), forKey: AppDelegate.fontSizeKey)
+            for controller in controllers { controller.setFontSize(size) }
+        }
+    }
+
+    // MARK: Starting
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Read before the system hands over any file, so that the options apply to it.
+        switch LaunchOptions.parse(Array(CommandLine.arguments.dropFirst()), lenient: true) {
+        case .run(let parsed): options = parsed
+        case .help: print(LaunchOptions.usage)
+        case .failure(let text): launchProblem = text
+        }
+        NSApp.mainMenu = makeMenus()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        for path in options.paths { open(path: path) }
+        if controllers.isEmpty { newDocument(nil) }
+        hasLaunched = true
+        NSApp.activate(ignoringOtherApps: true)
+        if let launchProblem { show(problem: launchProblem) }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where url.isFileURL { open(path: url.path) }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if controllers.isEmpty { newDocument(nil) }
+        return true
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
+    // MARK: Documents
+
+    private func show(problem text: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = text
+        alert.runModal()
+    }
+
+    /// Opens `path` in a window of its own (a file that does not exist yet is
+    /// created on its first save). A file that is open already comes to the front.
+    func open(path: String) {
+        let full = URL(fileURLWithPath: path).standardizedFileURL.path
+        if let existing = controllers.first(where: { $0.session.document.path == full }) {
+            existing.window.makeKeyAndOrderFront(nil)
+            return
+        }
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: full, isDirectory: &isDirectory), isDirectory.boolValue {
+            show(problem: "\(full) is a folder.")
+            return
+        }
+        var settings = options
+        // The line given when starting is for the files given with it.
+        if hasLaunched { settings.startLine = nil }
+        do {
+            let session = try settings.makeSession(path: full)
+            // An untouched empty window makes way.
+            let blank = controllers.filter {
+                $0.session.document.path == nil && $0.session.document.count == 0 && !$0.session.document.isModified
+            }
+            add(session)
+            for controller in blank { controller.requestClose() }
+            if FileManager.default.fileExists(atPath: full) {
+                NSDocumentController.shared.noteNewRecentDocumentURL(URL(fileURLWithPath: full))
+            }
+        } catch {
+            show(problem: "\(full) cannot be opened: \(error)")
+        }
+    }
+
+    private func add(_ session: Session) {
+        let controller = DocumentWindowController(session: session, fontSize: fontSize)
+        controller.onClose = { [weak self] closed in
+            self?.controllers.removeAll { $0 === closed }
+        }
+        controller.onCloseRequestEnded = { [weak self] closed in self?.closeRequestEnded(closed) }
+        controller.onOpenFiles = { [weak self] paths in
+            for path in paths { self?.open(path: path) }
+        }
+        controller.onShowHelp = { [weak self] in self?.showKeys(nil) }
+        let window = controller.window
+        window.setFrameAutosaveName("Document")
+        if let front = controllers.last?.window {
+            // Next to the one before, not on top of it.
+            window.setFrameTopLeftPoint(window.cascadeTopLeft(from: NSPoint(x: front.frame.minX, y: front.frame.maxY)))
+        } else if !window.setFrameUsingName("Document") {
+            window.center()
+        }
+        controllers.append(controller)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func newDocument(_ sender: Any?) {
+        var settings = options
+        settings.startLine = nil
+        if hasLaunched { settings.startHex = false }
+        if let session = try? settings.makeSession(path: nil) { add(session) }
+    }
+
+    @objc func openDocument(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls { open(path: url.path) }
+    }
+
+    // MARK: Quitting
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let unsaved = controllers.first(where: { $0.session.document.isModified }) else { return .terminateNow }
+        // Each window with changes asks in turn; the first "cancel" keeps the app open.
+        isTerminating = true
+        unsaved.requestClose()
+        return .terminateLater
+    }
+
+    private func closeRequestEnded(_ closed: Bool) {
+        guard isTerminating else { return }
+        if !closed {
+            isTerminating = false
+            NSApp.reply(toApplicationShouldTerminate: false)
+        } else if let next = controllers.first(where: { $0.session.document.isModified }) {
+            next.requestClose()
+        } else {
+            isTerminating = false
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+    }
+
+    // MARK: View
+
+    @objc func biggerText(_ sender: Any?) { fontSize += 1 }
+    @objc func smallerText(_ sender: Any?) { fontSize -= 1 }
+    @objc func actualSizeText(_ sender: Any?) { fontSize = AppDelegate.defaultFontSize }
+
+    // MARK: Help
+
+    static let keys = """
+        Files
+          ⌘N  new          ⌘O  open          ⌘S  save          ⇧⌘S  save as          ⌘W  close
+          Files can also be dropped on a window. "Safe Save" (File menu) makes saves that
+          have to move data write a new copy instead of shifting it inside the file.
+
+        Editing
+          ⌘Z  undo         ⇧⌘Z  redo         ⌘X ⌘C ⌘V  cut, copy, paste      ⌘A  select all
+          ⌥⌘O  insert <-> overwrite          Shift with any movement selects; so does dragging
+
+        Finding
+          ⌘F  find         ⌥⌘F  find and replace         ⌘G / F3  next        ⇧⌘G / ⇧F3  previous
+          Esc stops a search that is running.
+
+        Moving
+          ⌥← ⌥→  by word            ⌘← ⌘→ (Home, End)  start / end of line
+          ⌘↑ ⌘↓  start / end of file           Page Up / Page Down  by screen
+          ⌥⌘↑ ⌥⌘↓  jump 1%          ⌃⌘↑ ⌃⌘↓ (⌥Page Up / Down)  jump 10%
+          ⌘L  go to line, 0xOFFSET, @offset, 50% or $ (the end)        ⌥⌘L  go to byte
+          Click Ln, Col, the offset or the % in the status bar to type a new value.
+
+        View
+          ⇧⌘H / F4  text <-> hex view        Tab (hex view)  switch between hex and text column
+          ⇧⌘K  hex view: line feed, carriage return, tab and other control characters as signs / dots
+          Wrap and Encoding are in the View menu.      ⌘+  ⌘-  ⌘0  text size
+
+        Col 23/50: the cursor's character in its line and the line's length in characters
+        (~ estimated, ? not counted yet: very long lines are counted in the background).
+
+        Overwriting bytes saves only those bytes. Inserting or deleting moves the rest of
+        the file when saving; the message after a save tells how much was written.
+        """
+
+    @objc func showKeys(_ sender: Any?) {
+        if helpWindow == nil {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 760, height: 520),
+                styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true)
+            window.title = "RawEdit Keys"
+            window.isReleasedWhenClosed = false
+            let scroll = NSTextView.scrollableTextView()
+            if let text = scroll.documentView as? NSTextView {
+                text.isEditable = false
+                text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+                text.textContainerInset = NSSize(width: 14, height: 14)
+                text.string = AppDelegate.keys
+            }
+            window.contentView = scroll
+            window.center()
+            helpWindow = window
+        }
+        helpWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: Menus
+
+    func makeMenus() -> NSMenu {
+        let bar = NSMenu()
+        func menu(_ title: String) -> NSMenu {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let menu = NSMenu(title: title)
+            item.submenu = menu
+            bar.addItem(item)
+            return menu
+        }
+        @discardableResult
+        func add(
+            _ menu: NSMenu, _ title: String, _ action: Selector?, _ key: String = "",
+            _ modifiers: NSEvent.ModifierFlags = .command, tag: Int = 0
+        ) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            item.tag = tag
+            menu.addItem(item)
+            return item
+        }
+        func arrow(_ key: Int) -> String { String(Character(Unicode.Scalar(UInt16(key))!)) }
+        typealias Window = DocumentWindowController
+
+        let app = menu("RawEdit")
+        add(app, "About RawEdit", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        app.addItem(.separator())
+        add(app, "Hide RawEdit", #selector(NSApplication.hide(_:)), "h")
+        add(app, "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
+        add(app, "Show All", #selector(NSApplication.unhideAllApplications(_:)))
+        app.addItem(.separator())
+        add(app, "Quit RawEdit", #selector(NSApplication.terminate(_:)), "q")
+
+        let file = menu("File")
+        add(file, "New", #selector(newDocument(_:)), "n")
+        add(file, "Open…", #selector(openDocument(_:)), "o")
+        file.addItem(.separator())
+        add(file, "Close", #selector(NSWindow.performClose(_:)), "w")
+        add(file, "Save", #selector(Window.saveDocument(_:)), "s")
+        add(file, "Save As…", #selector(Window.saveDocumentAs(_:)), "s", [.command, .shift])
+        file.addItem(.separator())
+        add(file, "Safe Save (Write a New Copy)", #selector(Window.toggleSafeSave(_:)))
+
+        let edit = menu("Edit")
+        add(edit, "Undo", #selector(Window.undo(_:)), "z")
+        add(edit, "Redo", #selector(Window.redo(_:)), "z", [.command, .shift])
+        edit.addItem(.separator())
+        add(edit, "Cut", #selector(Window.cut(_:)), "x")
+        add(edit, "Copy", #selector(Window.copy(_:)), "c")
+        add(edit, "Paste", #selector(Window.paste(_:)), "v")
+        add(edit, "Select All", #selector(Window.selectAll(_:)), "a")
+        edit.addItem(.separator())
+        add(edit, "Find…", #selector(Window.findText(_:)), "f")
+        add(edit, "Find and Replace…", #selector(Window.replaceText(_:)), "f", [.command, .option])
+        add(edit, "Find Next", #selector(Window.findNext(_:)), "g")
+        add(edit, "Find Previous", #selector(Window.findPrevious(_:)), "g", [.command, .shift])
+        edit.addItem(.separator())
+        add(edit, "Overwrite Mode", #selector(Window.toggleOverwrite(_:)), "o", [.command, .option])
+
+        let view = menu("View")
+        add(view, "Hex View", #selector(Window.toggleHex(_:)), "h", [.command, .shift])
+        add(view, "Switch Between Hex and Text Column", #selector(Window.switchHexColumn(_:)))
+        add(view, "Control Characters as Signs", #selector(Window.toggleInvisibles(_:)), "k", [.command, .shift])
+        view.addItem(.separator())
+        let wrap = NSMenu(title: "Wrap")
+        add(view, "Wrap", nil).submenu = wrap
+        let wrapNames: [WrapMode: String] = [.word: "At Words", .character: "At Any Character", .none: "Off"]
+        for (index, mode) in WrapMode.allCases.enumerated() {
+            add(wrap, wrapNames[mode] ?? mode.rawValue, #selector(Window.chooseWrap(_:)), tag: index)
+        }
+        let encoding = NSMenu(title: "Encoding")
+        add(view, "Encoding", nil).submenu = encoding
+        for (index, one) in TextEncoding.allCases.enumerated() {
+            add(encoding, one.displayName, #selector(Window.chooseEncoding(_:)), tag: index)
+        }
+        view.addItem(.separator())
+        add(view, "Bigger", #selector(biggerText(_:)), "+")
+        add(view, "Smaller", #selector(smallerText(_:)), "-")
+        add(view, "Actual Size", #selector(actualSizeText(_:)), "0")
+
+        let go = menu("Go")
+        add(go, "Go To…", #selector(Window.goToAnything(_:)), "l")
+        add(go, "Go to Byte…", #selector(Window.goToByte(_:)), "l", [.command, .option])
+        add(go, "Go to Line…", #selector(Window.goToLine(_:)))
+        add(go, "Go to Column…", #selector(Window.goToColumn(_:)))
+        add(go, "Go to Percent…", #selector(Window.goToPercent(_:)))
+        go.addItem(.separator())
+        let up = arrow(NSUpArrowFunctionKey)
+        let down = arrow(NSDownArrowFunctionKey)
+        add(go, "Back 1%", #selector(Window.jumpByPercent(_:)), up, [.command, .option], tag: -1)
+        add(go, "Forward 1%", #selector(Window.jumpByPercent(_:)), down, [.command, .option], tag: 1)
+        add(go, "Back 10%", #selector(Window.jumpByPercent(_:)), up, [.command, .control], tag: -10)
+        add(go, "Forward 10%", #selector(Window.jumpByPercent(_:)), down, [.command, .control], tag: 10)
+
+        let window = menu("Window")
+        add(window, "Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")
+        add(window, "Zoom", #selector(NSWindow.performZoom(_:)))
+        NSApp.windowsMenu = window
+
+        let help = menu("Help")
+        add(help, "RawEdit Keys", #selector(showKeys(_:)), "?")
+        NSApp.helpMenu = help
+        return bar
+    }
+}

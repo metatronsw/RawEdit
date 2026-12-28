@@ -152,30 +152,4 @@ final class Terminal {
         return Array(buffer[0..<n])
     }
 }
-
-/// Results posted by worker threads for the main loop.
-final class Mailbox<Item: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var items: [Item] = []
-
-    func post(_ item: Item) {
-        lock.withLock { items.append(item) }
-        wakeMainLoop(wakeMail)
-    }
-
-    func drain() -> [Item] {
-        lock.withLock {
-            let result = items
-            items.removeAll()
-            return result
-        }
-    }
-}
-
-final class CancelFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = false
-    var isSet: Bool { lock.withLock { value } }
-    func set() { lock.withLock { value = true } }
-}
 #endif
