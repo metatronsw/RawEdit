@@ -48,6 +48,12 @@ enum TerminalError: Error, CustomStringConvertible {
 /// Raw-mode terminal: alternate screen, mouse reporting, bracketed paste.
 final class Terminal {
     private var saved = termios()
+
+    /// The terminal's Backspace key sends Ctrl-H (as the "erase" setting says), so that
+    /// byte cannot be told apart from Ctrl-H.
+    var backspaceIsControlH: Bool {
+        withUnsafeBytes(of: saved.c_cc) { $0[Int(VERASE)] } == 0x08
+    }
     private var active = false
     let wakeRead: Int32
 

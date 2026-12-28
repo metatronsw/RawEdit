@@ -13,6 +13,9 @@ public struct CellStyle: OptionSet, Sendable, Hashable {
     public static let match = CellStyle(rawValue: 1 << 3)
     /// De-emphasised (filler, zero bytes in hex view).
     public static let dim = CellStyle(rawValue: 1 << 4)
+    /// Underlined: in the hex view, the same bytes as the cursor or the selection,
+    /// in the column the cursor is not in.
+    public static let underline = CellStyle(rawValue: 1 << 5)
 }
 
 /// One character position of the grid.

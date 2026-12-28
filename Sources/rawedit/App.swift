@@ -74,6 +74,7 @@ final class App {
         self.document = document
         self.editor = editor
         self.saveMode = saveMode
+        parser.backspaceIsControlH = terminal.backspaceIsControlH
     }
 
     // MARK: Main loop
@@ -326,7 +327,7 @@ final class App {
                     if fresh { text = "" }
                     text += typed
                     state = .prompt(label: label, text: text, fresh: false, done: done)
-                case .backspace:
+                case .backspace, .control("h"):
                     if fresh { text = "" } else if !text.isEmpty { text.removeLast() }
                     state = .prompt(label: label, text: text, fresh: false, done: done)
                 case .left, .right, .end:
@@ -475,7 +476,7 @@ final class App {
             case "p": startSearch(backward: true)
             case "g": promptGoTo()
             case "b": promptGoToByte()
-            case "t": try toggleHex()
+            case "h": try toggleHex()
             case "w":
                 let modes = WrapMode.allCases
                 editor.wrap = modes[(modes.firstIndex(of: editor.wrap)! + 1) % modes.count]
@@ -778,13 +779,14 @@ final class App {
     // MARK: Drawing
 
     /// Escape sequence that selects each cell style, indexed by the style's bits.
-    private static let sgr: [[UInt8]] = (0..<32).map { bits -> [UInt8] in
+    private static let sgr: [[UInt8]] = (0..<64).map { bits -> [UInt8] in
         let style = CellStyle(rawValue: UInt16(bits))
         var code = "\u{1B}[0"
         if style.contains(.gutter) || style.contains(.dim) { code += ";90" }
         if style.contains(.control) { code += ";31" }
         if style.contains(.match) { code += ";30;43" }
         if style.contains(.selected) { code += ";7" }
+        if style.contains(.underline) { code += ";4" }
         return Array((code + "m").utf8)
     }
     private static let reset = Array("\u{1B}[0m".utf8)
@@ -800,7 +802,7 @@ final class App {
                 let cell = cells[base + column]
                 let value = cell.scalar.value
                 if value == 0 { continue }  // right half of a double-width character
-                let style = Int(cell.style.rawValue) & 31
+                let style = Int(cell.style.rawValue) & 63
                 if style != current {
                     out.append(contentsOf: App.sgr[style])
                     current = style
@@ -912,7 +914,7 @@ final class App {
         "  Ctrl-F  find                      Ctrl-N / F3  next     Ctrl-P / Shift-F3  previous",
         "  Ctrl-R  find and replace          Ctrl-G  go to line / offset / percent",
         "  Ctrl-B  go to byte (decimal or hex)",
-        "  Ctrl-T / F4  text <-> hex view    Tab (hex view)  switch between hex and text column",
+        "  Ctrl-H / F4  text <-> hex view    Tab (hex view)  switch between hex and text column",
         "  Insert / Ctrl-O  insert <-> overwrite",
         "  Ctrl-W  wrap: word / character / off        Ctrl-E  next encoding",
         "  Shift-arrows or Ctrl-Space  select          Ctrl-A  select all",

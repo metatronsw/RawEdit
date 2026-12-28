@@ -825,3 +825,41 @@ func referenceColumn(_ editor: Editor) throws -> (column: Int, count: Int) {
     // Edits in long lines mostly keep the line's length known, without measuring again.
     #expect(keptAfterEdit > 100, "kept \(keptAfterEdit)")
 }
+
+@Test func hexViewMarksTheSameBytesInBothColumns() throws {
+    let editor = makeEditor("Hello, RawEdit!\n\u{0}\u{1}zz", columns: 80, rows: 4)
+    try editor.setMode(.hex)
+    func hexColumn(_ i: Int) -> Int { 10 + i * 3 + i / 8 }
+    let textStart = 60
+    /// Styles of byte `i` of the first row: its two hex digits and its character.
+    func styles(_ i: Int) throws -> (hex: CellStyle, text: CellStyle) {
+        let frame = try editor.render()
+        #expect(frame[hexColumn(i), 0].style == frame[hexColumn(i) + 1, 0].style)
+        return (frame[hexColumn(i), 0].style, frame[textStart + i, 0].style)
+    }
+
+    // The cursor is on a hex number: the character it stands for is underlined.
+    try editor.goTo(offset: 4)
+    #expect(try styles(4) == ([], .underline))
+    #expect(try styles(3) == ([], []))
+    #expect(try styles(5) == ([], []))
+    // And the other way round.
+    editor.hexPane = .ascii
+    #expect(try styles(4) == (.underline, []))
+    #expect(try styles(5) == ([], []))
+
+    // A selection: selected where the cursor is, underlined in the other column.
+    try editor.move(.right, extend: true)
+    try editor.move(.right, extend: true)
+    try editor.move(.right, extend: true)
+    for i in 4..<7 { #expect(try styles(i) == (.underline, .selected), "byte \(i)") }
+    #expect(try styles(3) == ([], []))
+    #expect(try styles(7) == ([], []))  // the cursor itself is after the selection
+    editor.hexPane = .hex
+    for i in 4..<7 { #expect(try styles(i) == (.selected, .underline), "byte \(i)") }
+
+    // At the very end of the file there is no byte to mark.
+    try editor.move(.documentEnd)
+    let frame = try editor.render()
+    #expect(!frame.cells.contains { $0.style.contains(.underline) })
+}

@@ -92,7 +92,7 @@ rawedit [options] FILE [+LINE]
 | Ctrl-R | Replace |
 | Ctrl-G | Go to: line, `0x` offset, `@` offset, `50%`, `$` for the end |
 | Ctrl-B | Go to an exact byte, typed in decimal (`123`) or hex (`0x7B`, `7Bh`) |
-| Ctrl-T or F4 | Switch between text and hex view |
+| Ctrl-H or F4 | Switch between text and hex view |
 | Tab (hex view) | Switch between the hex and ASCII pane |
 | Insert or Ctrl-O | Toggle overwrite mode |
 | Ctrl-W | Cycle wrap mode |

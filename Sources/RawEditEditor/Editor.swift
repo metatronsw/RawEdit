@@ -1785,6 +1785,10 @@ public final class Editor {
         let bytes = try document.bytes(in: min(topOffset, count)..<min(count, topOffset + b * height))
         let selected = selection
         let ascii = asciiStart
+        // The bytes the cursor is on (or the selection) are marked in both columns: as
+        // usual where the cursor is, underlined in the other one.
+        let marked = selected ?? (cursor < count ? cursor..<cursor + 1 : nil)
+        let inHex = hexPane == .hex
 
         for r in 0..<height {
             let rowStart = topOffset + r * b
@@ -1803,19 +1807,25 @@ public final class Editor {
                 guard offset < count else { break }
                 let byte = bytes[offset - topOffset]
                 var style: CellStyle = byte == 0 ? .dim : []
-                if let selected, selected.contains(offset) { style.insert(.selected) }
                 if let match, match.contains(offset) { style.insert(.match) }
+                var hexStyle = style
+                var textStyle = style
+                if let marked, marked.contains(offset) {
+                    let here: CellStyle = selected != nil ? .selected : []
+                    hexStyle.insert(inHex ? here : .underline)
+                    textStyle.insert(inHex ? .underline : here)
+                }
                 let column = hexColumn(i)
-                put(Cell(Editor.hexDigits[Int(byte >> 4)], style), column, r, &frame)
-                put(Cell(Editor.hexDigits[Int(byte & 0xF)], style), column + 1, r, &frame)
+                put(Cell(Editor.hexDigits[Int(byte >> 4)], hexStyle), column, r, &frame)
+                put(Cell(Editor.hexDigits[Int(byte & 0xF)], hexStyle), column + 1, r, &frame)
 
-                var shown = Cell(".", style.union(.dim))
+                var shown = Cell(".", textStyle.union(.dim))
                 if byte >= 0x20, byte < 0x7F {
-                    shown = Cell(Unicode.Scalar(byte), style)
+                    shown = Cell(Unicode.Scalar(byte), textStyle)
                 } else if byte >= 0xA0, encoding.isSingleByte,
                     let scalar = encoding.decode([byte], at: 0).scalar, columnWidth(scalar) == 1
                 {
-                    shown = Cell(scalar, style)
+                    shown = Cell(scalar, textStyle)
                 }
                 put(shown, ascii + i, r, &frame)
             }

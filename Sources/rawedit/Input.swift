@@ -31,6 +31,8 @@ enum InputEvent: Equatable {
 
 /// Turns the raw byte stream of a terminal into key, mouse and paste events.
 struct InputParser {
+    /// The terminal's Backspace key sends Ctrl-H (0x08) rather than DEL (0x7F).
+    var backspaceIsControlH = false
     private var pending: [UInt8] = []
     private var pasting: [UInt8]?
 
@@ -169,7 +171,11 @@ struct InputParser {
         switch byte {
         case 0x0D, 0x0A: return (.key(KeyEvent(key: .enter)), 1)
         case 0x09: return (.key(KeyEvent(key: .tab)), 1)
-        case 0x7F, 0x08: return (.key(KeyEvent(key: .backspace)), 1)
+        case 0x7F: return (.key(KeyEvent(key: .backspace)), 1)
+        case 0x08:
+            // Ctrl-H, unless this is what the terminal's Backspace key sends.
+            if backspaceIsControlH { return (.key(KeyEvent(key: .backspace)), 1) }
+            return (.key(KeyEvent(key: .control("h"), control: true)), 1)
         case 0x00: return (.key(KeyEvent(key: .control(" "), control: true)), 1)
         case 0x01...0x1A:
             return (.key(KeyEvent(key: .control(Character(Unicode.Scalar(byte + 0x60))), control: true)), 1)
