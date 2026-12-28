@@ -1,9 +1,0 @@
-import AppKit
-
-// RawEdit for macOS. The same options as the terminal version can follow the
-// program's name: RawEdit.app/Contents/MacOS/RawEdit --hex file +120
-let delegate = AppDelegate()
-let application = NSApplication.shared
-application.delegate = delegate
-application.setActivationPolicy(.regular)
-application.run()

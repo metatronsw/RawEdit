@@ -1,6 +1,7 @@
 .build/
 .swiftpm/
 *.xcodeproj
+!/RawEdit.xcodeproj
 xcuserdata/
 DerivedData/
 .DS_Store

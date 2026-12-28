@@ -7,7 +7,7 @@
 #   make run-app FILE=...   macOS: build RawEdit.app and open it (with a file)
 #   make icon               macOS: make the app's icon again from Support/macOS/AppIcon.png
 #   make debug              unoptimized build with assertions
-#   make test               run the tests
+#   make test               run all the tests (make test-kit: only the shared core's)
 #   make static             Linux: a build that needs no Swift installed where it runs
 #   make install            build, then copy rawedit to $(PREFIX)/bin
 #                           (default /usr/local/bin)
@@ -39,7 +39,7 @@ APP         = RawEdit.app
 # What `make app` builds: release, or debug (as `make debug-app` asks for).
 CONFIG     ?= release
 
-.PHONY: all release debug static run app debug-app run-app icon test install uninstall clean help
+.PHONY: all release debug static run app debug-app run-app icon test test-kit install uninstall clean help
 
 all: release
 
@@ -89,8 +89,12 @@ icon:
 run-app: app
 	open "$(APP)" $(if $(FILE),--args $(ARGS) "$(abspath $(FILE))",)
 
-test:
+test: test-kit
 	$(SWIFT) test $(SWIFTFLAGS)
+
+# The shared core is a package of its own, with its own tests.
+test-kit:
+	$(SWIFT) test --package-path RawEditKit --scratch-path "$(abspath $(BUILD))/kit"
 
 install: release
 	install -d "$(BINDIR)"

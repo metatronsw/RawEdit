@@ -10,7 +10,11 @@ import Musl
 #endif
 
 /// Write end of the pipe that wakes the main loop (from signals and worker threads).
+#if compiler(>=5.10)
 nonisolated(unsafe) var wakeWriteFD: Int32 = -1
+#else
+var wakeWriteFD: Int32 = -1
+#endif
 
 /// Wake codes written to the pipe.
 let wakeResize: UInt8 = 1
@@ -30,7 +34,11 @@ private func onSignal(_ signal: Int32) {
 private let leaveSequence: StaticString =
     "\u{1B}[0m\u{1B}[0 q\u{1B}[?2004l\u{1B}[?1006l\u{1B}[?1002l\u{1B}[?25h\u{1B}[?1049l"
 /// The terminal settings to go back to; written once, before the crash handlers are installed.
+#if compiler(>=5.10)
 nonisolated(unsafe) private let settingsBeforeRawMode = UnsafeMutablePointer<termios>.allocate(capacity: 1)
+#else
+private let settingsBeforeRawMode = UnsafeMutablePointer<termios>.allocate(capacity: 1)
+#endif
 
 /// A crash must not leave the terminal in raw mode on the alternate screen with
 /// mouse reporting on. Only does what is allowed inside a signal handler, then lets

@@ -217,5 +217,5 @@ the session's questions; the libraries can be used from other Swift packages.
 ## Tests
 
 ```sh
-swift test
+make test
 ```

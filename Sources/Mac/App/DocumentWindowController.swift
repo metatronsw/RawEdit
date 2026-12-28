@@ -87,19 +87,19 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
         // The save panel asks about replacing a file itself.
         session.confirmsOverwrite = false
         session.wake = { [weak self] in
-            Task { @MainActor in self?.backgroundWorkArrived() }
+            Task { @MainActor [weak self] in self?.backgroundWorkArrived() }
         }
         session.copyToSystemClipboard = { [weak self] bytes in self?.copyToPasteboard(bytes) }
         session.showProgress = { [weak self] text in self?.showProgress(text) }
         session.start()
 
         let tick = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
+            onMainThread { self?.tick() }
         }
         RunLoop.main.add(tick, forMode: .common)
         tickTimer = tick
         let blink = Timer(timeInterval: 0.55, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.blink() }
+            onMainThread { self?.blink() }
         }
         RunLoop.main.add(blink, forMode: .common)
         blinkTimer = blink
@@ -309,7 +309,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
         alert.beginSheetModal(for: window) { [weak self] response in
-            MainActor.assumeIsolated {
+            onMainThread {
                 guard let self else { return }
                 self.session.answer(prompt: response == .alertFirstButtonReturn ? field.stringValue : nil)
                 self.afterAnswer()
@@ -330,7 +330,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
         }
         let keys = choice.options.map { $0.key }
         alert.beginSheetModal(for: window) { [weak self] response in
-            MainActor.assumeIsolated {
+            onMainThread {
                 guard let self else { return }
                 let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
                 self.session.answer(choice: keys.indices.contains(index) ? keys[index] : nil)
@@ -343,7 +343,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         panel.beginSheetModal(for: window) { [weak self] response in
-            MainActor.assumeIsolated {
+            onMainThread {
                 guard let self else { return }
                 self.session.answer(prompt: response == .OK ? panel.url?.path : nil)
                 self.afterAnswer()
@@ -395,7 +395,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
             panel.nameFieldStringValue = (path as NSString).lastPathComponent
         }
         panel.beginSheetModal(for: window) { [weak self] response in
-            MainActor.assumeIsolated {
+            onMainThread {
                 guard let self, response == .OK, let path = panel.url?.path else { return }
                 self.perform(.saveAs(path: path))
             }

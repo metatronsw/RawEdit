@@ -41,7 +41,8 @@ jelenleg a terminálos és a macOS-es (AppKit) felület létezik.
 ```
 make                      # optimalizált build: .build/release/rawedit
 make run FILE=valami.txt  # ARGS="--hex" kapcsolókat ad át
-make test                 # swift test (Swift Testing)
+make test                 # minden teszt: előbb a közös mag (RawEditKit), aztán a felületek
+make test-kit             # csak a közös mag tesztjei
 make app                  # macOS: RawEdit.app ebbe a mappába (ad hoc aláírással)
 make debug-app            # ugyanaz optimalizálás nélkül, ellenőrzésekkel
 make run-app FILE=...     # macOS: megépíti és megnyitja
@@ -51,7 +52,7 @@ make static               # Linux: --static-swift-stdlib (a fejlesztői gépen n
                           # nincsenek statikus könyvtárak; máshol nincs kipróbálva)
 ```
 
-- Swift 6 kell (`swift-tools-version: 6.0`), külső függőség nincs; a kapcsolókat a
+- Fordításhoz Swift 5.9, a tesztekhez Swift 6 kell, külső függőség nincs; a kapcsolókat a
   `LaunchOptions` (RawEditSession) kézzel dolgozza fel, mindkét felületnek.
 - `make BUILD=/mappa`: a build kimenete máshová megy (`--scratch-path`).
 - A Makefile magától keres Swift 6-ot, ha a `swift` régebbi; egyébként
@@ -65,16 +66,39 @@ make static               # Linux: --static-swift-stdlib (a fejlesztői gépen n
 
 ## Felépítés
 
+Két Swift-csomag van egy tárban (2026-12-28):
+
+- **`RawEditKit/`**: a közös mag, önálló csomag (macOS, iOS, Linux), függőség nélkül.
+  Más projekt (ThinkNodes) helyi útvonalról húzza be; külön tárat a felhasználó most
+  nem akar. Leírása: `RawEditKit/README.md`.
+- **a gyökér `Package.swift`**: a programok (`rawedit`, `RawEditMac`), a magra építve.
+  A tesztjeik: `Tests/TerminalTests`, `Tests/MacTests`.
+
+**Xcode**: `RawEdit.xcodeproj`, `RawEdit` (Mac app), `Terminal` és `Tests` sémával. Az
+Xcode maga fordít, a `RawEditKit`-et helyi csomagként húzza be. A `Sources/Mac` vagy a
+`Sources/Terminal` alá kívülről felvett új fájlt a projekthez is hozzá kell adni; a
+`RawEditKit` új fájljai maguktól megjelennek. Az Xcode-ban a terminálos program neve
+`rawedit-cli` (a `RawEdit` modullal ütközne egy kis- és nagybetűt nem különböztető lemezen).
+
+**Swift-verziók**: a kódnak **5.9-cel (Xcode 15.2, a felhasználó régi Macje) és Swift 6-tal
+(máshol 6.3) is fordulnia kell** (a felhasználó kérése). A csomagleírók 5.9-esek;
+`#if compiler(>=6.0)` alatt kapják a tesztcélokat (Swift Testing) és a 6-os nyelvi módot.
+Ami 5.9-ben nincs (`nonisolated(unsafe)`, `extension X: @preconcurrency P`,
+`MainActor.assumeIsolated` macOS 13-on), azt `#if compiler` alá kell tenni, a főszálas
+visszahívásokhoz `onMainThread` van. Ellenőrzés: `xcrun swift build --scratch-path /máshová`.
+A teszteket az Xcode `Tests` sémája külön telepített Swift 6-tal futtatja
+(`Support/Xcode/run-tests.sh`, `RAWEDIT_SWIFT`).
+
 Rétegek, lefelé függnek:
 
 | Cél | Mappa | Szerep |
 |---|---|---|
-| `RawEditCore` | `Sources/RawEditCore` | Felületfüggetlen motor. Nem függhet termináltól, AppKit-től. |
-| `RawEditHighlight` | `Sources/RawEditHighlight` | Kódszínező elemzők (a ThinkNodes-ból átvéve). Csak szabványkönyvtár; a `RawEditCore` nem függ tőle. |
-| `RawEditEditor` | `Sources/RawEditEditor` | Felületfüggetlen szerkesztőállapot; cellarácsot (`Frame`) ad ki. |
-| `RawEditSession` | `Sources/RawEditSession` | Felületfüggetlen vezérlés egy nyitott dokumentumhoz. Csak Foundation. |
-| `rawedit` | `Sources/rawedit` | Vékony terminálos felület saját ANSI réteggel. |
-| `RawEditMac` | `Sources/RawEditMac` | macOS felület (AppKit). A `Package.swift`-ben `#if os(macOS)` alatt. |
+| `RawEditCore` | `RawEditKit/Sources/RawEditCore` | Felületfüggetlen motor. Nem függhet termináltól, AppKit-től. |
+| `RawEditHighlight` | `RawEditKit/Sources/RawEditHighlight` | Kódszínező elemzők (a ThinkNodes-ból átvéve). Csak szabványkönyvtár; a `RawEditCore` nem függ tőle. |
+| `RawEditEditor` | `RawEditKit/Sources/RawEditEditor` | Felületfüggetlen szerkesztőállapot; cellarácsot (`Frame`) ad ki. |
+| `RawEditSession` | `RawEditKit/Sources/RawEditSession` | Felületfüggetlen vezérlés egy nyitott dokumentumhoz. Csak Foundation. |
+| `rawedit` | `Sources/Terminal` | Vékony terminálos felület saját ANSI réteggel. |
+| `RawEditMac` | `Sources/Mac/Views` (rajz, bevitel), `Sources/Mac/App` (ablak, menü, indítás) | macOS felület (AppKit). A `Package.swift`-ben `#if os(macOS)` alatt. |
 
 ### RawEditCore
 - `PieceTable.swift`, `Document.swift`: darabtábla megváltoztathatatlan források
@@ -229,7 +253,7 @@ Lekérdezés: `Document.isInMemory`; az állapotsorban `MEM` (mindkét felülete
   futások között nem jegyzi meg.
 - **Zárolás futás közben** (`Document.setLocked`): memóriában lévő dokumentumnál a
   fájl csak a zár kedvéért nyílik meg újra (`DiskCopy.lockFile`).
-- A tesztek a `Tests/RawEditCoreTests/MemoryTests.swift`-ben vannak; a régi
+- A tesztek a `RawEditKit/Tests/RawEditCoreTests/MemoryTests.swift`-ben vannak; a régi
   magtesztek `onDisk` (`memory: .never`) beállítással nyitnak, mert a fájlból
   olvasást próbálják.
 
@@ -274,14 +298,14 @@ ami a kódból nem látszik azonnal.
 - **fsync**: a `Session.tick()` másodpercenként kéri (`syncJournal`, háttérszálon),
   és mentés előtt. Linuxon a `/tmp` gyakran memóriában van (tmpfs): ott az fsync
   ingyen van, **mérni valódi lemezen kell**.
-- **Tesztek**: `Tests/RawEditCoreTests/JournalTests.swift` (hibabefecskendezés: a
+- **Tesztek**: `RawEditKit/Tests/RawEditCoreTests/JournalTests.swift` (hibabefecskendezés: a
   mentés megszakítása minden írásnál, a helyreállítás megszakítása is),
-  `Tests/RawEditSessionTests/JournalSessionTests.swift` (kérdések, kapcsoló,
+  `RawEditKit/Tests/RawEditSessionTests/JournalSessionTests.swift` (kérdések, kapcsoló,
   védelem nélküli mentés, befejezés). A tesztben fájlt visszaírni csak az inode és a
   módosítási idő megtartásával szabad (`putBack`), különben a napló nem illik rá.
-- **Mérés**: `Tests/RawEditSessionTests/PerformanceTests.swift`
+- **Mérés**: `RawEditKit/Tests/RawEditSessionTests/PerformanceTests.swift`
   (`RAWEDIT_BENCH=mappa RAWEDIT_BENCH_SOURCE=nagyfájl RAWEDIT_BENCH_SIZES=1M,100M,10G
-  swift test -c release -Xswiftc -enable-testing --filter measureEverydayWork`):
+  swift test --package-path RawEditKit -c release -Xswiftc -enable-testing --filter measureEverydayWork`):
   megnyitás, lépés, lapozás, ugrás, gépelés, beillesztés, mentés; naplóval és anélkül
   felváltva, medián és legrosszabb érték.
 - **Nyitva maradt** (a felhasználó még nem döntött): korlát vagy figyelmeztetés
@@ -291,7 +315,10 @@ ami a kódból nem látszik azonnal.
 
 ## Kódszínezés
 
-- **Honnan van**: a `Sources/RawEditHighlight` a ThinkNodes `ThinkCore/Highlight`
+- **Egy helyen fejlődjön**: a felhasználó célja, hogy a színező közös forrása a
+  `RawEditHighlight` legyen, és a ThinkNodes ezt használja a saját másolata helyett.
+  Ezért Foundation sem kerülhet bele (a ThinkNodes WebAssemblyre is fordítja).
+- **Honnan van**: a `RawEditKit/Sources/RawEditHighlight` a ThinkNodes `ThinkCore/Highlight`
   mappájának másolata (JSON, HTML/XML, CSS, JavaScript, Swift, Markdown), a
   HTML-kimenet nélkül; a megjegyzései magyarul maradtak. A RawEdit kiegészítései
   `RawEdit:` jelzésűek: `CodeScanner.restarts` / `atTopLevel()` (újrakezdési pont:
@@ -299,8 +326,8 @@ ami a kódból nem látszik azonnal.
   `CodeLanguageKind.isRestartable`, `CodeHighlight.language(forPath:)` és
   `language(forShebang:)`, valamint két saját nyelv, amely a ThinkNodes-ban nincs
   meg: `ConfLanguage.swift` és `ShellLanguage.swift` (lásd lent). A közös
-  tesztminták (`Tests/RawEditHighlightTests/Fixtures`) is onnan valók; ha a
-  ThinkNodes színezője változik, kézzel kell áthozni. A `sample.conf` és a
+  tesztminták (`RawEditKit/Tests/RawEditHighlightTests/Fixtures`) is onnan valók; ha a
+  ThinkNodes színezője az átállása előtt változik, kézzel kell áthozni. A `sample.conf` és a
   `sample.sh` a RawEdit saját mintája (a `highlight.json`-ban nem szerepelnek).
 - **Csak ami látszik**: a színek bájtpozíció szerint élnek az `Editor.colours`-ban
   (`Colouring.swift`), nem a sorgyorsítótár soraiban. A `renderText` kéri el a
@@ -370,7 +397,7 @@ ami a kódból nem látszik azonnal.
   kikapcsolja; futás közben a `.toggleSyntaxColours` parancs (a Macen Options >
   Syntax Colours, ablakonként). Nyelvválasztó nincs.
 - **Mérés** (2026-12-28, macOS x86_64, release, a szál processzorideje, mert a gép
-  terhelt volt; `RAWEDIT_MEASURE=12 swift test -c release -Xswiftc -enable-testing
+  terhelt volt; `RAWEDIT_MEASURE=12 swift test --package-path RawEditKit -c release -Xswiftc -enable-testing
   --filter measure`, 12 MB-os fájlok, csak `Editor` + `render()`, háttérmunka
   nélkül). A színezés többlete műveletenként: lépés +0,01–0,02 ms (sok soros JSON
   és XML), +0,09 ms (egysoros JSON tördelve), +0,00 ms (tördelés nélkül); gépelés
@@ -388,7 +415,7 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `swift test`: 118 teszt (Swift Testing) hat tesztcélban (Linuxon 110, mert a
+- `make test`: 118 teszt (Swift Testing) hat tesztcélban (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az
   `InputParser`-t, a `RawEditSessionTests` a közös vezérlést (keresés, csere,

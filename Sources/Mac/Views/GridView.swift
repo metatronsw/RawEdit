@@ -295,7 +295,13 @@ final class GridView: NSView {
 /// The least the system needs to deliver typed text, including what dead keys and
 /// input methods produce. Text that is still being composed is not shown; it
 /// arrives in `insertText` when it is finished.
-extension GridView: @preconcurrency NSTextInputClient {
+#if compiler(>=6.0)
+extension GridView: @preconcurrency NSTextInputClient {}
+#else
+extension GridView: NSTextInputClient {}
+#endif
+
+extension GridView {
     func insertText(_ string: Any, replacementRange: NSRange) {
         markedText = ""
         let text = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""

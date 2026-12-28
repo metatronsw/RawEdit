@@ -256,7 +256,7 @@ enum JournalLocation {
 
     static var defaultDirectory: String? {
         let manager = FileManager.default
-        #if os(macOS) || os(Windows)
+        #if canImport(Darwin) || os(Windows)
         guard let support = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
         return support.appendingPathComponent("RawEdit").appendingPathComponent("Journals").path
         #else
