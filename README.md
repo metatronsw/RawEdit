@@ -76,6 +76,7 @@ rawedit [options] FILE [+LINE]
   --encoding NAME     utf8, latin1, latin2, cp1250, cp1252
   --wrap MODE         word, char, none
   --wrap-column N     wrap at a fixed column instead of the window width
+  --hide-invisibles   hex view: control characters as dots instead of signs
   --buffer N          screens of text kept ready before and after the view (default 3)
   +LINE               open at the given line
 ```
@@ -93,6 +94,7 @@ rawedit [options] FILE [+LINE]
 | Ctrl-G | Go to: line, `0x` offset, `@` offset, `50%`, `$` for the end |
 | Ctrl-B | Go to an exact byte, typed in decimal (`123`) or hex (`0x7B`, `7Bh`) |
 | Ctrl-H or F4 | Switch between text and hex view |
+| Ctrl-K | Hex view: show control characters as signs (↵ line feed, ← carriage return, → tab, ␛ and the like for the rest) or as dots |
 | Tab (hex view) | Switch between the hex and ASCII pane |
 | Insert or Ctrl-O | Toggle overwrite mode |
 | Ctrl-W | Cycle wrap mode |

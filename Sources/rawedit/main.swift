@@ -8,6 +8,8 @@ let usage = """
     Usage: rawedit [options] [file] [+LINE]
 
       --hex              start in hex view
+      --hide-invisibles  hex view: show line feeds, tabs and other control
+                         characters as dots, not as signs (Ctrl-K switches)
       --lock             hold an exclusive lock on the file while it is open
       --safe-save        saves that must move data write a new copy instead of
                          shifting it inside the file (needs free disk space)
@@ -28,6 +30,7 @@ func fail(_ text: String) -> Never {
 var path: String?
 var startLine: Int?
 var startHex = false
+var showInvisibles = true
 var lock = false
 var saveMode = SaveMode.inPlace
 var encoding = TextEncoding.utf8
@@ -47,6 +50,7 @@ while !arguments.isEmpty {
         print(usage)
         exit(0)
     case "--hex": startHex = true
+    case "--hide-invisibles": showInvisibles = false
     case "--lock": lock = true
     case "--safe-save": saveMode = .safeRewrite
     case "--encoding":
@@ -98,6 +102,7 @@ editor.encoding = encoding
 editor.wrap = wrap
 editor.wrapColumn = wrapColumn
 if let bufferScreens { editor.bufferScreens = bufferScreens }
+editor.showInvisibles = showInvisibles
 
 let terminal: Terminal
 do {

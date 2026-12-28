@@ -184,8 +184,8 @@ func checkRender(_ editor: Editor, _ note: String) throws {
     let editor = makeEditor("Hello, RawEdit!\n\u{0}\u{1}zz", columns: 80, rows: 4)
     try editor.setMode(.hex)
     #expect(try screen(editor)[0...1] == [
-        "00000000  48 65 6C 6C 6F 2C 20 52  61 77 45 64 69 74 21 0A  Hello, RawEdit!.",
-        "00000010  00 01 7A 7A                                       ..zz",
+        "00000000  48 65 6C 6C 6F 2C 20 52  61 77 45 64 69 74 21 0A  Hello, RawEdit!↵",
+        "00000010  00 01 7A 7A                                       .␁zz",
     ])
     editor.overwrite = true
     try editor.insert(text: "4a")
@@ -862,4 +862,16 @@ func referenceColumn(_ editor: Editor) throws -> (column: Int, count: Int) {
     try editor.move(.documentEnd)
     let frame = try editor.render()
     #expect(!frame.cells.contains { $0.style.contains(.underline) })
+}
+
+@Test func hexViewShowsControlCharactersAsSigns() throws {
+    let editor = makeEditor("a\tb\r\n\u{0}\u{1B}\u{7F} z", columns: 80, rows: 3)
+    try editor.setMode(.hex)
+    // Line feed, carriage return and tab as arrows, other controls as their pictures;
+    // NUL stays a dot and the space stays empty.
+    #expect(try screen(editor)[0] == "00000000  61 09 62 0D 0A 00 1B 7F  20 7A                    a→b←↵.␛␡ z")
+    let frame = try editor.render()
+    #expect(frame[61, 0].style == .dim)
+    editor.showInvisibles = false
+    #expect(try screen(editor)[0].hasSuffix("a.b..... z"))
 }

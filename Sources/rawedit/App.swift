@@ -477,6 +477,9 @@ final class App {
             case "g": promptGoTo()
             case "b": promptGoToByte()
             case "h": try toggleHex()
+            case "k":
+                editor.showInvisibles.toggle()
+                message = "Hex view: control characters shown as " + (editor.showInvisibles ? "signs" : "dots")
             case "w":
                 let modes = WrapMode.allCases
                 editor.wrap = modes[(modes.firstIndex(of: editor.wrap)! + 1) % modes.count]
@@ -918,6 +921,7 @@ final class App {
         "  Ctrl-R  find and replace          Ctrl-G  go to line / offset / percent",
         "  Ctrl-B  go to byte (decimal or hex)",
         "  Ctrl-H / F4  text <-> hex view    Tab (hex view)  switch between hex and text column",
+        "  Ctrl-K  hex view: line feed, carriage return, tab and other control characters as signs / dots",
         "  Insert / Ctrl-O  insert <-> overwrite",
         "  Ctrl-W  wrap: word / character / off        Ctrl-E  next encoding",
         "  Shift-arrows or Ctrl-Space  select          Ctrl-A  select all",

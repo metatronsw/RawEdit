@@ -28,6 +28,9 @@ public final class Editor {
     /// Typing replaces instead of inserting.
     public var overwrite = false
     public var hexPane: HexPane = .hex
+    /// The text column of the hex view shows line feeds, carriage returns, tabs and
+    /// the other control characters as signs of their own instead of a dot.
+    public var showInvisibles = true
     /// Bytes per row in hex view; nil picks 16 or 8 depending on the width.
     public var hexBytesPerRowSetting: Int?
     /// How many screens of rows to keep laid out above and below the visible part.
@@ -1801,6 +1804,18 @@ public final class Editor {
 
     private static let hexDigits = Array("0123456789ABCDEF".unicodeScalars)
 
+    /// The sign shown for a control character: arrows for line feed, carriage return
+    /// and tab, the Unicode control picture for the others.
+    static func sign(forControl byte: UInt8) -> Unicode.Scalar {
+        switch byte {
+        case 0x0A: return "\u{21B5}"  // ↵
+        case 0x0D: return "\u{2190}"  // ←
+        case 0x09: return "\u{2192}"  // →
+        case 0x7F: return "\u{2421}"  // ␡
+        default: return Unicode.Scalar(0x2400 + UInt32(byte))!
+        }
+    }
+
     private func renderHex(_ frame: inout Frame) throws {
         let b = hexBytesPerRow
         let count = document.count
@@ -1843,7 +1858,9 @@ public final class Editor {
                 put(Cell(Editor.hexDigits[Int(byte & 0xF)], hexStyle), column + 1, r, &frame)
 
                 var shown = Cell(".", textStyle.union(.dim))
-                if byte >= 0x20, byte < 0x7F {
+                if showInvisibles, byte != 0, byte < 0x20 || byte == 0x7F {
+                    shown.scalar = Editor.sign(forControl: byte)
+                } else if byte >= 0x20, byte < 0x7F {
                     shown = Cell(Unicode.Scalar(byte), textStyle)
                 } else if byte >= 0xA0, encoding.isSingleByte,
                     let scalar = encoding.decode([byte], at: 0).scalar, columnWidth(scalar) == 1
