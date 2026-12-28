@@ -390,7 +390,7 @@ a `%` és az `F1 help`.
 
 - `swift test`: 118 teszt (Swift Testing) hat tesztcélban (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
-  6.3.2-vel mind a 94 átment, a conf/shell színezés előtt a 90 is): a `raweditTests` az
+  6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az
   `InputParser`-t, a `RawEditSessionTests` a közös vezérlést (keresés, csere,
   mentés, bezárás, ugrások), a `RawEditMacTests` a Mac felületet próbálja, a
   `RawEditHighlightTests` a színező elemzőket (a ThinkNodes közös mintáival).
