@@ -5,8 +5,8 @@
 #   make debug              unoptimized build with assertions
 #   make test               run the tests
 #   make static             Linux: a build that needs no Swift installed where it runs
-#   make install            copy rawedit to $(PREFIX)/bin (default /usr/local/bin);
-#                           builds it first only if it has not been built yet
+#   make install            build, then copy rawedit to $(PREFIX)/bin
+#                           (default /usr/local/bin)
 #   make uninstall          remove it from there
 #   make clean              delete build output
 
@@ -51,9 +51,7 @@ run: release
 test:
 	$(SWIFT) test
 
-# Installing does not rebuild what is there: `sudo make install` after `make` only copies.
-install:
-	@test -x $(RELEASE_BIN) || $(MAKE) release
+install: release
 	install -d "$(BINDIR)"
 	install -m 755 $(RELEASE_BIN) "$(BINDIR)/rawedit"
 	@echo "Installed $(BINDIR)/rawedit"
