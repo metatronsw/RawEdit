@@ -52,12 +52,11 @@ felváltva futtatva; az eredményt tájékoztató jellegűnek jelölni.
 
 ## 3. Hol tart a munka
 
-**A távoli tárban (`origin/main`) a naplóból semmi nincs, csak ez a terv.**
+**Az `origin/main`-en a naplóból semmi nincs, csak ez a terv.**
 
-A félkész kód a fejlesztői Macen van, a `claude/szerkesztesi-naplo` helyi ágon
-(commit `964895a`, a `main` `8e1da00` commitjára épül), **nincs feltöltve**. Ha a
-felhasználó feltölti, abból érdemes indulni; ha nem, a 4. fejezet alapján újra
-megírható. Ami azon az ágon van:
+A félkész kód a `claude/szerkesztesi-naplo` ágon van, **feltöltve**
+(`origin/claude/szerkesztesi-naplo`, commit `964895a`, a `main` `8e1da00`
+commitjára épül). Ebből kell indulni. Ami azon az ágon van:
 
 | Fájl | Mi van benne | Állapot |
 |---|---|---|
@@ -364,8 +363,9 @@ git clone <a tár>            # vagy git pull a main-en
 make test                    # Swift 6 kell; a Makefile keres egyet
 ```
 
-- Ha a `claude/szerkesztesi-naplo` ág fel van töltve: `git checkout
-  claude/szerkesztesi-naplo`, és a 3. fejezet hibáival kezdeni.
+- A félkész kód: `git checkout claude/szerkesztesi-naplo`, és a 3. fejezet
+  hibáival kezdeni. Az ág a `main` egy korábbi állapotára épül (ez a terv még
+  nincs benne): érdemes előbb ráhúzni a `main`-t (`git merge main`).
 - A projekt szabályai a `CLAUDE.md`-ben vannak (magyar válaszok, előbb megbeszélés,
   commit és push csak kérésre).
 - **Linuxon a közös réteg (`RawEditSession`) bevezetése óta semmi nem futott**,
