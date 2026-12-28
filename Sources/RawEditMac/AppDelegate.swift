@@ -222,7 +222,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           ⇧⌘K  hex view: line feed, carriage return, tab and other control characters as signs / dots
           ⇧⌘L  line numbers on / off (for every window, and remembered)
           ⌘+  ⌘-  ⌘0  text size
-          Syntax colours by file extension: JSON, XML, HTML, CSS; JavaScript, Swift, Markdown up to 256 KB.
+          Syntax colours by file extension, name or #! line: JSON, XML, HTML, CSS, shell scripts, configuration
+          files; JavaScript, Swift, Markdown up to 256 KB.
 
         Options
           Everything a command-line option of the terminal version sets is in the Options

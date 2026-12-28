@@ -31,8 +31,10 @@ jelenleg a terminálos és a macOS-es (AppKit) felület létezik.
   fejlesztői gépen vannak meg.
 - Ami nincs kipróbálva, azt mondd ki. Windowson semmi nem lett futtatva. macOS-en
   (13.7, x86_64) a tesztek és egy pty-s próba lefutott; a kézi használatot a
-  felhasználó maga próbálja. A közös réteg (`RawEditSession`) bevezetése és a
-  terminál átállítása óta **Linuxon semmi nem futott**.
+  felhasználó maga próbálja. Linuxon (Fedora, Swift 6.3.2) 2026-12-28-án a
+  tesztek és pty-s terminálpróbák lefutottak a közös réteggel (`RawEditSession`)
+  is; a Mac cél ott nem fordul, tehát a Linuxon készült Mac-változtatások
+  (menü, súgószöveg) **nincsenek lefordítva, amíg Macen nem futott build**.
 
 ## Fordítás, futtatás, teszt
 
@@ -238,9 +240,12 @@ Lekérdezés: `Document.isInMemory`; az állapotsorban `MEM` (mindkét felülete
   HTML-kimenet nélkül; a megjegyzései magyarul maradtak. A RawEdit kiegészítései
   `RawEdit:` jelzésűek: `CodeScanner.restarts` / `atTopLevel()` (újrakezdési pont:
   ahol a nyelv fő ciklusa állapot nélkül áll, legfeljebb 256 bájtonként egy),
-  `CodeLanguageKind.isRestartable`, `CodeHighlight.language(forPath:)`. A közös
+  `CodeLanguageKind.isRestartable`, `CodeHighlight.language(forPath:)` és
+  `language(forShebang:)`, valamint két saját nyelv, amely a ThinkNodes-ban nincs
+  meg: `ConfLanguage.swift` és `ShellLanguage.swift` (lásd lent). A közös
   tesztminták (`Tests/RawEditHighlightTests/Fixtures`) is onnan valók; ha a
-  ThinkNodes színezője változik, kézzel kell áthozni.
+  ThinkNodes színezője változik, kézzel kell áthozni. A `sample.conf` és a
+  `sample.sh` a RawEdit saját mintája (a `highlight.json`-ban nem szerepelnek).
 - **Csak ami látszik**: a színek bájtpozíció szerint élnek az `Editor.colours`-ban
   (`Colouring.swift`), nem a sorgyorsítótár soraiban. A `renderText` kéri el a
   képernyő bájtjaihoz (hosszú sornál csak a látható oszlopokhoz), és a cella
@@ -265,7 +270,47 @@ Lekérdezés: `Document.isInMemory`; az állapotsorban `MEM` (mindkét felülete
 - **JavaScript, Swift, Markdown**: ezek elemzője állapotot visz (zárójelverem,
   kerítés), nincs újrakezdési pontja, ezért csak 256 KiB-ig színeződnek, mindig a
   fájl elejétől (pontosan, de minden gépelés a fájl elejétől a képig elemez).
-- Nyelv a kiterjesztésből (`Editor.chooseLanguage(forPath:)`); `--no-color`
+- **Conf és shell** (2026-12-28, a RawEdit saját elemzői, mindkettő
+  `isRestartable`):
+  - **Conf** (`.conf`): egy általános elemző minden beállításfájlra (INI, systemd,
+    `kulcs = érték`, YAML és TOML saját elemző nélkül, Apache/nginx irányelvek,
+    fstab, crontab, ignore fájlok). Soronként dolgozik, sorok között nincs
+    állapota: minden sor első nem szóköz bájtja újrakezdési pont, ezért a fájl
+    közepén is pontos (kivéve a 64 KiB-nál hosszabb sor belsejét: ott a nekifutás
+    sorkezdetnek veszi a sor közepét, és egy nyitott idézőjelet nem lát). Sor elején: `#` / `;` megjegyzés, `[szakasz]` (`.type`),
+    `<Címke>`, `kulcs =` / `kulcs:` (`.name`; a `:` csak szóköz vagy sorvég előtt
+    választ el), YAML `- ` után kulcs, betűvel kezdődő első szó irányelv
+    (`.keyword`), ha még következik valami. A 48 bájtnál hosszabb kulcsot nem nézi.
+    Értékben: szöveg, szám mértékegységgel, `true/no/null…`, `$nev`, `${nev}`,
+    írásjelek; a sor közbeni `#` szóköz után megjegyzés, kivéve a 3, 4, 6, 8
+    hexa jegyű színt; a sor közbeni `;` nem megjegyzés. **Ismert tévedés**: ahol a
+    `#` csak sor elején megjegyzés (systemd, fstab, crontab), ott egy érték vége
+    szürke lehet; a `kulcs:szám` (`root:x:0:0`) számai színesek.
+  - **Shell** (`.shell`): megjegyzés, `'…'`, `"…"` (benne a kifejtések), `$'…'`,
+    `$nev` / `${…}`, `$(…)` és fordított aposztróf, heredoc, `NEV=` parancshelyen,
+    fenntartott szavak és beépített parancsok parancshelyen, függvénynév, önálló
+    szám, műveleti jelek. A fő ciklus állapota (parancshely, szó eleje, függő
+    heredocok) egy sornál tovább nem él, ezért újrakezdési pont az olyan sor első
+    nem szóköz bájtja, amelyhez sima újsorral jutott (nem `\`-folytatás, nem
+    többsoros szöveg vagy heredoc belseje). Idézőjelen kívül a `$(` és a `)` csak
+    jel, a belsejét ugyanaz a ciklus olvassa (állapot nélkül); `"…"` belsejében
+    külön ciklus, legfeljebb 8 mélységig. A `((…))` a sor végéig tart legfeljebb.
+    **Becslés marad**: ha a nézet egy 64 KiB-nál nagyobb szkript közepére ugrik,
+    és a nekifutás többsoros szöveg, heredoc vagy `\`-folytatás belsejében kezdődik,
+    a színek elcsúszhatnak (egy többsoros `'…'` után akár a fájl végéig, mert az
+    idézőjelek párossága megfordul); a kisebb fájl mindig az elejétől elemződik.
+    Nem színeződik névként az `export NEV=…` / `local NEV=…` (nem parancshely).
+- **Felismerés**: shebang → kiterjesztés → fájlnév
+  (`Editor.chooseLanguage(forPath:)`). Az `Editor` a dokumentum első 128 bájtját
+  nézi (`shebangReach`); ha a `#!` sor ismert shellt nevez meg (`sh bash zsh ksh
+  ksh93 mksh pdksh dash ash`, `env` után az első szó, amely nem kapcsoló és nem
+  `NEV=érték`), az nyer, különben a név dönt: előbb a kiterjesztés, aztán a teljes
+  fájlnév (`fstab`, `.bashrc`, `PKGBUILD`; kis- és nagybetű számít) vagy az eleje
+  (`.env.`). A névlisták a két nyelv fájljában vannak (`fileNames`). A
+  `chooseLanguage` megnyitáskor, „Save as” után, **sima mentés és újratöltés
+  után**, valamint a színezés bekapcsolásakor fut; gépelés közben nem, tehát az
+  új fájlba írt `#!/bin/sh` az első mentéstől színez.
+- Nyelv a névből vagy a shebangből (lásd fent); `--no-color`
   kikapcsolja; futás közben a `.toggleSyntaxColours` parancs (a Macen Options >
   Syntax Colours, ablakonként). Nyelvválasztó nincs.
 - **Mérés** (2026-12-28, macOS x86_64, release, a szál processzorideje, mert a gép
@@ -287,7 +332,9 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `swift test`: 98 teszt (Swift Testing) hat tesztcélban: a `raweditTests` az
+- `swift test`: 102 teszt (Swift Testing) hat tesztcélban (Linuxon 94, mert a
+  `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
+  6.3.2-vel mind a 94 átment, a conf/shell színezés előtt a 90 is): a `raweditTests` az
   `InputParser`-t, a `RawEditSessionTests` a közös vezérlést (keresés, csere,
   mentés, bezárás, ugrások), a `RawEditMacTests` a Mac felületet próbálja, a
   `RawEditHighlightTests` a színező elemzőket (a ThinkNodes közös mintáival).
@@ -334,8 +381,8 @@ Nincs kipróbálva: FreeBSD-n a futás, a `make static`. A 2026-12-28-i javítá
 (lefagyás ismeretlen sorkezdet előtt, sorra ugrás összeomlása indexelés közben,
 mentés külső csere / törlés / symlink esetén, fél hex bájt újratöltés után,
 `+LINE` nem blokkol, kettévágott ESC-szekvencia, „Save as" rákérdez, összeomláskor
-a terminál visszaáll) csak macOS-en futottak; **Linuxon még nem** (ott főleg a
-`Terminal.swift` jelkezelőjét és a `FileIdentity` `stat` hívását kell megnézni).
+a terminál visszaáll) macOS-en készültek; Linuxon a rájuk írt tesztek átmennek, de
+kézzel ott nem lettek külön végigpróbálva (főleg a `Terminal.swift` jelkezelője).
 
 Még nem készült el (korábban szóba került, de nincs megrendelve):
 - a felhasználó saját Metal rácskonzolja mint megjelenítő (`FrameRenderer`
