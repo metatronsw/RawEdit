@@ -1,0 +1,112 @@
+/// Display attributes of one grid cell. Renderers decide what each bit looks like.
+public struct CellStyle: OptionSet, Sendable, Hashable {
+    public let rawValue: UInt16
+    public init(rawValue: UInt16) { self.rawValue = rawValue }
+
+    /// Part of the selection.
+    public static let selected = CellStyle(rawValue: 1 << 0)
+    /// Line-number / offset column.
+    public static let gutter = CellStyle(rawValue: 1 << 1)
+    /// Placeholder for a control character or an invalid byte.
+    public static let control = CellStyle(rawValue: 1 << 2)
+    /// Current search match.
+    public static let match = CellStyle(rawValue: 1 << 3)
+    /// De-emphasised (filler, zero bytes in hex view).
+    public static let dim = CellStyle(rawValue: 1 << 4)
+}
+
+/// One character position of the grid.
+public struct Cell: Sendable, Equatable {
+    public var scalar: Unicode.Scalar
+    public var style: CellStyle
+
+    public init(_ scalar: Unicode.Scalar, _ style: CellStyle = []) {
+        self.scalar = scalar
+        self.style = style
+    }
+
+    public static let blank = Cell(" ")
+    /// Right half of a double-width character; renderers skip it.
+    public static let continuation = Cell(Unicode.Scalar(0))
+    public var isContinuation: Bool { scalar.value == 0 }
+}
+
+/// What a renderer draws: `rows` × `columns` cells in row-major order, plus the cursor.
+public struct Frame: Sendable {
+    public var columns: Int
+    public var rows: Int
+    public var cells: [Cell]
+    public var cursor: (column: Int, row: Int)?
+
+    public subscript(column: Int, row: Int) -> Cell {
+        get { cells[row * columns + column] }
+        set { cells[row * columns + column] = newValue }
+    }
+
+    /// Plain text of one row (for tests and simple renderers).
+    public func text(row: Int) -> String {
+        var scalars = String.UnicodeScalarView()
+        for column in 0..<columns {
+            let cell = self[column, row]
+            if !cell.isContinuation { scalars.append(cell.scalar) }
+        }
+        return String(scalars)
+    }
+}
+
+/// One laid-out display row of the text view.
+public struct Row: Sendable {
+    /// Byte range of the document this row shows, including its line terminator.
+    public var start: Int
+    public var end: Int
+    public var cells: [Cell]
+    /// For each cell, the offset (relative to `start`) of the character it belongs to.
+    var offsets: [Int32]
+    /// Relative offset where the visible content ends (start of the line terminator, or row end).
+    var contentLength: Int32
+    /// First row of a line (as opposed to a continuation created by wrapping).
+    public var startsLine: Bool
+    public var endsWithNewline: Bool
+    /// Last row of the document.
+    public var isLast: Bool
+
+    /// Column of the character at `offset`.
+    func column(of offset: Int) -> Int {
+        let relative = Int32(clamping: offset - start)
+        var low = 0
+        var high = offsets.count
+        while low < high {
+            let mid = (low + high) >> 1
+            if offsets[mid] >= relative { high = mid } else { low = mid + 1 }
+        }
+        return low
+    }
+
+    /// Where the cursor may rest at the end of this row.
+    var cursorEnd: Int {
+        if endsWithNewline || isLast { return start + Int(contentLength) }
+        // Soft-wrapped: the row end belongs to the next row, stay on the last character.
+        return start + Int(offsets.last ?? 0)
+    }
+
+    /// Document offset for a cursor placed at `column`.
+    func offset(atColumn column: Int) -> Int {
+        column < offsets.count ? start + Int(offsets[max(column, 0)]) : cursorEnd
+    }
+}
+
+public enum WrapMode: String, Sendable, CaseIterable {
+    /// Lines are not wrapped; the view scrolls horizontally.
+    case none
+    /// Break at spaces where possible.
+    case word
+    /// Break exactly at the edge.
+    case character
+}
+
+struct LayoutParams: Sendable, Equatable {
+    var encoding: TextEncoding
+    var width: Int
+    var wrap: WrapMode
+    var tabWidth: Int
+}

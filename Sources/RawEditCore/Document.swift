@@ -1,0 +1,398 @@
+import Foundation
+
+/// Size and modification time of the file as we last saw it.
+struct FileStamp: Equatable {
+    var size: Int
+    var modified: Date?
+
+    static func read(_ path: String) -> FileStamp? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: path) else { return nil }
+        return FileStamp(
+            size: (attributes[.size] as? NSNumber)?.intValue ?? -1,
+            modified: attributes[.modificationDate] as? Date)
+    }
+}
+
+/// How to undo one edit: replace [offset, offset + insertedLength) with `removed`.
+/// Reverting a record yields the record that redoes it.
+struct EditRecord {
+    var offset: Int
+    var insertedLength: Int
+    var removed: [Piece]
+}
+
+/// An editable sequence of bytes backed by a file that is never loaded into memory.
+///
+/// Not thread-safe: use it from one thread (or actor). For background work take a
+/// `snapshot()`, and run `lineIndexer` on a background thread.
+public final class Document {
+    public struct Options: Sendable {
+        /// Hold an exclusive advisory lock on the file while it is open.
+        public var lock: Bool
+        public init(lock: Bool = false) { self.lock = lock }
+    }
+
+    struct Tuning {
+        var lineChunkShift = 16
+        var ioBufferSize = 1 << 20
+        /// Largest amount of overwritten data kept in memory so undo survives a save.
+        var undoKeepLimit = 256 << 20
+    }
+
+    var table = PieceTable()
+    var original: any ByteSource
+    var add = AppendBuffer()
+    /// Line indexes of [original, add].
+    var indexes: [NewlineIndex]
+    let tuning: Tuning
+
+    public internal(set) var path: String?
+    /// Drives the line index of the file; run it in the background. Replaced after a
+    /// save or reload, so always fetch it from the document.
+    public internal(set) var lineIndexer: LineIndexer
+    public internal(set) var isLocked = false
+    /// Increases on every content change (edit, undo, redo, reload).
+    public internal(set) var version = 0
+    var stamp: FileStamp?
+
+    var undoStack: [[EditRecord]] = []
+    var redoStack: [[EditRecord]] = []
+    private var groupDepth = 0
+    private var openGroup: [EditRecord] = []
+    /// Undo depth that matches the content on disk; nil when that state can no longer be reached.
+    var savedDepth: Int? = 0
+
+    /// lineCum[i] = line feeds in pieces[0..<i], for as many pieces as are known so far.
+    private var lineCum: [Int] = [0]
+
+    var sources: [any ByteSource] { [original, add] }
+
+    // MARK: Opening
+
+    init(source: any ByteSource, path: String?, tuning: Tuning) {
+        original = source
+        self.path = path
+        self.tuning = tuning
+        let originalIndex = NewlineIndex(source: source, shift: tuning.lineChunkShift)
+        indexes = [originalIndex, NewlineIndex(source: add, shift: tuning.lineChunkShift)]
+        lineIndexer = LineIndexer(index: originalIndex)
+        if source.count > 0 {
+            table = PieceTable([Piece(source: 0, offset: 0, length: source.count)])
+        }
+        if let path { stamp = FileStamp.read(path) }
+    }
+
+    /// New, empty, unnamed document.
+    public convenience init() {
+        self.init(source: MemorySource([]), path: nil, tuning: Tuning())
+    }
+
+    /// Empty document that will be written to `path` on its first save. Nothing is created until then.
+    public convenience init(newFileAt path: String) {
+        self.init(source: MemorySource([]), path: path, tuning: Tuning())
+    }
+
+    /// Document over bytes in memory (no file). Lines are indexed right away.
+    public convenience init(bytes: [UInt8]) {
+        self.init(source: MemorySource(bytes), path: nil, tuning: Tuning())
+        _ = try? lineIndexer.run()
+    }
+
+    /// Opens a file. Nothing is read yet, so this is instant for any file size.
+    public convenience init(path: String, options: Options = Options()) throws {
+        try self.init(path: path, options: options, tuning: Tuning())
+    }
+
+    convenience init(path: String, options: Options = Options(), tuning: Tuning) throws {
+        let source = try FileSource(path: path)
+        if options.lock, !source.file.tryLock() { throw RawEditError.fileLocked(path: path) }
+        self.init(source: source, path: path, tuning: tuning)
+        isLocked = options.lock
+    }
+
+    // MARK: Reading
+
+    public var count: Int { table.count }
+
+    /// Number of pieces the document currently consists of (diagnostics).
+    public var pieceCount: Int { table.pieces.count }
+
+    /// Frozen view for background reading, searching or exporting.
+    public func snapshot() -> DocumentSnapshot {
+        DocumentSnapshot(table: table, sources: sources)
+    }
+
+    public func read(_ range: Range<Int>, into buffer: UnsafeMutableRawBufferPointer) throws {
+        try snapshot().read(range, into: buffer)
+    }
+
+    public func bytes(in range: Range<Int>) throws -> [UInt8] {
+        try snapshot().bytes(in: range)
+    }
+
+    // MARK: Editing
+
+    func addPiece(_ bytes: [UInt8]) -> Piece {
+        let range = add.append(bytes)
+        let newlines = bytes.withUnsafeBytes { buffer -> Int in
+            indexes[1].feed(buffer)
+            return countNewlines(buffer)
+        }
+        return Piece(source: 1, offset: range.lowerBound, length: range.count, newlines: newlines)
+    }
+
+    /// The single mutation primitive; everything else is built on it.
+    func apply(_ range: Range<Int>, _ new: [Piece]) -> EditRecord {
+        let removed = table.splice(range, with: new)
+        lineCum = [0]
+        version += 1
+        return EditRecord(
+            offset: range.lowerBound,
+            insertedLength: new.reduce(0) { $0 + $1.length },
+            removed: removed)
+    }
+
+    func record(_ edit: EditRecord, coalesce: Bool = false) {
+        if groupDepth > 0 {
+            openGroup.append(edit)
+        } else {
+            commit([edit], coalesce: coalesce)
+        }
+    }
+
+    private func commit(_ group: [EditRecord], coalesce: Bool) {
+        redoStack.removeAll()
+        if let saved = savedDepth, saved > undoStack.count { savedDepth = nil }
+        if coalesce, !undoStack.isEmpty {
+            if savedDepth == undoStack.count { savedDepth = nil }
+            undoStack[undoStack.count - 1].append(contentsOf: group)
+        } else {
+            undoStack.append(group)
+        }
+    }
+
+    /// Replaces `range` with `bytes`. Covers insert (empty range), delete (empty bytes) and overwrite.
+    /// With `coalesce` the edit joins the previous undo step (used for runs of typing).
+    public func replace(_ range: Range<Int>, with bytes: [UInt8], coalesce: Bool = false) {
+        precondition(range.lowerBound >= 0 && range.upperBound <= count, "range out of bounds")
+        if range.isEmpty && bytes.isEmpty { return }
+        let new = bytes.isEmpty ? [] : [addPiece(bytes)]
+        record(apply(range, new), coalesce: coalesce)
+    }
+
+    public func insert(_ bytes: [UInt8], at offset: Int) {
+        replace(offset..<offset, with: bytes)
+    }
+
+    public func delete(_ range: Range<Int>) {
+        replace(range, with: [])
+    }
+
+    /// Overwrites bytes starting at `offset`; past the end of the document it appends.
+    public func overwrite(at offset: Int, with bytes: [UInt8]) {
+        replace(offset..<min(offset + bytes.count, count), with: bytes)
+    }
+
+    /// Replaces many ranges with the same bytes in one pass and one undo step.
+    /// `ranges` must be sorted and must not overlap.
+    public func replace(ranges: [Range<Int>], with bytes: [UInt8]) {
+        guard let first = ranges.first, let last = ranges.last else { return }
+        let replacement = bytes.isEmpty ? nil : addPiece(bytes)
+        var new: [Piece] = []
+        var position = first.lowerBound
+        for range in ranges {
+            precondition(range.lowerBound >= position && range.upperBound <= count, "ranges must be sorted and disjoint")
+            if range.lowerBound > position {
+                new.append(contentsOf: table.slices(in: position..<range.lowerBound))
+            }
+            if let replacement { new.append(replacement) }
+            position = range.upperBound
+        }
+        record(apply(first.lowerBound..<last.upperBound, new))
+    }
+
+    // MARK: Undo
+
+    public struct UndoResult: Sendable {
+        /// Lowest offset whose content changed.
+        public var lowestOffset: Int
+        /// The range that now holds the restored content of the last reverted edit.
+        public var affected: Range<Int>
+    }
+
+    public var canUndo: Bool { !undoStack.isEmpty }
+    public var canRedo: Bool { !redoStack.isEmpty }
+
+    /// True when the content differs from what is on disk.
+    public var isModified: Bool { savedDepth != undoStack.count }
+
+    /// Makes all edits performed inside `body` a single undo step.
+    public func groupingUndo<T>(_ body: () throws -> T) rethrows -> T {
+        groupDepth += 1
+        defer {
+            groupDepth -= 1
+            if groupDepth == 0, !openGroup.isEmpty {
+                let group = openGroup
+                openGroup = []
+                commit(group, coalesce: false)
+            }
+        }
+        return try body()
+    }
+
+    private func revert(_ group: [EditRecord]) -> (inverse: [EditRecord], result: UndoResult) {
+        var inverse: [EditRecord] = []
+        var lowest = Int.max
+        var affected = 0..<0
+        for edit in group.reversed() {
+            let restoredLength = edit.removed.reduce(0) { $0 + $1.length }
+            inverse.append(apply(edit.offset..<edit.offset + edit.insertedLength, edit.removed))
+            lowest = min(lowest, edit.offset)
+            affected = edit.offset..<edit.offset + restoredLength
+        }
+        return (inverse, UndoResult(lowestOffset: lowest, affected: affected))
+    }
+
+    @discardableResult
+    public func undo() -> UndoResult? {
+        guard groupDepth == 0, let group = undoStack.popLast() else { return nil }
+        let (inverse, result) = revert(group)
+        redoStack.append(inverse)
+        return result
+    }
+
+    @discardableResult
+    public func redo() -> UndoResult? {
+        guard groupDepth == 0, let group = redoStack.popLast() else { return nil }
+        let (inverse, result) = revert(group)
+        undoStack.append(inverse)
+        return result
+    }
+
+    func clearUndo() {
+        undoStack.removeAll()
+        redoStack.removeAll()
+        savedDepth = 0
+    }
+
+    // MARK: Lines
+
+    public struct LineSummary: Sendable {
+        /// Lines in the part of the document indexed so far (line feeds + 1).
+        public var lineCount: Int
+        /// How many bytes from the start that part covers.
+        public var coveredBytes: Int
+        public var isComplete: Bool
+    }
+
+    func invalidateLines() { lineCum = [0] }
+
+    private func ensureLines() throws {
+        while lineCum.count - 1 < table.pieces.count {
+            let i = lineCum.count - 1
+            let piece = table.pieces[i]
+            var n = piece.newlines
+            if n < 0 {
+                guard let counted = try indexes[piece.source].count(in: piece.sourceRange) else { return }
+                n = counted
+                table.setNewlines(counted, at: i)
+            }
+            lineCum.append(lineCum[i] + n)
+        }
+    }
+
+    public func lineSummary() throws -> LineSummary {
+        try ensureLines()
+        let known = lineCum.count - 1
+        return LineSummary(
+            lineCount: lineCum[known] + 1,
+            coveredBytes: table.starts[known],
+            isComplete: known == table.pieces.count)
+    }
+
+    /// Offset where the 0-based `line` starts; nil if it does not exist or is not indexed yet.
+    public func offset(ofLine line: Int) throws -> Int? {
+        guard line >= 0 else { return nil }
+        if line == 0 { return 0 }
+        try ensureLines()
+        let target = line - 1
+        guard target < lineCum[lineCum.count - 1] else { return nil }
+        var low = 0
+        var high = lineCum.count - 2
+        while low < high {
+            let mid = (low + high) >> 1
+            if lineCum[mid + 1] > target { high = mid } else { low = mid + 1 }
+        }
+        let piece = table.pieces[low]
+        guard let found = try indexes[piece.source].offsetOfNewline(target - lineCum[low], in: piece.sourceRange)
+        else { return nil }
+        return table.starts[low] + (found - piece.offset) + 1
+    }
+
+    /// 0-based number of the line containing `offset`; nil if not indexed that far yet.
+    public func line(at offset: Int) throws -> Int? {
+        precondition(offset >= 0 && offset <= count, "offset out of bounds")
+        try ensureLines()
+        let known = lineCum.count - 1
+        if offset == count {
+            return known == table.pieces.count ? lineCum[known] : nil
+        }
+        let i = table.pieceIndex(containing: offset)
+        guard i < known else { return nil }
+        let piece = table.pieces[i]
+        let inner = offset - table.starts[i]
+        guard let counted = try indexes[piece.source].count(in: piece.offset..<piece.offset + inner) else { return nil }
+        return lineCum[i] + counted
+    }
+
+    // MARK: Changes made by other programs
+
+    /// True if the file's size or modification time differs from what we opened or last saved.
+    public func hasChangedOnDisk() -> Bool {
+        guard let path else { return false }
+        return FileStamp.read(path) != stamp
+    }
+
+    /// Current size of the file on disk, if it exists.
+    public func sizeOnDisk() -> Int? {
+        guard let path else { return nil }
+        return FileStamp.read(path)?.size
+    }
+
+    /// Drops all edits and undo history and shows the file as it is on disk now.
+    /// With `assumeAppendOnly` (log following) a file that only grew keeps its line index.
+    public func reloadFromDisk(assumeAppendOnly: Bool = false) throws {
+        guard let path else { throw RawEditError.noPath }
+        let oldIndex = indexes[0]
+        (original as? FileSource)?.file.unlock()
+        let source = try FileSource(path: path)
+        if isLocked, !source.file.tryLock() { throw RawEditError.fileLocked(path: path) }
+        lineIndexer.cancel()
+        let index: NewlineIndex
+        if assumeAppendOnly, source.count >= original.count {
+            index = NewlineIndex(source: source, continuing: oldIndex)
+        } else {
+            index = NewlineIndex(source: source, shift: tuning.lineChunkShift)
+        }
+        rebase(onto: source, index: index, keepUndo: false)
+    }
+
+    /// Points the document at `source`, whose content must equal the current document content
+    /// (after a save) or replace it (after a reload).
+    func rebase(onto source: any ByteSource, index: NewlineIndex, keepUndo: Bool) {
+        original = source
+        if !keepUndo {
+            add = AppendBuffer()
+            indexes = [index, NewlineIndex(source: add, shift: tuning.lineChunkShift)]
+            clearUndo()
+        } else {
+            indexes[0] = index
+            savedDepth = undoStack.count
+        }
+        table = source.count > 0 ? PieceTable([Piece(source: 0, offset: 0, length: source.count)]) : PieceTable()
+        lineIndexer = LineIndexer(index: index)
+        invalidateLines()
+        version += 1
+        if let path { stamp = FileStamp.read(path) }
+    }
+}

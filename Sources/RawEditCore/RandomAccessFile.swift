@@ -1,0 +1,234 @@
+import Foundation
+
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
+#endif
+
+public enum RawEditError: Error, CustomStringConvertible {
+    case io(operation: String, path: String, reason: String)
+    case unexpectedEndOfFile(path: String)
+    case noPath
+    case fileChangedOnDisk(path: String)
+    case fileLocked(path: String)
+
+    public var description: String {
+        switch self {
+        case .io(let operation, let path, let reason): return "\(operation) failed for \(path): \(reason)"
+        case .unexpectedEndOfFile(let path): return "unexpected end of file: \(path)"
+        case .noPath: return "the document has no file path yet"
+        case .fileChangedOnDisk(let path): return "the file was changed by another program: \(path)"
+        case .fileLocked(let path): return "the file is locked by another program (or locking is not supported here): \(path)"
+        }
+    }
+}
+
+enum FileMode {
+    case read
+    case readWrite
+    /// Create or truncate, read-write.
+    case create
+}
+
+/// Positioned file I/O. Reads and writes never depend on a shared file cursor.
+protocol RandomAccessFile: AnyObject, Sendable {
+    var path: String { get }
+    func size() throws -> Int
+    /// Fills the whole buffer or throws.
+    func read(at offset: Int, into buffer: UnsafeMutableRawBufferPointer) throws
+    func write(at offset: Int, from buffer: UnsafeRawBufferPointer) throws
+    func truncate(to length: Int) throws
+    func sync() throws
+    /// Takes an exclusive advisory lock without waiting. False if someone else holds it
+    /// or the platform layer has no locking.
+    func tryLock() -> Bool
+    func unlock()
+}
+
+func openFile(path: String, mode: FileMode) throws -> any RandomAccessFile {
+    #if os(Windows)
+    return try FoundationFile(path: path, mode: mode)
+    #else
+    return try PosixFile(path: path, mode: mode)
+    #endif
+}
+
+#if !os(Windows)
+/// pread/pwrite based file: lock-free concurrent reads.
+final class PosixFile: RandomAccessFile {
+    let path: String
+    private let fd: Int32
+
+    init(path: String, mode: FileMode) throws {
+        self.path = path
+        let flags: Int32
+        switch mode {
+        case .read: flags = O_RDONLY
+        case .readWrite: flags = O_RDWR
+        case .create: flags = O_RDWR | O_CREAT | O_TRUNC
+        }
+        fd = open(path, flags | O_CLOEXEC, 0o644)
+        if fd < 0 { throw PosixFile.error("open", path) }
+    }
+
+    deinit { close(fd) }
+
+    private static func error(_ operation: String, _ path: String) -> RawEditError {
+        .io(operation: operation, path: path, reason: String(cString: strerror(errno)))
+    }
+
+    func size() throws -> Int {
+        // lseek instead of fstat so block devices report their real size too.
+        let end = lseek(fd, 0, SEEK_END)
+        if end < 0 { throw PosixFile.error("lseek", path) }
+        return Int(end)
+    }
+
+    func read(at offset: Int, into buffer: UnsafeMutableRawBufferPointer) throws {
+        var done = 0
+        while done < buffer.count {
+            let n = pread(fd, buffer.baseAddress! + done, buffer.count - done, off_t(offset + done))
+            if n < 0 {
+                if errno == EINTR { continue }
+                throw PosixFile.error("read", path)
+            }
+            if n == 0 { throw RawEditError.unexpectedEndOfFile(path: path) }
+            done += n
+        }
+    }
+
+    func write(at offset: Int, from buffer: UnsafeRawBufferPointer) throws {
+        var done = 0
+        while done < buffer.count {
+            let n = pwrite(fd, buffer.baseAddress! + done, buffer.count - done, off_t(offset + done))
+            if n < 0 {
+                if errno == EINTR { continue }
+                throw PosixFile.error("write", path)
+            }
+            done += n
+        }
+    }
+
+    func truncate(to length: Int) throws {
+        if ftruncate(fd, off_t(length)) != 0 { throw PosixFile.error("truncate", path) }
+    }
+
+    func sync() throws {
+        if fsync(fd) != 0 { throw PosixFile.error("fsync", path) }
+    }
+
+    func tryLock() -> Bool { flock(fd, LOCK_EX | LOCK_NB) == 0 }
+    func unlock() { _ = flock(fd, LOCK_UN) }
+}
+#endif
+
+/// Portable fallback built on FileHandle (used on Windows). Serialises access with a lock.
+final class FoundationFile: RandomAccessFile, @unchecked Sendable {
+    let path: String
+    private let handle: FileHandle
+    private let lock = NSLock()
+
+    init(path: String, mode: FileMode) throws {
+        self.path = path
+        let url = URL(fileURLWithPath: path)
+        do {
+            switch mode {
+            case .read:
+                handle = try FileHandle(forReadingFrom: url)
+            case .readWrite:
+                handle = try FileHandle(forUpdating: url)
+            case .create:
+                guard FileManager.default.createFile(atPath: path, contents: nil) else {
+                    throw RawEditError.io(operation: "create", path: path, reason: "cannot create file")
+                }
+                handle = try FileHandle(forUpdating: url)
+            }
+        } catch let error as RawEditError {
+            throw error
+        } catch {
+            throw RawEditError.io(operation: "open", path: path, reason: error.localizedDescription)
+        }
+    }
+
+    deinit { try? handle.close() }
+
+    private func wrap<T>(_ operation: String, _ body: () throws -> T) throws -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        do { return try body() } catch let error as RawEditError {
+            throw error
+        } catch {
+            throw RawEditError.io(operation: operation, path: path, reason: error.localizedDescription)
+        }
+    }
+
+    func size() throws -> Int {
+        try wrap("seek") { Int(try handle.seekToEnd()) }
+    }
+
+    func read(at offset: Int, into buffer: UnsafeMutableRawBufferPointer) throws {
+        try wrap("read") {
+            try handle.seek(toOffset: UInt64(offset))
+            var done = 0
+            while done < buffer.count {
+                guard let data = try handle.read(upToCount: buffer.count - done), !data.isEmpty else {
+                    throw RawEditError.unexpectedEndOfFile(path: path)
+                }
+                data.withUnsafeBytes { source in
+                    UnsafeMutableRawBufferPointer(rebasing: buffer[done...]).copyMemory(from: source)
+                }
+                done += data.count
+            }
+        }
+    }
+
+    func write(at offset: Int, from buffer: UnsafeRawBufferPointer) throws {
+        try wrap("write") {
+            try handle.seek(toOffset: UInt64(offset))
+            try handle.write(contentsOf: Data(buffer))
+        }
+    }
+
+    func truncate(to length: Int) throws {
+        try wrap("truncate") { try handle.truncate(atOffset: UInt64(length)) }
+    }
+
+    func sync() throws {
+        try wrap("sync") { try handle.synchronize() }
+    }
+
+    // TODO(Windows): open with a restrictive share mode instead; FileHandle cannot express it.
+    func tryLock() -> Bool { false }
+    func unlock() {}
+}
+
+/// A file opened for reading. Its length is fixed at open time; bytes are only
+/// read on demand, so opening a 100 GB file costs nothing.
+public final class FileSource: ByteSource {
+    public let path: String
+    public let count: Int
+    let file: any RandomAccessFile
+
+    public init(path: String) throws {
+        self.path = path
+        file = try openFile(path: path, mode: .read)
+        count = try file.size()
+    }
+
+    /// Same open file, new length: used after the file was saved in place.
+    init(reusing file: any RandomAccessFile) throws {
+        path = file.path
+        self.file = file
+        count = try file.size()
+    }
+
+    public func read(_ range: Range<Int>, into buffer: UnsafeMutableRawBufferPointer) throws {
+        precondition(range.lowerBound >= 0 && range.upperBound <= count)
+        precondition(buffer.count >= range.count)
+        guard !range.isEmpty else { return }
+        try file.read(at: range.lowerBound, into: UnsafeMutableRawBufferPointer(rebasing: buffer[0..<range.count]))
+    }
+}
