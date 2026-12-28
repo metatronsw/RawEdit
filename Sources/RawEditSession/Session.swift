@@ -96,6 +96,8 @@ public enum Command {
     case memoryLimit
     /// Syntax colours in the text view, on or off.
     case toggleSyntaxColours
+    /// The edit journal (every edit written beside the file at once), on or off.
+    case toggleJournal
 }
 
 /// One open document and everything that happens to it, independent of how it is
@@ -159,6 +161,10 @@ public final class Session {
         /// The content is held in memory; the file on disk is not read any more.
         public var isInMemory: Bool
         public var isSelecting: Bool
+        /// Edits are meant to go to a journal beside the file.
+        public var isJournaling: Bool
+        /// Why they do not, although they are meant to; nil when all is well.
+        public var journalProblem: String?
         /// Nil if it could not be worked out (a read error).
         public var position: Editor.Status?
     }
@@ -198,6 +204,8 @@ public final class Session {
     private var measuring = false
     private var runningIndexer: LineIndexer?
     private var warnedAboutExternalChange = false
+    /// The journal problem the user has been told about.
+    private var reportedJournalProblem: String?
     /// Last bytes of the file as we know it, to tell "appended to" from "rewritten".
     private var tailSample: (range: Range<Int>, bytes: [UInt8])?
     /// The line asked for when starting, until the line index has got there or the
@@ -219,6 +227,100 @@ public final class Session {
         startIndexer()
         rememberTail()
         goToPendingLine()
+        askAboutFoundJournal()
+    }
+
+    // MARK: Edit journal
+
+    /// A journal that an earlier run left behind: the user decides before anything
+    /// else happens. Escape closes the document and leaves the journal where it is.
+    private func askAboutFoundJournal() {
+        guard let found = document.foundJournal else {
+            _ = noteJournalProblem()
+            return
+        }
+        pendingLine = nil
+        switch found {
+        case .edits(let count, let lastChange):
+            var when = ""
+            if let lastChange {
+                let format = DateFormatter()
+                format.dateFormat = "yyyy-MM-dd HH:mm"
+                when = " from " + format.string(from: lastChange)
+            }
+            choose(
+                "Not closed properly last time: \(count) unsaved edit\(count == 1 ? "" : "s")\(when).",
+                [("r", "restore"), ("d", "discard"), ("c", "close")]
+            ) { [self] answer in
+                switch answer {
+                case "r":
+                    do {
+                        let restored = try document.restoreFoundJournal()
+                        try editor.reveal()
+                        message = restored.complete
+                            ? "Restored \(restored.edits) unsaved edits (undo takes them back; the file is not saved yet)"
+                            : "The journal was damaged at its end: restored the \(restored.edits) edits before that"
+                    } catch {
+                        message = "Could not restore: \(error)"
+                    }
+                case "d":
+                    document.discardFoundJournal()
+                    message = "The unsaved edits of the earlier run were discarded"
+                default:
+                    finish()
+                }
+            }
+        case .interruptedSave:
+            choose(
+                "A save of this file was interrupted.",
+                [("f", "finish it from the journal"), ("c", "close")]
+            ) { [self] answer in
+                guard answer == "f" else {
+                    finish()
+                    return
+                }
+                do {
+                    try document.finishInterruptedSave(progress: progressReporter())
+                    try editor.reveal()
+                    warnedAboutExternalChange = false
+                    rememberTail()
+                    startIndexer()
+                    message = "The interrupted save was finished: the file is as it was saved"
+                } catch {
+                    message = "Could not finish the save: \(error)"
+                    // The journal is still there and still undecided.
+                    if document.foundJournal != nil { askAboutFoundJournal() }
+                }
+            }
+        case .unusable(let reason):
+            choose(
+                "The edit journal found cannot be used: \(reason).",
+                [("d", "delete it"), ("c", "close")]
+            ) { [self] answer in
+                if answer == "d" {
+                    document.discardFoundJournal()
+                    message = "The journal was deleted"
+                } else {
+                    finish()
+                }
+            }
+        }
+    }
+
+    /// Tells the user, once, when edits stop being journaled. Returns true if it did.
+    private func noteJournalProblem() -> Bool {
+        let problem = document.journalProblem
+        guard problem != reportedJournalProblem else { return false }
+        reportedJournalProblem = problem
+        guard let problem else { return false }
+        message = "Warning: edits are not journaled: \(problem)"
+        return true
+    }
+
+    /// The document is closed: an orderly end needs no journal.
+    private func finish() {
+        document.closeJournal()
+        isFinished = true
     }
 
     // MARK: Background work
@@ -425,6 +527,8 @@ public final class Session {
     /// Call about once a second: notices when another program changed the file.
     /// Returns true if what is shown changed.
     public func tick() -> Bool {
+        document.syncJournal()
+        if case .none = interaction, message.isEmpty, noteJournalProblem() { return true }
         guard document.path != nil, document.hasChangedOnDisk() else { return false }
         // Nothing to reload when the file is gone; what is open stays as it is.
         let removed = document.sizeOnDisk() == nil
@@ -511,6 +615,7 @@ public final class Session {
             message = notice
             editor.notice = nil
         }
+        if message.isEmpty { _ = noteJournalProblem() }
     }
 
     private func run(_ command: Command) throws {
@@ -644,8 +749,21 @@ public final class Session {
             editor.usesSyntaxColours.toggle()
             editor.chooseLanguage(forPath: document.path)
             message = "Syntax colours: " + (editor.usesSyntaxColours ? "on" : "off")
+        case .toggleJournal:
+            document.setJournaling(!document.isJournaling)
+            reportedJournalProblem = nil
+            if document.isJournaling {
+                if !noteJournalProblem() {
+                    message = "Edit journal: on (unsaved edits survive a crash; an interrupted save can be finished)"
+                }
+            } else {
+                message = "Edit journal: off (a crash loses unsaved edits; an interrupted save in place damages the file)"
+            }
         }
     }
+
+    /// True when a save in place would be announced in the journal first.
+    private var savesAreProtected: Bool { document.isJournaling && document.journalProblem == nil }
 
     /// What the memory options say now, and that the open document is not touched:
     /// they count when a file is opened or reloaded.
@@ -886,7 +1004,9 @@ public final class Session {
         switch plan.strategy {
         case .shiftInPlace where plan.bytesToWrite >= Session.bigSave:
             choose(
-                "Saving moves \(humanSize(plan.bytesToWrite)) inside the file; interrupting it damages the file.",
+                savesAreProtected
+                    ? "Saving moves \(humanSize(plan.bytesToWrite)) inside the file (protected by the journal)."
+                    : "Saving moves \(humanSize(plan.bytesToWrite)) inside the file; interrupting it damages the file.",
                 [("y", "go"), ("s", "safe copy (needs \(humanSize(document.count)) free)"), ("n", "cancel")]
             ) { [self] answer in
                 if answer == "y" { performSave(mode: .inPlace, then: then) }
@@ -937,9 +1057,10 @@ public final class Session {
         }
     }
 
-    private func performSave(mode: SaveMode, force: Bool = false, then: (() -> Void)? = nil) {
+    private func performSave(mode: SaveMode, force: Bool = false, unprotected: Bool = false, then: (() -> Void)? = nil) {
         do {
-            let plan = try document.save(mode: mode, ignoringExternalChanges: force, progress: progressReporter())
+            let plan = try document.save(
+                mode: mode, ignoringExternalChanges: force, unprotected: unprotected, progress: progressReporter())
             switch plan.strategy {
             case .nothing: message = "No changes to save"
             case .patchInPlace: message = "Saved: wrote \(humanSize(plan.bytesToWrite)) in place, the rest of the file was not touched"
@@ -958,7 +1079,7 @@ public final class Session {
                 "Another program changed the file.",
                 [("o", "overwrite it"), ("r", "reload from disk (lose my edits)"), ("n", "cancel")]
             ) { [self] answer in
-                if answer == "o" { performSave(mode: mode, force: true, then: then) }
+                if answer == "o" { performSave(mode: mode, force: true, unprotected: unprotected, then: then) }
                 if answer == "r" {
                     do {
                         try document.reloadFromDisk()
@@ -972,19 +1093,28 @@ public final class Session {
                     }
                 }
             }
+        } catch RawEditError.saveNotProtected(let reason) {
+            // Nothing was touched yet.
+            choose(
+                "This save cannot be protected (\(reason)); interrupting it would damage the file.",
+                [("y", "save anyway"), ("n", "cancel")]
+            ) { [self] answer in
+                if answer == "y" { performSave(mode: mode, force: force, unprotected: true, then: then) }
+            }
         } catch {
             message = "Save failed: \(error)"
+            _ = noteJournalProblem()
         }
     }
 
     private func quit() {
         guard document.isModified else {
-            isFinished = true
+            finish()
             return
         }
         choose("There are unsaved changes.", [("s", "save and quit"), ("d", "discard"), ("c", "cancel")]) { [self] answer in
-            if answer == "d" { isFinished = true }
-            if answer == "s" { save { [self] in isFinished = true } }
+            if answer == "d" { finish() }
+            if answer == "s" { save { [self] in finish() } }
         }
     }
 
@@ -998,6 +1128,7 @@ public final class Session {
             isModified: document.isModified, size: document.count, mode: editor.mode, overwrite: editor.overwrite,
             encoding: editor.encoding, wrap: editor.wrap, isLocked: document.isLocked,
             isInMemory: document.isInMemory, isSelecting: isSelecting,
+            isJournaling: document.isJournaling, journalProblem: document.journalProblem,
             position: try? editor.status())
     }
 }

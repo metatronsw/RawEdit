@@ -134,6 +134,7 @@ final class StatusBarView: NSView {
         if status.mode == .text { left += " wrap:" + status.wrap.rawValue }
         if status.isInMemory { left += " MEM" }
         if status.isLocked { left += " LOCKED" }
+        if status.journalProblem != nil { left += " NO-JOURNAL" }
         if status.isSelecting { left += " SELECT" }
         info.stringValue = left
         message.stringValue = text

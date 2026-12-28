@@ -233,6 +233,62 @@ Lekérdezés: `Document.isInMemory`; az állapotsorban `MEM` (mindkét felülete
   magtesztek `onDisk` (`memory: .never`) beállítással nyitnak, mert a fájlból
   olvasást próbálják.
 
+## Szerkesztési napló (2026-12-28)
+
+A részletes terv és a fájlformátum a `PLAN-LOG.md`-ben van (a `main`-en); itt az áll,
+ami a kódból nem látszik azonnal.
+
+- **Mit ad**: minden szerkesztés azonnal egy naplófájlba íródik a fájl mellé
+  (`név.rawedit-journal`; ha ott nem írható, a saját mappába:
+  `$XDG_STATE_HOME/rawedit/journals`, macOS-en `~/Library/Application
+  Support/RawEdit/Journals`). Összeomlás után „eredeti fájl + napló" visszaadja a
+  nem mentett munkát a visszavonási előzményekkel, és a félbeszakadt helyben mentés
+  **befejeződik** a naplóból (nem visszaáll).
+- **Alapból be van kapcsolva**; `--no-journal`, futás közben `.toggleJournal` (Mac:
+  Options > Edit Journal, ablakonként). Kikapcsolva a mentés védelem nélküli, mint
+  régen.
+- **Életciklus**: az első szerkesztéskor jön létre, mentés / „mentés másként" /
+  újratöltés (`rebase`) és tiszta bezárás törli. A terminál kilépéskor nem futtat
+  `deinit`-et, ezért a `Session.finish()` hívja a `document.closeJournal()`-t; a
+  Macen az `applicationWillTerminate` is. Jelre vagy összeomlásra megmarad: ez a cél.
+- **Hol van a kód**: `Journal.swift` (formátum, író, olvasó), `Journaling.swift` (a
+  `Document` kiterjesztése: horgok, keresés megnyitáskor, visszajátszás, a mentés
+  bejelentése, a félbeszakadt mentés befejezése), `Saving.swift` (`saveInPlace`
+  lépésekben, `MovePlanner`). A naplózás a `Document` szintjén van, így minden
+  felület megkapja.
+- **Megnyitáskor talált napló** (`Document.foundJournal`): a `Session.start()` kérdez,
+  és a válaszig semmi más nem megy (a `perform` nem fut, amíg kérdés van nyitva):
+  nem mentett szerkesztések → visszaállít / eldob / bezár; félbeszakadt mentés →
+  befejez / bezár; használhatatlan (a fájl közben megváltozott, más fájlé) → töröl /
+  bezár. Az Esc mindig a bezárás, a napló marad.
+- **Védett mentés**: fájlból olvasó dokumentumnál a mentés bejelentése (`saveFile`
+  rekord + fsync) után az adat 8 MB-os lépésekben mozog, minden lépés előbb a napló
+  két váltott „haladási helyének" egyikébe kerül; memóriában lévő dokumentumnál
+  minden kiírandó bájt előbb a naplóba megy. Ha a napló nem írható, a mentés
+  `RawEditError.saveNotProtected` hibával megáll, **mielőtt a fájlhoz nyúlna**; a
+  `Session` rákérdez, és igen esetén `save(unprotected: true)`.
+- **Jelzés**: `StatusInfo.journalProblem` → `NO-JOURNAL` az állapotsorban (mindkét
+  felületen), és egyszeri üzenet (`Session.noteJournalProblem`). Ok lehet: nem
+  írható hely, vagy a fájlt egy másik futó RawEdit szerkeszti (a napló `flock`-kal
+  zárolt): ilyenkor a második példány napló nélkül dolgozik.
+- **fsync**: a `Session.tick()` másodpercenként kéri (`syncJournal`, háttérszálon),
+  és mentés előtt. Linuxon a `/tmp` gyakran memóriában van (tmpfs): ott az fsync
+  ingyen van, **mérni valódi lemezen kell**.
+- **Tesztek**: `Tests/RawEditCoreTests/JournalTests.swift` (hibabefecskendezés: a
+  mentés megszakítása minden írásnál, a helyreállítás megszakítása is),
+  `Tests/RawEditSessionTests/JournalSessionTests.swift` (kérdések, kapcsoló,
+  védelem nélküli mentés, befejezés). A tesztben fájlt visszaírni csak az inode és a
+  módosítási idő megtartásával szabad (`putBack`), különben a napló nem illik rá.
+- **Mérés**: `Tests/RawEditSessionTests/PerformanceTests.swift`
+  (`RAWEDIT_BENCH=mappa RAWEDIT_BENCH_SOURCE=nagyfájl RAWEDIT_BENCH_SIZES=1M,100M,10G
+  swift test -c release -Xswiftc -enable-testing --filter measureEverydayWork`):
+  megnyitás, lépés, lapozás, ugrás, gépelés, beillesztés, mentés; naplóval és anélkül
+  felváltva, medián és legrosszabb érték.
+- **Nyitva maradt** (a felhasználó még nem döntött): korlát vagy figyelmeztetés
+  óriási beillesztés naplójára (1 GB beillesztés = 1 GB napló); `fsync` vagy
+  `F_FULLFSYNC` macOS-en; a megtalált napló végigolvasása megnyitáskor a napló
+  méretével arányos; Windows.
+
 ## Kódszínezés
 
 - **Honnan van**: a `Sources/RawEditHighlight` a ThinkNodes `ThinkCore/Highlight`
@@ -332,7 +388,7 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `swift test`: 102 teszt (Swift Testing) hat tesztcélban (Linuxon 94, mert a
+- `swift test`: 118 teszt (Swift Testing) hat tesztcélban (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 94 átment, a conf/shell színezés előtt a 90 is): a `raweditTests` az
   `InputParser`-t, a `RawEditSessionTests` a közös vezérlést (keresés, csere,

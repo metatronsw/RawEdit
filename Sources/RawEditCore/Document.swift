@@ -42,11 +42,18 @@ public final class Document {
         public var memory: Memory
         /// The largest file, in bytes, that `.automatic` reads into memory.
         public var memoryLimit: Int
+        /// Every edit is written at once to a journal beside the file, so that
+        /// unsaved edits survive a crash and an interrupted save can be finished.
+        public var journal: Bool
 
-        public init(lock: Bool = false, memory: Memory = .automatic, memoryLimit: Int = Document.defaultMemoryLimit) {
+        public init(
+            lock: Bool = false, memory: Memory = .automatic, memoryLimit: Int = Document.defaultMemoryLimit,
+            journal: Bool = false
+        ) {
             self.lock = lock
             self.memory = memory
             self.memoryLimit = memoryLimit
+            self.journal = journal
         }
 
         func loadsIntoMemory(size: Int) -> Bool {
@@ -74,6 +81,14 @@ public final class Document {
         var ioBufferSize = 1 << 20
         /// Largest amount of overwritten data kept in memory so undo survives a save.
         var undoKeepLimit = 256 << 20
+        /// A protected save moves data in steps of this size; each step goes through the journal.
+        var journalBatchSize = 8 << 20
+        /// The most separate runs of data in one such step.
+        var journalMaxEntries = 4096
+        /// Where journals go when they cannot be written beside the file; nil = the usual place.
+        var journalDirectory: String?
+        /// Stands between the document and the files it writes (tests: failures on demand).
+        var wrapFile: (@Sendable (any RandomAccessFile) -> any RandomAccessFile)?
     }
 
     var table = PieceTable()
@@ -97,8 +112,9 @@ public final class Document {
 
     var undoStack: [[EditRecord]] = []
     var redoStack: [[EditRecord]] = []
-    private var groupDepth = 0
+    private(set) var groupDepth = 0
     private var openGroup: [EditRecord] = []
+    var journal = JournalState()
     /// Undo depth that matches the content on disk; nil when that state can no longer be reached.
     var savedDepth: Int? = 0
 
@@ -121,7 +137,10 @@ public final class Document {
             table = PieceTable([Piece(source: 0, offset: 0, length: source.count)])
         }
         if let path { stamp = FileStamp.read(path) }
+        journal.enabled = options.journal
     }
+
+    deinit { closeJournal() }
 
     /// New, empty, unnamed document.
     public convenience init(options: Options = Options()) {
@@ -154,6 +173,7 @@ public final class Document {
         self.init(source: loaded.source, path: path, options: options, tuning: tuning)
         isLocked = options.lock
         adopt(loaded, stampBefore: before)
+        lookForJournal()
     }
 
     /// True when the content is held in memory and the file on disk is not read
@@ -236,12 +256,21 @@ public final class Document {
 
     // MARK: Editing
 
-    func addPiece(_ bytes: [UInt8]) -> Piece {
+    /// Puts bytes at the end of the add buffer, without telling the journal.
+    func appendToAdd(_ bytes: [UInt8]) -> (range: Range<Int>, newlines: Int) {
         let range = add.append(bytes)
         let newlines = bytes.withUnsafeBytes { buffer -> Int in
             indexes[1].feed(buffer)
             return countNewlines(buffer)
         }
+        return (range, newlines)
+    }
+
+    func addPiece(_ bytes: [UInt8]) -> Piece {
+        // First: a journal that starts now must see the add buffer as it was.
+        let journaled = journalWriter() != nil
+        let (range, newlines) = appendToAdd(bytes)
+        if journaled { journalAdd(bytes) }
         return Piece(source: 1, offset: range.lowerBound, length: range.count, newlines: newlines)
     }
 
@@ -280,8 +309,11 @@ public final class Document {
     public func replace(_ range: Range<Int>, with bytes: [UInt8], coalesce: Bool = false) {
         precondition(range.lowerBound >= 0 && range.upperBound <= count, "range out of bounds")
         if range.isEmpty && bytes.isEmpty { return }
+        _ = journalWriter()
         let new = bytes.isEmpty ? [] : [addPiece(bytes)]
+        journalEdit(offset: range.lowerBound, removed: range.count, pieces: new, coalesce: coalesce)
         record(apply(range, new), coalesce: coalesce)
+        journalFlush()
     }
 
     public func insert(_ bytes: [UInt8], at offset: Int) {
@@ -300,8 +332,16 @@ public final class Document {
     /// Replaces many ranges with the same bytes in one pass and one undo step.
     /// `ranges` must be sorted and must not overlap.
     public func replace(ranges: [Range<Int>], with bytes: [UInt8]) {
-        guard let first = ranges.first, let last = ranges.last else { return }
+        guard !ranges.isEmpty else { return }
+        _ = journalWriter()
         let replacement = bytes.isEmpty ? nil : addPiece(bytes)
+        journalRanges(ranges, replacement: replacement)
+        replaceRanges(ranges, replacement: replacement)
+        journalFlush()
+    }
+
+    func replaceRanges(_ ranges: [Range<Int>], replacement: Piece?) {
+        guard let first = ranges.first, let last = ranges.last else { return }
         var new: [Piece] = []
         var position = first.lowerBound
         for range in ranges {
@@ -335,16 +375,26 @@ public final class Document {
 
     /// Makes all edits performed inside `body` a single undo step.
     public func groupingUndo<T>(_ body: () throws -> T) rethrows -> T {
-        groupDepth += 1
-        defer {
-            groupDepth -= 1
-            if groupDepth == 0, !openGroup.isEmpty {
-                let group = openGroup
-                openGroup = []
-                commit(group, coalesce: false)
-            }
-        }
+        beginGroup()
+        defer { endGroup() }
         return try body()
+    }
+
+    func beginGroup() {
+        if groupDepth == 0 { journalGroup(begin: true) }
+        groupDepth += 1
+    }
+
+    func endGroup() {
+        groupDepth -= 1
+        guard groupDepth == 0 else { return }
+        if !openGroup.isEmpty {
+            let group = openGroup
+            openGroup = []
+            commit(group, coalesce: false)
+        }
+        journalGroup(begin: false)
+        journalFlush()
     }
 
     private func revert(_ group: [EditRecord]) -> (inverse: [EditRecord], result: UndoResult) {
@@ -377,16 +427,20 @@ public final class Document {
     @discardableResult
     public func undo() -> UndoResult? {
         guard groupDepth == 0, let group = undoStack.popLast() else { return nil }
+        journalRevert(JournalRecord.undo, group)
         let (inverse, result) = revert(group)
         redoStack.append(inverse)
+        journalFlush()
         return result
     }
 
     @discardableResult
     public func redo() -> UndoResult? {
         guard groupDepth == 0, let group = redoStack.popLast() else { return nil }
+        journalRevert(JournalRecord.redo, group)
         let (inverse, result) = revert(group)
         undoStack.append(inverse)
+        journalFlush()
         return result
     }
 
@@ -541,6 +595,7 @@ public final class Document {
             indexes[0] = index
             savedDepth = undoStack.count
         }
+        journalEpochEnded(keepsAddBuffer: keepUndo)
         table = source.count > 0 ? PieceTable([Piece(source: 0, offset: 0, length: source.count)]) : PieceTable()
         lineIndexer = LineIndexer(index: index)
         invalidateLines()

@@ -4,6 +4,13 @@
 amit a feladatról, a döntésekről, a tervről és az állapotról tudni kell, itt van.
 Készült: 2026-12-28, macOS 13.7 (x86_64), Swift 6.0.3.
 
+> **Állapot, 2026-12-28 este (Linux):** a munka elkészült és a `main`-ben van. A
+> 3. fejezet bukó tesztjei a tesztek hibái voltak (kijavítva); a vezérlés, a
+> terminál és a Mac bekötése, a tesztek és a mérés megvan. A Mac részek Linuxon
+> készültek, **Macen még nem fordultak**. A mostani leírás a `CLAUDE.md`
+> „Szerkesztési napló" fejezete; ami alább áll, az a terv, ahogy készült. A 6.
+> fejezet nyitott kérdései továbbra is nyitottak.
+
 Ez a dokumentum **felülírja** a `TODO.md` „Naplózott mentés" szakaszát: az még a
 korábbi, elvetett tervet írja le (napló csak a mentés idejére, Caxton módra).
 

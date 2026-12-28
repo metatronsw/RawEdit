@@ -90,6 +90,7 @@ rawedit [options] FILE [+LINE]
   --no-line-numbers   text view without the column of line numbers
   --buffer N          screens of text kept ready before and after the view (default 3)
   --no-color          no syntax colours (see below)
+  --no-journal        no edit journal (see Saving)
   +LINE               open at the given line
 ```
 
@@ -175,9 +176,19 @@ RawEdit picks the cheapest way to save:
 - **Safe mode (`--safe-save`):** the whole document is written to a new file
   that then replaces the original.
 
-In-place saving is fast and needs no extra disk space, but if a save that moves
-data is interrupted (power loss, killed process), the file is left damaged. Use
-`--safe-save` when that risk matters more than speed and disk space.
+**Edit journal.** Every edit is written at once to a small file beside the one
+being edited (`NAME.rawedit-journal`; in RawEdit's own folder if that place
+cannot be written to). It is created by the first edit and removed by saving and
+by closing, so it is only ever found after a crash or a power loss. Opening the
+file again then offers to bring the unsaved edits back, with their undo history.
+
+The journal also protects saving in place: a save that was interrupted (power
+loss, killed process) is finished from the journal when the file is opened
+again, instead of leaving the file damaged. If the journal cannot be written,
+the status line shows `NO-JOURNAL`, and a save in place asks first.
+`--no-journal` switches all of this off: in-place saving is then as fast as it
+can be, but an interrupted save leaves the file damaged; `--safe-save` is the
+other way to avoid that.
 
 **Small files** (up to 10 MB, or up to what `--memory-limit` says; any file with
 `--memory`, none with `--no-memory`; of these three the last one given counts)

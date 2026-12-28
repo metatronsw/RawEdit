@@ -21,6 +21,8 @@ public struct LaunchOptions {
     public var bufferScreens: Int?
     /// Syntax colouring, by the file's extension.
     public var syntaxColors = true
+    /// Every edit is written at once to a journal beside the file.
+    public var journal = true
 
     public init() {}
 
@@ -61,6 +63,11 @@ public struct LaunchOptions {
                              or #! line: JSON, XML, HTML, CSS, shell scripts,
                              configuration files; JavaScript, Swift, Markdown up
                              to 256 KB)
+          --no-journal       do not keep an edit journal. With it (the default)
+                             every edit is written at once to NAME.rawedit-journal
+                             beside the file: after a crash the unsaved edits can
+                             be brought back, and a save that was interrupted is
+                             finished. It is removed on saving and on closing.
           --help
 
         """
@@ -101,6 +108,7 @@ public struct LaunchOptions {
                 options.memory = size == 0 ? .never : .automatic
                 if size > 0 { options.memoryLimit = size }
             case "--no-color": options.syntaxColors = false
+            case "--no-journal": options.journal = false
             case "--encoding":
                 let name = value()
                 guard !missing else { return .failure("\(argument) needs a value") }
@@ -170,7 +178,7 @@ public struct LaunchOptions {
     /// save; nil for an unnamed document) with these options.
     public func makeSession(path: String?) throws -> Session {
         let document: Document
-        let how = Document.Options(lock: lock, memory: memory, memoryLimit: memoryLimit)
+        let how = Document.Options(lock: lock, memory: memory, memoryLimit: memoryLimit, journal: journal)
         if let path, FileManager.default.fileExists(atPath: path) {
             document = try Document(path: path, options: how)
         } else if let path {

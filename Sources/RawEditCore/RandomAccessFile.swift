@@ -14,6 +14,10 @@ public enum RawEditError: Error, CustomStringConvertible {
     case noPath
     case fileChangedOnDisk(path: String)
     case fileLocked(path: String)
+    /// Something about the edit journal.
+    case journal(String)
+    /// A save in place would run without the journal that lets an interrupted save be finished.
+    case saveNotProtected(reason: String)
 
     public var description: String {
         switch self {
@@ -22,6 +26,8 @@ public enum RawEditError: Error, CustomStringConvertible {
         case .noPath: return "the document has no file path yet"
         case .fileChangedOnDisk(let path): return "the file was changed by another program: \(path)"
         case .fileLocked(let path): return "the file is locked by another program (or locking is not supported here): \(path)"
+        case .journal(let text): return text
+        case .saveNotProtected(let reason): return "this save is not protected against being interrupted: \(reason)"
         }
     }
 }
@@ -31,6 +37,8 @@ enum FileMode {
     case readWrite
     /// Create or truncate, read-write.
     case create
+    /// Create, read-write; fails if the file exists already.
+    case createNew
 }
 
 /// Which file this is, whatever it is called: the same after a rename, different
@@ -91,6 +99,7 @@ final class PosixFile: RandomAccessFile {
         case .read: flags = O_RDONLY
         case .readWrite: flags = O_RDWR
         case .create: flags = O_RDWR | O_CREAT | O_TRUNC
+        case .createNew: flags = O_RDWR | O_CREAT | O_EXCL
         }
         fd = open(path, flags | O_CLOEXEC, 0o644)
         if fd < 0 { throw PosixFile.error("open", path) }
@@ -169,7 +178,10 @@ final class FoundationFile: RandomAccessFile, @unchecked Sendable {
                 handle = try FileHandle(forReadingFrom: url)
             case .readWrite:
                 handle = try FileHandle(forUpdating: url)
-            case .create:
+            case .create, .createNew:
+                if mode == .createNew, FileManager.default.fileExists(atPath: path) {
+                    throw RawEditError.io(operation: "create", path: path, reason: "the file exists already")
+                }
                 guard FileManager.default.createFile(atPath: path, contents: nil) else {
                     throw RawEditError.io(operation: "create", path: path, reason: "cannot create file")
                 }
@@ -247,6 +259,14 @@ public final class FileSource: ByteSource {
         self.path = path
         file = try openFile(path: path, mode: .read)
         count = try file.size()
+    }
+
+    /// The file as it was when it had `declaredCount` bytes: used to finish a save
+    /// that was interrupted, when the file's present length says nothing.
+    init(path: String, declaredCount: Int) throws {
+        self.path = path
+        file = try openFile(path: path, mode: .read)
+        count = declaredCount
     }
 
     /// Same open file, new length: used after the file was saved in place.
