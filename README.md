@@ -1,0 +1,133 @@
+# RawEdit
+
+A plain text and hex editor for files of any size. Opening a 100 GB file takes
+as long as opening a 1 KB one, because RawEdit only ever reads the part of the
+file it is showing.
+
+- **Size does not matter.** The file is read on demand in bounded pieces; memory
+  use stays in the tens of megabytes.
+- **Saves write only what changed.** Overwrite one letter in the middle of a
+  giant file and exactly one byte goes to disk.
+- **Inserting and deleting works on huge files too.** The data after the edit is
+  moved inside the file; nothing is copied elsewhere unless you ask for it.
+- **Text and hex views** of the same document, switchable at any time.
+- **Byte-exact.** RawEdit never converts line endings or appends a final
+  newline behind your back.
+
+## Platforms
+
+RawEdit runs on **macOS, Linux, FreeBSD and Windows**, and every platform has a
+console (terminal) version.
+
+## Scripting
+
+RawEdit is scriptable in **Lua** and **Swift**.
+
+## Features
+
+- Open, scroll, and jump anywhere instantly: by line, byte offset, or percentage
+- Insert, overwrite and delete, with unlimited undo and redo
+- Search and replace across the whole file, in the background and cancellable
+- Hex view with separate hex and ASCII panes; search for byte sequences
+- Word wrap at word or character boundaries, at the window width or a fixed
+  column, or switched off
+- Encodings: UTF-8, ASCII, Latin-1, Latin-2, Windows-1250, Windows-1252
+- Line numbers for files with hundreds of millions of lines, indexed in the
+  background while you work
+- Detects when the file changes on disk; follows files that grow (logs)
+- Optional file lock, so nobody else writes the file while it is open
+- Before a save, tells you how much will be written, and asks first when a save
+  has to move a lot of data
+- Mouse, selection, clipboard, and bracketed paste in the terminal
+
+## Performance
+
+Measured on a 20 GB file with 442 million lines (Linux, release build):
+
+| Operation | Time |
+|---|---|
+| Open to first screen | 0.5 s |
+| Jump to 50%, to the end, or to line 123,456,789 | 0.4–0.7 s |
+| Overwrite one character mid-file and save | 0.2 s, 1 byte written |
+| Insert near the end and save | 0.15 s, 3.9 KB written |
+| Insert one byte in the middle and save | 13 s, 9.8 GB moved in place |
+| Full line index (background) | 33 s |
+| Search through the whole file | 24 s |
+| Memory use | 28 MB |
+
+## Building
+
+RawEdit is written in Swift and needs a Swift 6 toolchain.
+
+```sh
+swift build -c release
+.build/release/rawedit FILE
+```
+
+## Usage
+
+```
+rawedit [options] FILE [+LINE]
+
+  --hex               start in hex view
+  --lock              lock the file while it is open
+  --safe-save         save by writing a new file instead of in place
+  --encoding NAME     utf8, latin1, latin2, cp1250, cp1252
+  --wrap MODE         word, char, none
+  --wrap-column N     wrap at a fixed column instead of the window width
+  +LINE               open at the given line
+```
+
+### Keys
+
+| Key | Action |
+|---|---|
+| Ctrl-S | Save |
+| Ctrl-Q | Quit |
+| Ctrl-Z / Ctrl-Y | Undo / redo |
+| Ctrl-F | Find |
+| Ctrl-N or F3 / Ctrl-P or Shift-F3 | Next / previous match |
+| Ctrl-R | Replace |
+| Ctrl-G | Go to: line, `0x` offset, `@` offset, `50%`, `$` for the end |
+| Ctrl-T or F4 | Switch between text and hex view |
+| Tab (hex view) | Switch between the hex and ASCII pane |
+| Insert or Ctrl-O | Toggle overwrite mode |
+| Ctrl-W | Cycle wrap mode |
+| Ctrl-E | Cycle encoding |
+| Shift-arrows or Ctrl-Space | Select |
+| Ctrl-A, Ctrl-C, Ctrl-X, Ctrl-V | Select all, copy, cut, paste |
+| F1 | Help |
+
+## Saving
+
+RawEdit picks the cheapest way to save:
+
+- **Only overwrites:** the changed bytes are written in place. Undo history is
+  kept.
+- **Inserts or deletes:** the data after the first change is moved inside the
+  file, then the new bytes are written. Undo history is cleared.
+- **Safe mode (`--safe-save`):** the whole document is written to a new file
+  that then replaces the original.
+
+In-place saving is fast and needs no extra disk space, but if a save that moves
+data is interrupted (power loss, killed process), the file is left damaged. Use
+`--safe-save` when that risk matters more than speed and disk space.
+
+## Architecture
+
+RawEdit is a core with front ends attached, in three layers:
+
+| Module | Role |
+|---|---|
+| `RawEditCore` | The document: on-demand reading, edits, undo, saving, line index, search, locking. No UI. |
+| `RawEditEditor` | Editor state shared by all front ends: cursor, selection, views, wrapping, encodings. Its output is a grid of character cells. |
+| `rawedit` | The terminal front end: draws the grid and feeds in keys and mouse events. |
+
+A new front end only has to draw a cell grid and forward input; both libraries
+can be used from other Swift packages.
+
+## Tests
+
+```sh
+swift test
+```
