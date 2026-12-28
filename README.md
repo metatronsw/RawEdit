@@ -84,6 +84,7 @@ rawedit [options] FILE [+LINE]
   --wrap-column N     wrap at a fixed column instead of the window width
   --hide-invisibles   hex view: control characters as dots instead of signs
   --buffer N          screens of text kept ready before and after the view (default 3)
+  --no-color          no syntax colours (see below)
   +LINE               open at the given line
 ```
 
@@ -122,6 +123,15 @@ character is one character each, whatever it takes in bytes or on screen. In a
 line too long to count at once the numbers are filled in by a background pass:
 until then the total reads `?` and a position that is only estimated is marked
 `~`. Edits keep what has been counted.
+
+### Syntax colours
+
+The text view colours JSON, XML (also SVG, plist, XSD, XSLT, RSS, Atom, XHTML),
+HTML and CSS, chosen by the file's extension; `--no-color` switches this off.
+Only what is on screen is scanned, so the size of the file does not matter. In
+the middle of a big file the scan starts a little before the view, which can
+miss a comment or a string that began very far back. JavaScript, Swift and
+Markdown are coloured in files up to 256 KB.
 
 ## The macOS app
 
@@ -164,6 +174,7 @@ RawEdit is a core with front ends attached:
 | Module | Role |
 |---|---|
 | `RawEditCore` | The document: on-demand reading, edits, undo, saving, line index, search, locking. No UI. |
+| `RawEditHighlight` | Syntax colouring: scanners that turn bytes into coloured ranges. No UI. |
 | `RawEditEditor` | Editor state shared by all front ends: cursor, selection, views, wrapping, encodings. Its output is a grid of character cells. |
 | `RawEditSession` | What happens to one open document, shared by all front ends: commands, questions to the user, background work, the steps of saving, changes made by other programs. |
 | `rawedit` | The terminal front end: draws the grid and turns keys and mouse events into commands. |

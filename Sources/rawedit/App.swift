@@ -255,16 +255,45 @@ final class App {
 
     // MARK: Drawing
 
+    /// Colours of the syntax classes, from the 16 colours every terminal has (the
+    /// terminal's own palette decides the shades); punctuation keeps the text colour.
+    private static func colour(of token: TokenClass) -> String {
+        switch token {
+        case .none, .punctuation: return ""
+        case .comment: return ";90"
+        case .string: return ";32"
+        case .number: return ";33"
+        case .keyword: return ";35"
+        case .name: return ";36"
+        case .type: return ";34"
+        case .function: return ";95"
+        }
+    }
+
+    private static let styleBits = (1 << CellStyle.usedBits) - 1
+
     /// Escape sequence that selects each cell style, indexed by the style's bits.
-    private static let sgr: [[UInt8]] = (0..<64).map { bits -> [UInt8] in
+    /// A syntax colour only shows where nothing else marks the cell.
+    static let sgr: [[UInt8]] = (0...styleBits).map { bits -> [UInt8] in
         let style = CellStyle(rawValue: UInt16(bits))
         var code = "\u{1B}[0"
-        if style.contains(.gutter) || style.contains(.dim) { code += ";90" }
+        if style.contains(.gutter) || style.contains(.dim) {
+            code += ";90"
+        } else if !style.contains(.control), !style.contains(.match), !style.contains(.selected) {
+            code += colour(of: style.token)
+        }
         if style.contains(.control) { code += ";31" }
         if style.contains(.match) { code += ";30;43" }
         if style.contains(.selected) { code += ";7" }
         if style.contains(.underline) { code += ";4" }
         return Array((code + "m").utf8)
+    }
+    /// For each style, the first one that looks the same in the terminal: the
+    /// sequence is only sent when the look changes, not when the bits do.
+    static let look: [Int] = sgr.indices.map { index in sgr.firstIndex(of: sgr[index])! }
+    /// Styles that only set the colour of the character: a blank looks the same in all of them.
+    private static let onlyColours: [Bool] = sgr.indices.map { bits in
+        CellStyle(rawValue: UInt16(bits)).isDisjoint(with: [.selected, .match, .underline])
     }
     private static let reset = Array("\u{1B}[0m".utf8)
 
@@ -279,8 +308,8 @@ final class App {
                 let cell = cells[base + column]
                 let value = cell.scalar.value
                 if value == 0 { continue }  // right half of a double-width character
-                let style = Int(cell.style.rawValue) & 63
-                if style != current {
+                let style = App.look[Int(cell.style.rawValue) & App.styleBits]
+                if style != current, !(value == 0x20 && current >= 0 && App.onlyColours[style] && App.onlyColours[current]) {
                     out.append(contentsOf: App.sgr[style])
                     current = style
                 }
@@ -408,6 +437,8 @@ final class App {
         "  Mouse: click, drag, wheel; click Ln, Col, the offset, % or F1 help in the status line",
         "  Col 23/50: the cursor's character in its line and the line's length in characters",
         "             (~ estimated, ? not counted yet: very long lines are counted in the background)",
+        "  Syntax colours by file extension: JSON, XML, HTML, CSS; JavaScript, Swift and Markdown",
+        "             in files up to 256 KB. Start with --no-color to turn them off.",
         "",
         "  Overwriting bytes saves only those bytes. Inserting or deleting moves the",
         "  rest of the file when saving; the save message tells how much was written.",

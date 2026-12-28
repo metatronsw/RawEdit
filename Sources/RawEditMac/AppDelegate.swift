@@ -193,6 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           ⇧⌘H / F4  text <-> hex view        Tab (hex view)  switch between hex and text column
           ⇧⌘K  hex view: line feed, carriage return, tab and other control characters as signs / dots
           Wrap and Encoding are in the View menu.      ⌘+  ⌘-  ⌘0  text size
+          Syntax colours by file extension: JSON, XML, HTML, CSS; JavaScript, Swift, Markdown up to 256 KB.
 
         The terminal version's keys work here too
           Ctrl-S save   Ctrl-Q close   Ctrl-Z / Ctrl-Y undo / redo   Ctrl-F find   Ctrl-R replace

@@ -61,6 +61,7 @@ Rétegek, lefelé függnek:
 | Cél | Mappa | Szerep |
 |---|---|---|
 | `RawEditCore` | `Sources/RawEditCore` | Felületfüggetlen motor. Nem függhet termináltól, AppKit-től. |
+| `RawEditHighlight` | `Sources/RawEditHighlight` | Kódszínező elemzők (a ThinkNodes-ból átvéve). Csak szabványkönyvtár; a `RawEditCore` nem függ tőle. |
 | `RawEditEditor` | `Sources/RawEditEditor` | Felületfüggetlen szerkesztőállapot; cellarácsot (`Frame`) ad ki. |
 | `RawEditSession` | `Sources/RawEditSession` | Felületfüggetlen vezérlés egy nyitott dokumentumhoz. Csak Foundation. |
 | `rawedit` | `Sources/rawedit` | Vékony terminálos felület saját ANSI réteggel. |
@@ -165,6 +166,51 @@ Rétegek, lefelé függnek:
 - **Ctrl-H** vált szöveg és hex között (F4 is). Ha a terminál Backspace-e maga
   Ctrl-H-t küld (`VERASE`), ott az a bájt törlés marad.
 
+## Kódszínezés
+
+- **Honnan van**: a `Sources/RawEditHighlight` a ThinkNodes `ThinkCore/Highlight`
+  mappájának másolata (JSON, HTML/XML, CSS, JavaScript, Swift, Markdown), a
+  HTML-kimenet nélkül; a megjegyzései magyarul maradtak. A RawEdit kiegészítései
+  `RawEdit:` jelzésűek: `CodeScanner.restarts` / `atTopLevel()` (újrakezdési pont:
+  ahol a nyelv fő ciklusa állapot nélkül áll, legfeljebb 256 bájtonként egy),
+  `CodeLanguageKind.isRestartable`, `CodeHighlight.language(forPath:)`. A közös
+  tesztminták (`Tests/RawEditHighlightTests/Fixtures`) is onnan valók; ha a
+  ThinkNodes színezője változik, kézzel kell áthozni.
+- **Csak ami látszik**: a színek bájtpozíció szerint élnek az `Editor.colours`-ban
+  (`Colouring.swift`), nem a sorgyorsítótár soraiban. A `renderText` kéri el a
+  képernyő bájtjaihoz (hosszú sornál csak a látható oszlopokhoz), és a cella
+  `CellStyle`-jának 6–9. bitjébe írja a `TokenClass`-t (a `Cell` 6 bájt maradt). A
+  kijelölés és a találat jelzőbit marad mellette; hogy azok az erősebbek, azt a
+  megjelenítők döntik el (`App.sgr`, `CoreTextRenderer.foregroundKind`).
+- **Szakaszok**: egy szakasz egyben elemzett rész. Új szakasz legfeljebb 64 KiB-bal
+  (`lead`) a kért rész előtt indul, az ottani első sorkezdeten, alaphelyzetből; a
+  nekifutás első fele nem számít megbízhatónak (`trusted`). Folytatni az utolsó
+  újrakezdési ponttól lehet; szerkesztés a szakaszt a módosítás előtti (64 bájttal
+  korábbi) újrakezdési pontig vágja vissza, így gépeléskor csak onnan a kép végéig
+  elemez újra. A háttér-előtöltés (`PrefetchJob`) a puffer sorait is kiszínezi.
+- **Becslés marad** (nincs megrendelve a pontos, háttérben mért megoldás):
+  - ha egy megjegyzés, CDATA, címke vagy `<script>` 64 KiB-nál régebben kezdődött,
+    a kép úgy színeződik, mintha nem lenne nyitva;
+  - sortörés nélküli JSON-ban nincs sorkezdet: az elemző mindkét állapotból
+    elindul (szövegen kívül / belül), és az marad, amelyik tovább érvényes JSON
+    (megjegyzésnek látszó rész érvénytelennek számít: többnyire egy cím `//`-je);
+  - 256 KiB-nál (`resumeLimit`) hosszabb egyetlen token mögött újra találgat;
+  - ha egy képen sok, egymástól távoli hosszú sor látszik, a nekifutás soronként
+    4 KiB-ra csökken (képkockánként összesen 4 × 64 KiB jár).
+- **JavaScript, Swift, Markdown**: ezek elemzője állapotot visz (zárójelverem,
+  kerítés), nincs újrakezdési pontja, ezért csak 256 KiB-ig színeződnek, mindig a
+  fájl elejétől (pontosan, de minden gépelés a fájl elejétől a képig elemez).
+- Nyelv a kiterjesztésből (`Editor.chooseLanguage(forPath:)`); `--no-color`
+  kikapcsolja. Futás közbeni kapcsoló és nyelvválasztó nincs.
+- **Mérés** (2026-12-28, macOS x86_64, release, a szál processzorideje, mert a gép
+  terhelt volt; `RAWEDIT_MEASURE=12 swift test -c release -Xswiftc -enable-testing
+  --filter measure`, 12 MB-os fájlok, csak `Editor` + `render()`, háttérmunka
+  nélkül). A színezés többlete műveletenként: lépés +0,01–0,02 ms (sok soros JSON
+  és XML), +0,09 ms (egysoros JSON tördelve), +0,00 ms (tördelés nélkül); gépelés
+  +0,04–0,12 ms; lapozás +0,02–0,15 ms; ugrás máshová +0,5–1,2 ms (itt fut a
+  64 KiB-os nekifutás). Az elemző magában 64 (XML) – 138 (JSON) MB/s. Az egysoros
+  JSON 2000 véletlen helyéből a találgatással 0 volt hibás, nélküle 437.
+
 ## Billentyűk és kapcsolók
 
 A teljes lista a `README.md`-ben és az F1 súgóban (`App.help`) van; **ha billentyű
@@ -175,9 +221,10 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `swift test`: 62 teszt (Swift Testing) öt tesztcélban: a `raweditTests` az
+- `swift test`: 83 teszt (Swift Testing) hat tesztcélban: a `raweditTests` az
   `InputParser`-t, a `RawEditSessionTests` a közös vezérlést (keresés, csere,
-  mentés, bezárás, ugrások), a `RawEditMacTests` a Mac felületet próbálja.
+  mentés, bezárás, ugrások), a `RawEditMacTests` a Mac felületet próbálja, a
+  `RawEditHighlightTests` a színező elemzőket (a ThinkNodes közös mintáival).
 - **Mac felület ellenőrzése**: képernyőfelvételre ebből a munkamenetből nincs jog,
   ezért a tesztek képernyőn kívül rajzolják ki az ablakot; `RAWEDIT_SNAPSHOT_DIR=mappa`
   mellett PNG-ket is írnak, azokat lehet megnézni. `RAWEDIT_UI_TESTS=1` mellett fut
