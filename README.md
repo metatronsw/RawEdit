@@ -29,6 +29,9 @@ RawEdit is scriptable in **Lua** and **Swift**.
 - Insert, overwrite and delete, with unlimited undo and redo
 - Search and replace across the whole file, in the background and cancellable
 - Hex view with separate hex and ASCII panes; search for byte sequences
+- In the hex view's text column a UTF-8 character of several bytes is shown
+  whole at its first byte (`é·`, `漢·`), the byte under the cursor is
+  underlined in the other column, and control characters have signs of their own
 - Word wrap at word or character boundaries, at the window width or a fixed
   column, or switched off. With wrapping off a line stays one line however long
   it is, even a single line of many gigabytes

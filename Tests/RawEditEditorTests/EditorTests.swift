@@ -875,3 +875,29 @@ func referenceColumn(_ editor: Editor) throws -> (column: Int, count: Int) {
     editor.showInvisibles = false
     #expect(try screen(editor)[0].hasSuffix("a.b..... z"))
 }
+
+@Test func hexViewShowsWholeCharactersAtTheirFirstByte() throws {
+    // é (2 bytes), 漢 (3 bytes, double width), a combining accent on its own (2 bytes),
+    // an invalid byte, an emoji (4 bytes, double width); then ő split between two rows.
+    let bytes = Array("aé漢e\u{0301}".utf8) + [0xFF] + Array("😀xő".utf8)
+    #expect(bytes.count == 17)
+    let editor = Editor(document: Document(bytes: bytes), columns: 80, rows: 3)
+    try editor.setMode(.hex)
+    let frame = try editor.render()
+    let text = (0..<16).map { frame[60 + $0, 0] }
+    let expected: [Unicode.Scalar] = ["a", "é", "·", "漢", "\u{0}", "·", "e", ".", ".", ".", "😀", "\u{0}", "·", "·", "x", "."]
+    #expect(text.map(\.scalar) == expected)
+    #expect(text[2].style == .dim && text[5].style == .dim)
+    #expect(text[1].style == [])
+    #expect(frame[60, 1].scalar == ".")  // second half of the split character
+
+    // Selecting the first byte of é marks that cell only; its second byte is its own cell.
+    try editor.goTo(offset: 2)
+    let marked = try editor.render()
+    #expect(marked[61, 0].style == [])
+    #expect(marked[62, 0].style == [.dim, .underline])
+
+    // Single-byte encodings are unchanged: every byte is a character.
+    editor.encoding = .latin2
+    #expect(try editor.render()[61, 0].scalar == "Ă")
+}

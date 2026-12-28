@@ -1828,6 +1828,31 @@ public final class Editor {
         let marked = selected ?? (cursor < count ? cursor..<cursor + 1 : nil)
         let inHex = hexPane == .hex
 
+        // UTF-8: a character of several bytes is shown at its first byte, the cells of
+        // its other bytes are filled in. Only where it fits: all its bytes in one row,
+        // and something to show (not a combining mark on its own). Per visible byte:
+        // 0 = shown as a single byte, 1 = filler, 2 = right half of a wide character,
+        // otherwise the character.
+        var whole = [UInt32](repeating: 0, count: bytes.count)
+        if encoding == .utf8 {
+            var i = 0
+            while i < bytes.count {
+                guard bytes[i] >= 0xC2 else {
+                    i += 1
+                    continue
+                }
+                let (scalar, length) = encoding.decode(bytes, at: i)
+                if let scalar, length > 1, i % b + length <= b {
+                    let cells = columnWidth(scalar)
+                    if cells >= 1, cells <= length {
+                        whole[i] = scalar.value
+                        for k in 1..<length { whole[i + k] = k < cells ? 2 : 1 }
+                    }
+                }
+                i += length
+            }
+        }
+
         for r in 0..<height {
             let rowStart = topOffset + r * b
             guard rowStart <= count else {
@@ -1858,7 +1883,14 @@ public final class Editor {
                 put(Cell(Editor.hexDigits[Int(byte & 0xF)], hexStyle), column + 1, r, &frame)
 
                 var shown = Cell(".", textStyle.union(.dim))
-                if showInvisibles, byte != 0, byte < 0x20 || byte == 0x7F {
+                let part = whole[offset - topOffset]
+                if part == 1 {
+                    shown.scalar = "\u{B7}"
+                } else if part == 2 {
+                    shown = .continuation
+                } else if part != 0, let scalar = Unicode.Scalar(part) {
+                    shown = Cell(scalar, textStyle)
+                } else if showInvisibles, byte != 0, byte < 0x20 || byte == 0x7F {
                     shown.scalar = Editor.sign(forControl: byte)
                 } else if byte >= 0x20, byte < 0x7F {
                     shown = Cell(Unicode.Scalar(byte), textStyle)
