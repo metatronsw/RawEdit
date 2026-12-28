@@ -93,8 +93,9 @@ extension Document {
     }
 
     /// A document in memory stays there when it is saved, and then nothing that undo
-    /// needs is lost. (Only a new document under `.never` moves to its file.)
-    private var staysInMemory: Bool { isInMemory && options.memory != .never }
+    /// needs is lost. Only a new document under `.never` moves to its file; one that
+    /// was read from a file stays even if `.never` was chosen while it was open.
+    private var staysInMemory: Bool { isInMemory && (diskCopy != nil || options.memory != .never) }
 
     /// With `whole` the file is not trusted to hold what was read from it.
     private func plan(mode: SaveMode, whole: Bool) -> SavePlan {

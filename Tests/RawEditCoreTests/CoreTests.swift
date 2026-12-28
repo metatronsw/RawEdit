@@ -573,17 +573,17 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
     #expect(contents(real) == Array("Y0123456789".utf8))
 }
 
-@Test func lockCanBeTakenAndGivenUpWhileOpen() throws {
+@Test(arguments: [false, true]) func lockCanBeTakenAndGivenUpWhileOpen(inMemory: Bool) throws {
     let dir = TempDir()
     let path = dir.file("a", Array("abc".utf8))
-    let first = try Document(path: path, tuning: smallTuning)
-    #expect(!first.isLocked)
+    let first = try openDocument(path, inMemory: inMemory, lock: false)
+    #expect(!first.isLocked && first.isInMemory == inMemory)
     try first.setLocked(true)
     #expect(first.isLocked)
     #expect(throws: RawEditError.self) { _ = try Document(path: path, options: .init(lock: true)) }
 
     // Somebody else has it: asking for it fails and changes nothing.
-    let second = try Document(path: path, tuning: smallTuning)
+    let second = try openDocument(path, inMemory: inMemory, lock: false)
     #expect(throws: RawEditError.self) { try second.setLocked(true) }
     #expect(!second.isLocked)
     try first.setLocked(false)

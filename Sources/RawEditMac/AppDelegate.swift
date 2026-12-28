@@ -23,6 +23,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The memory options are one choice for every window and for files opened later.
+    private func memoryChanged(in changed: DocumentWindowController) {
+        let chosen = changed.session.document.options
+        options.memory = chosen.memory
+        options.memoryLimit = chosen.memoryLimit
+        for controller in controllers where controller !== changed {
+            controller.setMemoryOptions(chosen.memory, limit: chosen.memoryLimit)
+        }
+    }
+
     private func toggleLineNumbers() {
         lineNumbers.toggle()
         UserDefaults.standard.set(lineNumbers, forKey: AppDelegate.lineNumbersKey)
@@ -127,6 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         controller.onShowHelp = { [weak self] in self?.showKeys(nil) }
         controller.onToggleLineNumbers = { [weak self] in self?.toggleLineNumbers() }
+        controller.onMemoryChanged = { [weak self] changed in self?.memoryChanged(in: changed) }
         let window = controller.window
         window.setFrameAutosaveName("Document")
         if let front = controllers.last?.window {
@@ -217,7 +228,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           Everything a command-line option of the terminal version sets is in the Options
           menu: hex view, control characters, line numbers, wrap mode and column, encoding,
           locking the file, safe save (saves that have to move data write a new copy
-          instead of shifting it inside the file), and the screens of text kept ready.
+          instead of shifting it inside the file), the screens of text kept ready,
+          which files are read into memory, and syntax colours.
+          The memory choices are for every window, and count from the next file that is
+          opened or reloaded: a file that is open stays as it is.
 
         The terminal version's keys work here too
           Ctrl-S save   Ctrl-Q close   Ctrl-Z / Ctrl-Y undo / redo   Ctrl-F find   Ctrl-R replace
@@ -350,6 +364,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         option(add(options, "Safe Save (Write a New Copy)", #selector(Window.toggleSafeSave(_:))), "--safe-save")
         options.addItem(.separator())
         option(add(options, "Screens Kept Ready…", #selector(Window.chooseBufferScreens(_:))), "--buffer")
+        options.addItem(.separator())
+        option(add(options, "Read Every File into Memory", #selector(Window.toggleMemoryAlways(_:))), "--memory")
+        option(add(options, "Read No File into Memory", #selector(Window.toggleMemoryNever(_:))), "--no-memory")
+        option(add(options, "Largest File Read into Memory…", #selector(Window.chooseMemoryLimit(_:))), "--memory-limit")
+        options.addItem(.separator())
+        option(add(options, "Syntax Colours", #selector(Window.toggleSyntaxColours(_:))), "--no-color")
 
         let view = menu("View")
         add(view, "Switch Between Hex and Text Column", #selector(Window.switchHexColumn(_:)))

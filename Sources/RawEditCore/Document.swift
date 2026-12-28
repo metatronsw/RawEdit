@@ -82,7 +82,7 @@ public final class Document {
     /// Line indexes of [original, add].
     var indexes: [NewlineIndex]
     let tuning: Tuning
-    let options: Options
+    public private(set) var options: Options
     /// Set while `original` is a copy in memory of the file at `path`.
     var diskCopy: DiskCopy?
 
@@ -192,8 +192,26 @@ public final class Document {
             } else {
                 source.file.unlock()
             }
+        } else if var copy = diskCopy, let path {
+            // In memory the file is closed: it is opened again only to hold the lock.
+            if locked {
+                let file = try openFile(path: path, mode: .read)
+                guard file.tryLock() else { throw RawEditError.fileLocked(path: path) }
+                copy.lockFile = file
+            } else {
+                copy.lockFile?.unlock()
+                copy.lockFile = nil
+            }
+            diskCopy = copy
         }
         isLocked = locked
+    }
+
+    /// Changes what decides whether a file goes into memory. It counts the next
+    /// time the file is opened or reloaded: the open document stays where it is.
+    public func setMemory(_ memory: Options.Memory, limit: Int? = nil) {
+        options.memory = memory
+        if let limit, limit > 0 { options.memoryLimit = limit }
     }
 
     // MARK: Reading

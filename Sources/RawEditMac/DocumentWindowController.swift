@@ -26,6 +26,8 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
     var onOpenFiles: (([String]) -> Void)?
     /// Line numbers are switched for every window at once.
     var onToggleLineNumbers: (() -> Void)?
+    /// The memory options of this window's document were changed (they are the app's).
+    var onMemoryChanged: ((DocumentWindowController) -> Void)?
     var onShowHelp: (() -> Void)?
 
     /// Bytes copied here are kept on the pasteboard exactly, besides their text.
@@ -42,6 +44,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
         super.init()
 
+        _ = memoryOptions
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 360, height: 200)
         window.backgroundColor = .textBackgroundColor
@@ -111,6 +114,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
     /// Brings everything on screen in line with the session.
     func refresh(syncScroller: Bool = true) {
         guard !isClosed else { return }
+        noteMemoryOptions()
         let size = gridView.gridSize
         editor.resize(columns: size.columns, rows: size.rows)
         // The status first: counting the line's characters can settle an estimate that
@@ -209,6 +213,26 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
             session.perform(command)
         }
         refresh()
+    }
+
+    /// The memory options as they were last seen: a change (a menu item, or the
+    /// answer to the question about the limit) is passed on to the app.
+    private lazy var memoryOptions = currentMemoryOptions
+    private var currentMemoryOptions: (Document.Options.Memory, Int) {
+        (session.document.options.memory, session.document.options.memoryLimit)
+    }
+
+    private func noteMemoryOptions() {
+        let now = currentMemoryOptions
+        guard now != memoryOptions else { return }
+        memoryOptions = now
+        onMemoryChanged?(self)
+    }
+
+    /// The app's choice, made in another window.
+    func setMemoryOptions(_ memory: Document.Options.Memory, limit: Int) {
+        session.document.setMemory(memory, limit: limit)
+        memoryOptions = currentMemoryOptions
     }
 
     private func backgroundWorkArrived() {
@@ -419,6 +443,10 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
     @objc func toggleLock(_ sender: Any?) { perform(.toggleLock) }
     @objc func chooseWrapColumn(_ sender: Any?) { perform(.wrapColumn) }
     @objc func chooseBufferScreens(_ sender: Any?) { perform(.bufferScreens) }
+    @objc func toggleMemoryAlways(_ sender: Any?) { perform(.toggleMemoryAlways) }
+    @objc func toggleMemoryNever(_ sender: Any?) { perform(.toggleMemoryNever) }
+    @objc func chooseMemoryLimit(_ sender: Any?) { perform(.memoryLimit) }
+    @objc func toggleSyntaxColours(_ sender: Any?) { perform(.toggleSyntaxColours) }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
@@ -441,6 +469,12 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
             return editor.mode == .text
         case #selector(chooseBufferScreens(_:)):
             item.title = "Screens Kept Ready (\(editor.bufferScreens))…"
+        case #selector(toggleMemoryAlways(_:)): item.state = session.document.options.memory == .always ? .on : .off
+        case #selector(toggleMemoryNever(_:)): item.state = session.document.options.memory == .never ? .on : .off
+        case #selector(chooseMemoryLimit(_:)):
+            item.state = session.document.options.memory == .automatic ? .on : .off
+            item.title = "Largest File Read into Memory (\(LaunchOptions.sizeText(session.document.options.memoryLimit)))…"
+        case #selector(toggleSyntaxColours(_:)): item.state = editor.usesSyntaxColours ? .on : .off
         case #selector(goToLine(_:)), #selector(goToColumn(_:)): return editor.mode == .text
         default: break
         }

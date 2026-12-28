@@ -529,3 +529,66 @@ final class Harness {
     harness.settle { harness.session.statusInfo().position?.lineCount == 66 }
     #expect(harness.session.statusInfo().position?.lineCount == 66)
 }
+
+@Test func memoryAndColourOptionsCanBeChangedWhileOpen() throws {
+    let dir = TempDir()
+    let line = String(repeating: "x", count: 15) + "\n"
+    let path = dir.file("a.json", String(repeating: line, count: 64))
+    let harness = try Harness(path: path)
+    let session = harness.session
+    #expect(session.statusInfo().isInMemory)
+
+    // --memory, --no-memory: said at once, counted when a file is next opened or reloaded.
+    session.perform(.toggleMemoryNever)
+    #expect(session.document.options.memory == .never)
+    #expect(session.message == "Memory: no file is read into memory, from the next one opened or reloaded (this one stays as it is)")
+    #expect(session.statusInfo().isInMemory)
+    // Not even a save moves a file that was read into memory.
+    harness.type("first ")
+    session.perform(.save)
+    #expect(session.statusInfo().isInMemory && !session.statusInfo().isModified)
+    session.perform(.undo)
+    session.perform(.save)
+    #expect(contents(path) == String(repeating: line, count: 64))
+
+    session.perform(.toggleMemoryNever)
+    #expect(session.document.options.memory == .automatic)
+    session.perform(.toggleMemoryAlways)
+    #expect(session.document.options.memory == .always && session.message.hasPrefix("Memory: every file is read into memory, from"))
+    session.perform(.toggleMemoryAlways)
+    #expect(session.document.options.memory == .automatic)
+
+    // --memory-limit
+    session.perform(.memoryLimit)
+    #expect(harness.promptLabel?.hasPrefix("Largest file read into memory") == true)
+    if case .prompt(let prompt) = session.interaction { #expect(prompt.suggestion == "10M") }
+    session.answer(prompt: "lots")
+    #expect(session.message == "Did not understand \"lots\"" && session.document.options.memoryLimit == Document.defaultMemoryLimit)
+    session.perform(.memoryLimit)
+    session.answer(prompt: "1K")
+    #expect(session.document.options.memoryLimit == 1024 && session.document.options.memory == .automatic)
+    #expect(session.message.hasPrefix("Memory: files up to 1K are read into memory, from the next one"))
+    #expect(session.statusInfo().isInMemory)
+    session.perform(.memoryLimit)
+    session.answer(prompt: "0")
+    #expect(session.document.options.memory == .never && session.document.options.memoryLimit == 1024)
+    session.perform(.toggleMemoryNever)
+
+    // The file is larger than the new limit: reloading reads it from the disk.
+    let handle = FileHandle(forWritingAtPath: path)!
+    try handle.seekToEnd()
+    try handle.write(contentsOf: Data("one more line\n".utf8))
+    try handle.close()
+    #expect(session.tick())
+    #expect(!session.statusInfo().isInMemory)
+
+    #expect(LaunchOptions.sizeText(10 << 20) == "10M" && LaunchOptions.sizeText(1536) == "1536")
+    #expect(LaunchOptions.sizeText(3 << 30) == "3G" && LaunchOptions.sizeText(64 << 10) == "64K")
+
+    // --no-color
+    #expect(harness.editor.usesSyntaxColours && harness.editor.language != nil)
+    session.perform(.toggleSyntaxColours)
+    #expect(!harness.editor.usesSyntaxColours && harness.editor.language == nil && session.message == "Syntax colours: off")
+    session.perform(.toggleSyntaxColours)
+    #expect(harness.editor.usesSyntaxColours && harness.editor.language != nil && session.message == "Syntax colours: on")
+}

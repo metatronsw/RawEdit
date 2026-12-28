@@ -217,6 +217,16 @@ Lekérdezés: `Document.isInMemory`; az állapotsorban `MEM` (mindkét felülete
   beolvasás *előtti*, hogy az olvasás közbeni változás később feltűnjön. Ha a fájl
   eltűnt, a `tick()` egyszer figyelmeztet, és nem próbál újratölteni (ez fájl
   módban is így van mostantól).
+- **Futás közbeni állítás** (2026-12-28-i döntés): a `.toggleMemoryAlways`,
+  `.toggleMemoryNever`, `.memoryLimit` parancs csak a beállítást írja át
+  (`Document.setMemory`), **a nyitott dokumentumot nem mozdítja**: a következő
+  megnyitáskor vagy újratöltéskor számít, és ezt az üzenet ki is mondja
+  (`Session.memoryNotice`). A fájlból memóriába olvasott dokumentum mentéskor is
+  ott marad, ha közben `.never` lett a beállítás. A Macen ez egy közös választás
+  minden ablakra és a később megnyitott fájlokra (`AppDelegate.memoryChanged`);
+  futások között nem jegyzi meg.
+- **Zárolás futás közben** (`Document.setLocked`): memóriában lévő dokumentumnál a
+  fájl csak a zár kedvéért nyílik meg újra (`DiskCopy.lockFile`).
 - A tesztek a `Tests/RawEditCoreTests/MemoryTests.swift`-ben vannak; a régi
   magtesztek `onDisk` (`memory: .never`) beállítással nyitnak, mert a fájlból
   olvasást próbálják.
@@ -256,7 +266,8 @@ Lekérdezés: `Document.isInMemory`; az állapotsorban `MEM` (mindkét felülete
   kerítés), nincs újrakezdési pontja, ezért csak 256 KiB-ig színeződnek, mindig a
   fájl elejétől (pontosan, de minden gépelés a fájl elejétől a képig elemez).
 - Nyelv a kiterjesztésből (`Editor.chooseLanguage(forPath:)`); `--no-color`
-  kikapcsolja. Futás közbeni kapcsoló és nyelvválasztó nincs.
+  kikapcsolja; futás közben a `.toggleSyntaxColours` parancs (a Macen Options >
+  Syntax Colours, ablakonként). Nyelvválasztó nincs.
 - **Mérés** (2026-12-28, macOS x86_64, release, a szál processzorideje, mert a gép
   terhelt volt; `RAWEDIT_MEASURE=12 swift test -c release -Xswiftc -enable-testing
   --filter measure`, 12 MB-os fájlok, csak `Editor` + `render()`, háttérmunka
@@ -276,7 +287,7 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `swift test`: 83 teszt (Swift Testing) hat tesztcélban: a `raweditTests` az
+- `swift test`: 98 teszt (Swift Testing) hat tesztcélban: a `raweditTests` az
   `InputParser`-t, a `RawEditSessionTests` a közös vezérlést (keresés, csere,
   mentés, bezárás, ugrások), a `RawEditMacTests` a Mac felületet próbálja, a
   `RawEditHighlightTests` a színező elemzőket (a ThinkNodes közös mintáival).
@@ -337,8 +348,10 @@ Még nem készült el (korábban szóba került, de nincs megrendelve):
 - Windows terminál és zárolás, UTF-16;
 - Lua és Swift szkriptelés;
 - nano-szerű alsó súgósáv; a terminálban nincs billentyű a tördelési oszlopra, a
-  zárolásra, a biztonságos mentésre és a pufferre (a `Session` parancsai megvannak:
-  `.wrapColumn`, `.toggleLock`, `.toggleSafeSave`, `.bufferScreens`);
+  zárolásra, a biztonságos mentésre, a pufferre, a memória módra és a színezésre (a
+  `Session` parancsai megvannak: `.wrapColumn`, `.toggleLock`, `.toggleSafeSave`,
+  `.bufferScreens`, `.toggleMemoryAlways`, `.toggleMemoryNever`, `.memoryLimit`,
+  `.toggleSyntaxColours`);
 - szótördeléssel a százalékos ugrás óriássoron belül 40–90 ms (tördelés nélkül
   3–4 ms): gyorsítható lenne.
 

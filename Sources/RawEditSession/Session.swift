@@ -88,6 +88,14 @@ public enum Command {
     case toggleLock
     /// Whether saves that have to move data write a new copy instead.
     case toggleSafeSave
+    /// Every file is read into memory, or back to deciding by size.
+    case toggleMemoryAlways
+    /// No file is read into memory, or back to deciding by size.
+    case toggleMemoryNever
+    /// Asks for the largest file that is read into memory.
+    case memoryLimit
+    /// Syntax colours in the text view, on or off.
+    case toggleSyntaxColours
 }
 
 /// One open document and everything that happens to it, independent of how it is
@@ -623,6 +631,44 @@ public final class Session {
             message = saveMode == .safeRewrite
                 ? "Saves that have to move data write a new copy of the file"
                 : "Saves that have to move data shift it inside the file"
+        case .toggleMemoryAlways:
+            document.setMemory(document.options.memory == .always ? .automatic : .always)
+            message = memoryNotice
+        case .toggleMemoryNever:
+            document.setMemory(document.options.memory == .never ? .automatic : .never)
+            message = memoryNotice
+        case .memoryLimit: promptMemoryLimit()
+        case .toggleSyntaxColours:
+            editor.usesSyntaxColours.toggle()
+            editor.chooseLanguage(forPath: document.path)
+            message = "Syntax colours: " + (editor.usesSyntaxColours ? "on" : "off")
+        }
+    }
+
+    /// What the memory options say now, and that the open document is not touched:
+    /// they count when a file is opened or reloaded.
+    public var memoryNotice: String {
+        let what: String
+        switch document.options.memory {
+        case .always: what = "every file is read into memory"
+        case .never: what = "no file is read into memory"
+        case .automatic: what = "files up to \(LaunchOptions.sizeText(document.options.memoryLimit)) are read into memory"
+        }
+        return "Memory: \(what), from the next one opened or reloaded (this one stays as it is)"
+    }
+
+    private func promptMemoryLimit() {
+        ask(
+            "Largest file read into memory (bytes, or with K, M, G; 0 = none): ",
+            suggestion: LaunchOptions.sizeText(document.options.memoryLimit)
+        ) { [self] answer in
+            guard let text = answer?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return }
+            guard let size = LaunchOptions.byteSize(text) else {
+                message = "Did not understand \"\(text)\""
+                return
+            }
+            document.setMemory(size == 0 ? .never : .automatic, limit: size)
+            message = memoryNotice
         }
     }
 

@@ -49,9 +49,9 @@ public struct LaunchOptions {
           --memory-limit SIZE
                              read files up to SIZE into memory (default 10M).
                              SIZE is in bytes, or with K, M or G: 64M; 0 means
-                             --no-memory. MEM in the status line marks a file
-                             that is in memory. Of these three options the
-                             last one given counts.
+                             none. MEM in the status line marks a file that is
+                             in memory. Of these three options the last one
+                             given counts.
           --encoding NAME    utf8 (default), latin1, latin2, windows1250, windows1252
           --wrap MODE        word (default), character, none
           --wrap-column N    wrap at column N instead of the window edge
@@ -154,6 +154,14 @@ public struct LaunchOptions {
         let bytes = number * factor
         guard bytes < 0x1p62 else { return nil }
         return Int(bytes)
+    }
+
+    /// A size the way `byteSize` reads it: "10M", "64K", or plain bytes.
+    public static func sizeText(_ bytes: Int) -> String {
+        for (unit, shift) in [("G", 30), ("M", 20), ("K", 10)] where bytes >= 1 << shift && bytes % (1 << shift) == 0 {
+            return "\(bytes >> shift)\(unit)"
+        }
+        return "\(bytes)"
     }
 
     /// Opens `path` (an existing file, or a new one that is created on its first

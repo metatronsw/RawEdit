@@ -147,7 +147,8 @@ version, in a window per file, with the usual Mac menus and keys: ⌘O, ⌘S, �
 ⇧⌘H (or F4) for the hex view, ⇧⌘L for line numbers (for every window, and
 remembered). Everything a command-line option sets is in the **Options** menu
 (hex view, line numbers, wrap mode and column, encoding, file lock, safe save,
-the screens kept ready), text size is in the View menu, and **Help > RawEdit Keys** lists everything. The keys of the terminal
+the screens kept ready, which files are read into memory, syntax colours; the
+memory choices count from the next file that is opened or reloaded), text size is in the View menu, and **Help > RawEdit Keys** lists everything. The keys of the terminal
 version (Ctrl-S, Ctrl-F, Ctrl-G, Ctrl-H and the rest of the table above) work in
 the window as well. Files can be opened from
 the Finder, dropped on a window, or given on the command line with the options
