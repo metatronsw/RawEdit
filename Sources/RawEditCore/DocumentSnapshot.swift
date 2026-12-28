@@ -8,6 +8,8 @@ import Foundation
 public struct DocumentSnapshot: Sendable {
     let table: PieceTable
     let sources: [any ByteSource]
+    /// Line indexes of the sources, as far as they have been built.
+    let indexes: [NewlineIndex]
 
     public var count: Int { table.count }
 
@@ -57,6 +59,71 @@ public struct DocumentSnapshot: Sendable {
             progress?(position, count)
         }
         try file.sync()
+    }
+
+    // MARK: Line ends
+
+    /// Outcome of looking for a line feed.
+    public enum LineFeed: Sendable, Equatable {
+        case found(Int)
+        /// There is none in that direction.
+        case none
+        /// Not within direct reach, and the background line index has not got that far yet.
+        case unknown
+    }
+
+    /// The first line feed at or after `offset`. Reads at most `directScan` bytes itself;
+    /// beyond that it relies on the line index, so that the end of a line of many
+    /// gigabytes is found without reading the line.
+    public func lineFeed(atOrAfter offset: Int, directScan: Int = 1 << 20) throws -> LineFeed {
+        let offset = max(offset, 0)
+        guard offset < count else { return .none }
+        let near = min(offset + max(directScan, 0), count)
+        if let found = try firstRange(of: [0x0A], in: offset..<near) { return .found(found.lowerBound) }
+        if near == count { return .none }
+        var i = table.pieceIndex(containing: near)
+        while i < table.pieces.count {
+            let piece = table.pieces[i]
+            let from = piece.offset + max(near - table.starts[i], 0)
+            let index = indexes[piece.source]
+            let covered = from..<min(piece.offset + piece.length, max(index.indexedLength, from))
+            let whole = covered.upperBound == piece.offset + piece.length
+            if !covered.isEmpty, whole, from == piece.offset, piece.newlines == 0 {
+                // Known to hold no line feed.
+            } else if !covered.isEmpty, let n = try index.count(in: covered), n > 0,
+                let at = try index.offsetOfNewline(0, in: covered)
+            {
+                return .found(table.starts[i] + (at - piece.offset))
+            }
+            if !whole { return .unknown }
+            i += 1
+        }
+        return .none
+    }
+
+    /// The last line feed before `offset`, found the same way.
+    public func lineFeed(before offset: Int, directScan: Int = 1 << 20) throws -> LineFeed {
+        let offset = min(offset, count)
+        guard offset > 0 else { return .none }
+        let near = max(offset - max(directScan, 0), 0)
+        if let found = try lastRange(of: [0x0A], in: near..<offset) { return .found(found.lowerBound) }
+        if near == 0 { return .none }
+        var i = table.pieceIndex(containing: near - 1)
+        while i >= 0 {
+            let piece = table.pieces[i]
+            let range = piece.offset..<piece.offset + min(near - table.starts[i], piece.length)
+            let index = indexes[piece.source]
+            if range.upperBound == piece.offset + piece.length, piece.newlines == 0 {
+                // Known to hold no line feed.
+            } else {
+                guard let n = try index.count(in: range) else { return .unknown }
+                if n > 0, let at = try index.offsetOfNewline(n - 1, in: range) {
+                    return .found(table.starts[i] + (at - piece.offset))
+                }
+            }
+            i -= 1
+        }
+        return .none
     }
 
     // MARK: Search

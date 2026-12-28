@@ -119,7 +119,7 @@ public final class Document {
 
     /// Frozen view for background reading, searching or exporting.
     public func snapshot() -> DocumentSnapshot {
-        DocumentSnapshot(table: table, sources: sources)
+        DocumentSnapshot(table: table, sources: sources, indexes: indexes)
     }
 
     public func read(_ range: Range<Int>, into buffer: UnsafeMutableRawBufferPointer) throws {
@@ -316,7 +316,19 @@ public final class Document {
         if line == 0 { return 0 }
         try ensureLines()
         let target = line - 1
-        guard target < lineCum[lineCum.count - 1] else { return nil }
+        let known = lineCum.count - 1
+        guard target < lineCum[known] else {
+            // Past the fully counted pieces: the line may still lie in the part of the
+            // next piece that the background indexer has already covered.
+            guard known < table.pieces.count else { return nil }
+            let piece = table.pieces[known]
+            let index = indexes[piece.source]
+            let covered = piece.offset..<min(piece.offset + piece.length, index.indexedLength)
+            guard !covered.isEmpty,
+                let found = try index.offsetOfNewline(target - lineCum[known], in: covered)
+            else { return nil }
+            return table.starts[known] + (found - piece.offset) + 1
+        }
         var low = 0
         var high = lineCum.count - 2
         while low < high {
@@ -329,7 +341,7 @@ public final class Document {
         return table.starts[low] + (found - piece.offset) + 1
     }
 
-    /// 0-based number of the line containing `offset`; nil if not indexed that far yet.
+    /// 0-based number of the line containing `offset`; nil if the index has not reached it yet.
     public func line(at offset: Int) throws -> Int? {
         precondition(offset >= 0 && offset <= count, "offset out of bounds")
         try ensureLines()
@@ -338,7 +350,9 @@ public final class Document {
             return known == table.pieces.count ? lineCum[known] : nil
         }
         let i = table.pieceIndex(containing: offset)
-        guard i < known else { return nil }
+        // A piece that is not counted to its end yet still answers for the part the
+        // background indexer has covered (`count(in:)` returns nil beyond that).
+        guard i <= known else { return nil }
         let piece = table.pieces[i]
         let inner = offset - table.starts[i]
         guard let counted = try indexes[piece.source].count(in: piece.offset..<piece.offset + inner) else { return nil }

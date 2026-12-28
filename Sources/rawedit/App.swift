@@ -6,6 +6,7 @@ import RawEditEditor
 /// Messages from worker threads.
 enum Note: Sendable {
     case prefetched(Editor.PrefetchResult?)
+    case measured(Editor.ColumnResult?)
     case found(id: Int, range: Range<Int>?, version: Int)
     case foundAll(id: Int, ranges: [Range<Int>], version: Int)
     case failed(id: Int, text: String)
@@ -44,7 +45,11 @@ final class App {
     private var state: State = .normal
     private var running = true
     private var message = ""
-    private var previousLines: [String] = []
+    /// What is on the screen now, one entry per row, as the bytes that were sent for it.
+    private var previousLines: [[UInt8]] = []
+    private enum StatusAction { case line, column, offset, percent, help }
+    /// Clickable parts of the status line: screen columns and what a click there does.
+    private var statusZones: [(columns: Range<Int>, action: StatusAction)] = []
     private var markMode = false
 
     private var lastFindText = ""
@@ -53,6 +58,7 @@ final class App {
     private var replacement: [UInt8]?
     private var jobID = 0
     private var prefetching = false
+    private var measuring = false
     private var runningIndexer: LineIndexer?
     private var lastIndexDraw = Date.distantPast
     private var warnedAboutExternalChange = false
@@ -100,6 +106,7 @@ final class App {
                 if tick() { needsDraw = true }
             }
             schedulePrefetch()
+            scheduleMeasuring()
         }
     }
 
@@ -130,6 +137,17 @@ final class App {
         let mailbox = self.mailbox
         Thread.detachNewThread {
             mailbox.post(.prefetched(try? job.run()))
+        }
+    }
+
+    /// Measures the columns of a very long unwrapped line in the background, where
+    /// the editor is working from an estimate for now.
+    private func scheduleMeasuring() {
+        guard !measuring, case .normal = state, let job = editor.columnJob() else { return }
+        measuring = true
+        let mailbox = self.mailbox
+        Thread.detachNewThread {
+            mailbox.post(.measured(try? job.run()))
         }
     }
 
@@ -179,6 +197,9 @@ final class App {
             prefetching = false
             if let result { editor.apply(result) }
             return false
+        case .measured(let result):
+            measuring = false
+            return result.map { editor.apply($0) } ?? false
         case .indexProgress:
             return true
         case .failed(let id, let text):
@@ -269,6 +290,8 @@ final class App {
     private func handle(_ event: InputEvent) {
         switch state {
         case .help:
+            // The release of the click that opened the help must not close it again.
+            if case .mouse(let mouse) = event, mouse.kind != .press { return }
             state = .normal
             previousLines = []
         case .busy(_, let cancel):
@@ -361,6 +384,10 @@ final class App {
             case .wheelDown: try editor.scroll(rows: 3)
             case .press where mouse.row < rows:
                 try editor.click(column: mouse.column, row: mouse.row, extend: mouse.shift)
+            case .press where mouse.row == rows:
+                if let zone = statusZones.first(where: { $0.columns.contains(mouse.column) }) {
+                    statusClick(zone.action)
+                }
             case .drag where mouse.row < rows:
                 try editor.click(column: mouse.column, row: mouse.row, extend: true)
             default: break
@@ -374,15 +401,39 @@ final class App {
         let extend = key.shift || markMode
         switch key.key {
         case .up:
-            if key.control { try editor.scroll(rows: -1) } else { try editor.move(.up, extend: extend) }
+            if key.control {
+                try editor.jump(byFraction: -0.01, extend: extend)
+            } else if key.alt {
+                try editor.scroll(rows: -1)
+            } else {
+                try editor.move(.up, extend: extend)
+            }
         case .down:
-            if key.control { try editor.scroll(rows: 1) } else { try editor.move(.down, extend: extend) }
+            if key.control {
+                try editor.jump(byFraction: 0.01, extend: extend)
+            } else if key.alt {
+                try editor.scroll(rows: 1)
+            } else {
+                try editor.move(.down, extend: extend)
+            }
         case .left: try editor.move(key.control || key.alt ? .wordLeft : .left, extend: extend)
         case .right: try editor.move(key.control || key.alt ? .wordRight : .right, extend: extend)
         case .home: try editor.move(key.control ? .documentStart : .lineStart, extend: extend)
         case .end: try editor.move(key.control ? .documentEnd : .lineEnd, extend: extend)
-        case .pageUp: try editor.move(.pageUp, extend: extend)
-        case .pageDown: try editor.move(.pageDown, extend: extend)
+        // Ctrl (or Alt, for terminals that keep Ctrl-PageUp/Down for themselves) jumps 10%;
+        // Alt-Shift pages with selection where the terminal keeps Shift-PageUp/Down.
+        case .pageUp:
+            if key.control || (key.alt && !key.shift) {
+                try editor.jump(byFraction: -0.10, extend: extend)
+            } else {
+                try editor.move(.pageUp, extend: extend)
+            }
+        case .pageDown:
+            if key.control || (key.alt && !key.shift) {
+                try editor.jump(byFraction: 0.10, extend: extend)
+            } else {
+                try editor.move(.pageDown, extend: extend)
+            }
         case .text(let text):
             guard !key.alt else { return }
             markMode = false
@@ -423,6 +474,7 @@ final class App {
             case "n": startSearch(backward: false)
             case "p": startSearch(backward: true)
             case "g": promptGoTo()
+            case "b": promptGoToByte()
             case "t": try toggleHex()
             case "w":
                 let modes = WrapMode.allCases
@@ -514,8 +566,8 @@ final class App {
             do {
                 if text == "$" {
                     try editor.goTo(offset: document.count)
-                } else if text.hasSuffix("%"), let percent = Double(text.dropLast()) {
-                    try editor.goTo(offset: Int(Double(document.count) * percent / 100))
+                } else if text.hasSuffix("%"), let percent = App.number(String(text.dropLast())) {
+                    try editor.goTo(fraction: percent / 100)
                 } else if text.lowercased().hasPrefix("0x"), let offset = Int(text.dropFirst(2), radix: 16) {
                     try editor.goTo(offset: offset)
                 } else if text.hasPrefix("@"), let offset = Int(text.dropFirst()) {
@@ -523,11 +575,8 @@ final class App {
                 } else if let number = Int(text), number > 0 {
                     if editor.mode == .hex {
                         try editor.goTo(offset: number)
-                    } else if try !editor.goTo(line: number) {
-                        let status = try editor.status()
-                        message = status.lineCount == nil
-                            ? "Line \(number) is not indexed yet (\(Int(status.indexedFraction * 100))% done)"
-                            : "There is no line \(number) (the file has \(status.lineCount!) lines)"
+                    } else {
+                        try goTo(line: number)
                     }
                 } else {
                     message = "Did not understand \"\(text)\""
@@ -536,6 +585,117 @@ final class App {
                 message = "Error: \(error)"
             }
         }
+    }
+
+    /// Go to an exact byte offset, typed as a plain number or in hex.
+    private func promptGoToByte() {
+        state = .prompt(label: "Go to byte (123 = decimal; 0x7B, 7Bh or any A-F digit = hex): ", text: "", fresh: false) {
+            [self] answer in
+            guard let text = answer?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return }
+            guard let offset = App.byteOffset(text) else {
+                message = "Did not understand \"\(text)\""
+                return
+            }
+            do {
+                try editor.goTo(offset: offset)
+                if offset > document.count { message = "The file ends at byte \(document.count)" }
+            } catch {
+                message = "Error: \(error)"
+            }
+        }
+    }
+
+    /// A byte offset as typed: decimal, or hex when marked with 0x, a trailing h, or by its digits.
+    static func byteOffset(_ text: String) -> Int? {
+        var digits = text.lowercased().filter { !" _'.,".contains($0) }
+        var hex = false
+        if digits.hasPrefix("0x") {
+            digits.removeFirst(2)
+            hex = true
+        } else if digits.hasSuffix("h") {
+            digits.removeLast()
+            hex = true
+        } else if digits.contains(where: { "abcdef".contains($0) }) {
+            hex = true
+        }
+        guard !digits.isEmpty else { return nil }
+        return Int(digits, radix: hex ? 16 : 10)
+    }
+
+    /// A number as people type it: decimal comma or point.
+    private static func number(_ text: String) -> Double? {
+        Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "."))
+    }
+
+    private func goTo(line number: Int) throws {
+        if try !editor.goTo(line: number) {
+            let status = try editor.status()
+            message = status.lineCount == nil
+                ? "Line \(number) is not indexed yet (\(Int(status.indexedFraction * 100))% done)"
+                : "There is no line \(number) (the file has \(status.lineCount!) lines)"
+        }
+    }
+
+    /// A click on a part of the status line: type a new value for what it shows.
+    private func statusClick(_ action: StatusAction) {
+        switch action {
+        case .help:
+            state = .help
+        case .offset:
+            promptGoToByte()
+        case .percent:
+            state = .prompt(label: "Go to percent (0-100): ", text: "", fresh: false) { [self] answer in
+                guard var text = answer?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return }
+                if text.hasSuffix("%") { text.removeLast() }
+                guard let percent = App.number(text) else {
+                    message = "Did not understand \"\(text)\""
+                    return
+                }
+                do { try editor.goTo(fraction: percent / 100) } catch { message = "Error: \(error)" }
+            }
+        case .line:
+            state = .prompt(label: "Go to line: ", text: "", fresh: false) { [self] answer in
+                guard let text = answer?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return }
+                guard let number = Int(text), number > 0 else {
+                    message = "Did not understand \"\(text)\""
+                    return
+                }
+                do { try goTo(line: number) } catch { message = "Error: \(error)" }
+            }
+        case .column:
+            state = .prompt(label: "Go to column: ", text: "", fresh: false) { [self] answer in
+                guard let text = answer?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return }
+                guard let number = Int(text), number > 0 else {
+                    message = "Did not understand \"\(text)\""
+                    return
+                }
+                do { try goTo(column: number) } catch { message = "Error: \(error)" }
+            }
+        }
+    }
+
+    /// Moves within the cursor's line to a 1-based byte column, stopping at the line's end.
+    private func goTo(column: Int) throws {
+        guard let line = try document.line(at: editor.cursor), let start = try document.offset(ofLine: line) else {
+            message = "This line is not indexed yet"
+            return
+        }
+        let count = document.count
+        var end = count
+        if let next = try document.offset(ofLine: line + 1) {
+            end = next - 1
+            if end > start, try document.bytes(in: end - 1..<end) == [0x0D] { end -= 1 }
+        }
+        var target = min(start + column - 1, end)
+        if editor.encoding == .utf8, target < count {
+            // Do not stop inside a multi-byte character.
+            let low = max(target - 3, start)
+            let bytes = try document.bytes(in: low..<target + 1)
+            var i = bytes.count - 1
+            while i > 0, bytes[i] & 0xC0 == 0x80 { i -= 1 }
+            target = low + i
+        }
+        try editor.goTo(offset: target)
     }
 
     // MARK: Saving and quitting
@@ -636,28 +796,74 @@ final class App {
 
     // MARK: Drawing
 
-    private static func sgr(_ style: CellStyle) -> String {
+    /// Escape sequence that selects each cell style, indexed by the style's bits.
+    private static let sgr: [[UInt8]] = (0..<32).map { bits -> [UInt8] in
+        let style = CellStyle(rawValue: UInt16(bits))
         var code = "\u{1B}[0"
         if style.contains(.gutter) || style.contains(.dim) { code += ";90" }
         if style.contains(.control) { code += ";31" }
         if style.contains(.match) { code += ";30;43" }
         if style.contains(.selected) { code += ";7" }
-        return code + "m"
+        return Array((code + "m").utf8)
+    }
+    private static let reset = Array("\u{1B}[0m".utf8)
+
+    /// One grid row as the bytes to send to the terminal.
+    private func line(_ frame: Frame, _ row: Int) -> [UInt8] {
+        var out: [UInt8] = []
+        out.reserveCapacity(frame.columns + 48)
+        var current = -1
+        frame.cells.withUnsafeBufferPointer { cells in
+            let base = row * frame.columns
+            for column in 0..<frame.columns {
+                let cell = cells[base + column]
+                let value = cell.scalar.value
+                if value == 0 { continue }  // right half of a double-width character
+                let style = Int(cell.style.rawValue) & 31
+                if style != current {
+                    out.append(contentsOf: App.sgr[style])
+                    current = style
+                }
+                if value < 0x80 {
+                    out.append(UInt8(value))
+                } else if value < 0x800 {
+                    out.append(0xC0 | UInt8(value >> 6))
+                    out.append(0x80 | UInt8(value & 0x3F))
+                } else if value < 0x1_0000 {
+                    out.append(0xE0 | UInt8(value >> 12))
+                    out.append(0x80 | UInt8((value >> 6) & 0x3F))
+                    out.append(0x80 | UInt8(value & 0x3F))
+                } else {
+                    out.append(0xF0 | UInt8(value >> 18))
+                    out.append(0x80 | UInt8((value >> 12) & 0x3F))
+                    out.append(0x80 | UInt8((value >> 6) & 0x3F))
+                    out.append(0x80 | UInt8(value & 0x3F))
+                }
+            }
+        }
+        out.append(contentsOf: App.reset)
+        return out
     }
 
-    private func line(_ frame: Frame, _ row: Int) -> String {
-        var out = ""
-        var current: CellStyle?
-        for column in 0..<frame.columns {
-            let cell = frame[column, row]
-            if cell.isContinuation { continue }
-            if cell.style != current {
-                out += App.sgr(cell.style)
-                current = cell.style
+    /// If the text area moved as a block, how far: rows up (positive) or down (negative).
+    /// Then the terminal can scroll what it already shows and only the new rows are sent.
+    private static func scrollShift(from old: [[UInt8]], to new: [[UInt8]], rows: Int) -> Int? {
+        guard rows >= 4, old.count >= rows, new.count >= rows else { return nil }
+        var changed = 0
+        for i in 0..<rows where old[i] != new[i] { changed += 1 }
+        guard changed > rows / 2 else { return nil }
+        for k in 1..<rows - 1 {
+            var up = true
+            var down = true
+            for i in 0..<rows - k {
+                if up, new[i] != old[i + k] { up = false }
+                if down, new[i + k] != old[i] { down = false }
+                if !up, !down { break }
             }
-            out.unicodeScalars.append(cell.scalar)
+            if up { return k }
+            if down { return -k }
         }
-        return out + "\u{1B}[0m"
+        return nil
     }
 
     private static func fit(_ text: String, _ width: Int) -> String {
@@ -669,30 +875,49 @@ final class App {
     private func statusLine(_ width: Int) -> String {
         var left = " " + (document.path.map { ($0 as NSString).lastPathComponent } ?? "[new file]")
         if document.isModified { left += " *" }
+        left += " | " + humanSize(document.count)
         left += "  " + (editor.mode == .hex ? "HEX" : "TEXT") + " " + (editor.overwrite ? "OVR" : "INS")
         left += " " + editor.encoding.displayName
         if editor.mode == .text { left += " wrap:" + editor.wrap.rawValue }
         if document.isLocked { left += " LOCKED" }
         if markMode { left += " SELECT" }
 
+        // The right side is built from parts so that the clickable ones know their columns.
         var right = ""
+        var length = 0
+        var zones: [(columns: Range<Int>, action: StatusAction)] = []
+        func add(_ text: String, _ action: StatusAction? = nil) {
+            let count = text.unicodeScalars.count
+            if let action { zones.append((length..<length + count, action)) }
+            right += text
+            length += count
+        }
         if let status = try? editor.status() {
             if editor.mode == .text {
                 if let line = status.line {
-                    right += "Ln \(line)" + (status.lineCount.map { "/\($0)" } ?? "")
-                    if let column = status.column { right += " Col \(column)" }
+                    add("Ln \(line)/" + (status.lineCount.map { "\($0)" } ?? "?"), .line)
+                    if let column = status.column {
+                        add(" ")
+                        add("Col \(column)", .column)
+                    }
                 } else {
-                    right += "Ln ?"
+                    add("Ln ?", .line)
                 }
-                right += "  "
+                add("  ")
             }
-            if status.selectionLength > 0 { right += "sel \(status.selectionLength)  " }
-            right += "0x" + String(status.offset, radix: 16, uppercase: true) + " / " + humanSize(status.count)
-            if status.count > 0 { right += "  \(status.offset * 100 / status.count)%" }
-            if status.indexedFraction < 1 { right += "  indexing \(Int(status.indexedFraction * 100))%" }
+            if status.selectionLength > 0 { add("sel \(status.selectionLength)  ") }
+            add("0x" + String(status.offset, radix: 16, uppercase: true), .offset)
+            if status.count > 0 {
+                add("  ")
+                add("\(status.offset * 100 / status.count)%", .percent)
+            }
+            if status.indexedFraction < 1 { add("  indexing \(Int(status.indexedFraction * 100))%") }
         }
-        right += "  F1 help "
-        let room = max(width - right.unicodeScalars.count, 0)
+        add("  ")
+        add("F1 help", .help)
+        add(" ")
+        let room = max(width - length, 0)
+        statusZones = zones.map { ($0.columns.lowerBound + room..<$0.columns.upperBound + room, $0.action) }
         return "\u{1B}[0;7m" + App.fit(left, room) + App.fit(right, width - room) + "\u{1B}[0m"
     }
 
@@ -703,13 +928,17 @@ final class App {
         "  Ctrl-Z  undo                      Ctrl-Y  redo",
         "  Ctrl-F  find                      Ctrl-N / F3  next     Ctrl-P / Shift-F3  previous",
         "  Ctrl-R  find and replace          Ctrl-G  go to line / offset / percent",
+        "  Ctrl-B  go to byte (decimal or hex)",
         "  Ctrl-T / F4  text <-> hex view    Tab (hex view)  switch between hex and text column",
         "  Insert / Ctrl-O  insert <-> overwrite",
         "  Ctrl-W  wrap: word / character / off        Ctrl-E  next encoding",
         "  Shift-arrows or Ctrl-Space  select          Ctrl-A  select all",
         "  Ctrl-C  copy    Ctrl-X  cut    Ctrl-V  paste",
-        "  Ctrl-Left/Right  by word    Ctrl-Home/End  start / end of file    Ctrl-Up/Down  scroll",
-        "  Mouse: click, drag, wheel",
+        "  Ctrl-Left/Right  by word    Ctrl-Home/End  start / end of file",
+        "  Ctrl-Up/Down  jump 1%       Ctrl-PageUp/Down (or Alt-PageUp/Down)  jump 10%",
+        "  Alt-Up/Down  scroll without moving the cursor",
+        "  Shift with any movement selects (Alt-Shift-PageUp/Down if the terminal keeps Shift-PageUp/Down)",
+        "  Mouse: click, drag, wheel; click Ln, Col, the offset, % or F1 help in the status line",
         "",
         "  Overwriting bytes saves only those bytes. Inserting or deleting moves the",
         "  rest of the file when saving; the save message tells how much was written.",
@@ -719,25 +948,29 @@ final class App {
 
     private func draw() {
         let size = terminal.size
-        editor.resize(columns: size.columns, rows: max(size.rows - 2, 1))
-        var lines: [String] = []
+        let textRows = max(size.rows - 2, 1)
+        editor.resize(columns: size.columns, rows: textRows)
+        var lines: [[UInt8]] = []
+        lines.reserveCapacity(textRows + 2)
         var cursor: (column: Int, row: Int)?
+        var showsDocument = false
 
         if case .help = state {
-            for row in 0..<max(size.rows - 2, 1) {
-                lines.append(App.fit(row < App.help.count ? "  " + App.help[row] : "", size.columns))
+            for row in 0..<textRows {
+                lines.append(Array(App.fit(row < App.help.count ? "  " + App.help[row] : "", size.columns).utf8))
             }
         } else {
             do {
                 let frame = try editor.render()
                 for row in 0..<frame.rows { lines.append(line(frame, row)) }
                 cursor = frame.cursor
+                showsDocument = true
             } catch {
-                lines = Array(repeating: App.fit("", size.columns), count: max(size.rows - 2, 1))
+                lines = Array(repeating: Array(App.fit("", size.columns).utf8), count: textRows)
                 message = "Error: \(error)"
             }
         }
-        lines.append(statusLine(size.columns))
+        lines.append(Array(statusLine(size.columns).utf8))
 
         var bottom = message
         switch state {
@@ -753,18 +986,34 @@ final class App {
         case .normal, .help:
             break
         }
-        lines.append(App.fit(bottom, size.columns))
+        lines.append(Array(App.fit(bottom, size.columns).utf8))
 
+        var out = Array("\u{1B}[?25l".utf8)
+        // Scrolling: let the terminal move the rows it already shows (delete or insert
+        // lines inside a scroll region covering the text area) instead of resending them.
+        if showsDocument, previousLines.count == lines.count,
+            let shift = App.scrollShift(from: previousLines, to: lines, rows: textRows)
+        {
+            let k = abs(shift)
+            out += Array("\u{1B}[0m\u{1B}[1;\(textRows)r\u{1B}[1;1H\u{1B}[\(k)\(shift > 0 ? "M" : "L")\u{1B}[r".utf8)
+            let blank = Array(repeating: [UInt8](), count: k)
+            if shift > 0 {
+                previousLines.replaceSubrange(0..<textRows, with: previousLines[k..<textRows] + blank)
+            } else {
+                previousLines.replaceSubrange(0..<textRows, with: blank + previousLines[0..<textRows - k])
+            }
+        }
         // Only rows that changed are sent to the terminal.
-        var out = "\u{1B}[?25l"
-        for (row, text) in lines.enumerated() where row >= previousLines.count || previousLines[row] != text {
-            out += "\u{1B}[\(row + 1);1H\u{1B}[0m" + text + "\u{1B}[K"
+        for row in lines.indices where row >= previousLines.count || previousLines[row] != lines[row] {
+            out += Array("\u{1B}[\(row + 1);1H\u{1B}[0m".utf8)
+            out += lines[row]
+            out += [0x1B, 0x5B, 0x4B]  // erase to end of line
         }
         previousLines = lines
         if let cursor {
-            out += "\u{1B}[\(cursor.row + 1);\(cursor.column + 1)H"
-            out += editor.overwrite ? "\u{1B}[2 q" : "\u{1B}[6 q"
-            out += "\u{1B}[?25h"
+            out += Array("\u{1B}[\(cursor.row + 1);\(cursor.column + 1)H".utf8)
+            out += Array((editor.overwrite ? "\u{1B}[2 q" : "\u{1B}[6 q").utf8)
+            out += Array("\u{1B}[?25h".utf8)
         }
         terminal.write(out)
     }

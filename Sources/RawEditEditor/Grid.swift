@@ -63,12 +63,18 @@ public struct Row: Sendable {
     /// For each cell, the offset (relative to `start`) of the character it belongs to.
     var offsets: [Int32]
     /// Relative offset where the visible content ends (start of the line terminator, or row end).
-    var contentLength: Int32
+    var contentLength: Int
     /// First row of a line (as opposed to a continuation created by wrapping).
     public var startsLine: Bool
     public var endsWithNewline: Bool
     /// Last row of the document.
     public var isLast: Bool
+    /// A whole unwrapped line that is too long to keep laid out: `cells` is empty and
+    /// the editor produces the visible columns on demand.
+    var isLong = false
+    /// The line's end is not known yet (no line feed within reach and the line index
+    /// has not got that far); the row stands in for the rest of the document until then.
+    var endIsProvisional = false
 
     /// Column of the character at `offset`.
     func column(of offset: Int) -> Int {
@@ -109,4 +115,6 @@ struct LayoutParams: Sendable, Equatable {
     var width: Int
     var wrap: WrapMode
     var tabWidth: Int
+    /// Unwrapped lines longer than this many bytes are laid out by visible columns only.
+    var longLineLimit = TextLayout.longLineLimit
 }

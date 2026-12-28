@@ -14,6 +14,8 @@ let usage = """
       --encoding NAME    utf8 (default), latin1, latin2, windows1250, windows1252
       --wrap MODE        word (default), character, none
       --wrap-column N    wrap at column N instead of the window edge
+      --buffer N         keep N screens of text ready before and after the
+                         visible part (default 3)
       --help
 
     """
@@ -31,6 +33,7 @@ var saveMode = SaveMode.inPlace
 var encoding = TextEncoding.utf8
 var wrap = WrapMode.word
 var wrapColumn: Int?
+var bufferScreens: Int?
 
 var arguments = Array(CommandLine.arguments.dropFirst())
 while !arguments.isEmpty {
@@ -57,6 +60,9 @@ while !arguments.isEmpty {
     case "--wrap-column":
         guard let column = Int(value()), column > 0 else { fail("--wrap-column needs a positive number") }
         wrapColumn = column
+    case "--buffer":
+        guard let screens = Int(value()), (0...1000).contains(screens) else { fail("--buffer needs a number from 0 to 1000") }
+        bufferScreens = screens
     default:
         if argument.hasPrefix("+"), let line = Int(argument.dropFirst()) {
             startLine = line
@@ -91,6 +97,7 @@ let editor = Editor(document: document)
 editor.encoding = encoding
 editor.wrap = wrap
 editor.wrapColumn = wrapColumn
+if let bufferScreens { editor.bufferScreens = bufferScreens }
 
 let terminal: Terminal
 do {

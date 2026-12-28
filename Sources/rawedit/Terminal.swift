@@ -95,6 +95,10 @@ final class Terminal {
         writeAll(Array(text.utf8), to: STDOUT_FILENO)
     }
 
+    func write(_ bytes: [UInt8]) {
+        writeAll(bytes, to: STDOUT_FILENO)
+    }
+
     /// Waits for input or a wake-up. Returns what is ready.
     func wait(timeoutMilliseconds: Int32) -> (input: Bool, wake: [UInt8]) {
         var fds = [

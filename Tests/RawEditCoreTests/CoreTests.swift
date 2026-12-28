@@ -407,3 +407,77 @@ func checkLines(_ doc: Document, _ model: [UInt8], _ rng: inout SplitMix) throws
         try back.withUnsafeMutableBytes { try file.read(at: 6, into: $0) }
     }
 }
+
+@Test func linesAreKnownAsFarAsTheIndexHasReached() throws {
+    let dir = TempDir()
+    // 1000 lines of 10 bytes each.
+    let bytes = Array((0..<1000).map { String(format: "line %04d", $0) + "\n" }.joined().utf8)
+    let doc = try Document(path: dir.file("a", bytes), tuning: smallTuning)
+    #expect(try doc.line(at: 500) == nil)
+
+    // Stop the background pass after about a third of the file.
+    let indexer = doc.lineIndexer
+    try indexer.run(bufferSize: 100) { indexed, _ in if indexed >= 3000 { indexer.cancel() } }
+    let covered = indexer.indexedBytes
+    #expect(covered >= 3000 && covered < 4000)
+    #expect(try !doc.lineSummary().isComplete)
+
+    #expect(try doc.line(at: 0) == 0)
+    #expect(try doc.line(at: 2995) == 299)
+    #expect(try doc.line(at: covered - 1) == (covered - 1) / 10)
+    #expect(try doc.line(at: covered + 50) == nil)
+    #expect(try doc.line(at: doc.count) == nil)
+    #expect(try doc.offset(ofLine: 1) == 10)
+    #expect(try doc.offset(ofLine: 250) == 2500)
+    #expect(try doc.offset(ofLine: covered / 10 + 5) == nil)
+
+    // The same holds after an edit inside the covered part.
+    doc.insert([0x58, 0x0A], at: 1005)
+    #expect(try doc.line(at: 1000) == 100)
+    #expect(try doc.line(at: 1007) == 101)
+    #expect(try doc.line(at: 2502) == 251)
+    #expect(try doc.offset(ofLine: 251) == 2502)
+    #expect(try doc.line(at: covered + 50) == nil)
+}
+
+@Test func lineFeedsAreFoundThroughTheIndexBeyondDirectReach() throws {
+    let dir = TempDir()
+    var rng = SplitMix(5)
+    for round in 0..<30 {
+        // Long stretches without line feeds, so most lookups have to go through the index.
+        var bytes = [UInt8](repeating: 0x61, count: Int.random(in: 200...3000, using: &rng))
+        for _ in 0..<Int.random(in: 0...6, using: &rng) { bytes[Int.random(in: 0..<bytes.count, using: &rng)] = 0x0A }
+        let doc = try Document(path: dir.file("f\(round)", bytes), tuning: smallTuning)
+        var model = bytes
+        func check(_ note: String, complete: Bool) throws {
+            let snapshot = doc.snapshot()
+            for _ in 0..<40 {
+                let at = Int.random(in: 0...model.count, using: &rng)
+                let reach = [0, 3, 50, 100_000].randomElement(using: &rng)!
+                let next = model[at...].firstIndex(of: 0x0A)
+                let previous = model[..<at].lastIndex(of: 0x0A)
+                let forward = try snapshot.lineFeed(atOrAfter: at, directScan: reach)
+                let backward = try snapshot.lineFeed(before: at, directScan: reach)
+                if complete {
+                    #expect(forward == next.map { .found($0) } ?? .none, "\(note) forward from \(at) reach \(reach)")
+                    #expect(backward == previous.map { .found($0) } ?? .none, "\(note) backward from \(at) reach \(reach)")
+                } else {
+                    // Without a complete index the answer may be "unknown", but never wrong.
+                    if forward != .unknown { #expect(forward == next.map { .found($0) } ?? .none, "\(note)") }
+                    if backward != .unknown { #expect(backward == previous.map { .found($0) } ?? .none, "\(note)") }
+                }
+            }
+        }
+        if round % 3 == 0 {
+            let indexer = doc.lineIndexer
+            let stop = bytes.count / 2
+            try indexer.run(bufferSize: 16) { indexed, _ in if indexed >= stop { indexer.cancel() } }
+            try check("round \(round) partial", complete: false)
+            continue
+        }
+        try doc.lineIndexer.run(bufferSize: 16)
+        try check("round \(round)", complete: true)
+        for _ in 0..<12 { randomEdit(doc, &model, &rng) }
+        try check("round \(round) edited", complete: true)
+    }
+}

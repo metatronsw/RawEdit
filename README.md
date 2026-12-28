@@ -30,7 +30,8 @@ RawEdit is scriptable in **Lua** and **Swift**.
 - Search and replace across the whole file, in the background and cancellable
 - Hex view with separate hex and ASCII panes; search for byte sequences
 - Word wrap at word or character boundaries, at the window width or a fixed
-  column, or switched off
+  column, or switched off. With wrapping off a line stays one line however long
+  it is, even a single line of many gigabytes
 - Encodings: UTF-8, ASCII, Latin-1, Latin-2, Windows-1250, Windows-1252
 - Line numbers for files with hundreds of millions of lines, indexed in the
   background while you work
@@ -75,6 +76,7 @@ rawedit [options] FILE [+LINE]
   --encoding NAME     utf8, latin1, latin2, cp1250, cp1252
   --wrap MODE         word, char, none
   --wrap-column N     wrap at a fixed column instead of the window width
+  --buffer N          screens of text kept ready before and after the view (default 3)
   +LINE               open at the given line
 ```
 
@@ -89,14 +91,22 @@ rawedit [options] FILE [+LINE]
 | Ctrl-N or F3 / Ctrl-P or Shift-F3 | Next / previous match |
 | Ctrl-R | Replace |
 | Ctrl-G | Go to: line, `0x` offset, `@` offset, `50%`, `$` for the end |
+| Ctrl-B | Go to an exact byte, typed in decimal (`123`) or hex (`0x7B`, `7Bh`) |
 | Ctrl-T or F4 | Switch between text and hex view |
 | Tab (hex view) | Switch between the hex and ASCII pane |
 | Insert or Ctrl-O | Toggle overwrite mode |
 | Ctrl-W | Cycle wrap mode |
 | Ctrl-E | Cycle encoding |
-| Shift-arrows or Ctrl-Space | Select |
+| Ctrl-Up / Ctrl-Down | Jump 1% of the file, to the start of a line |
+| Ctrl-PageUp / Ctrl-PageDown | Jump 10% (also Alt-PageUp / Alt-PageDown) |
+| Alt-Up / Alt-Down | Scroll without moving the cursor |
+| Shift with any movement, or Ctrl-Space | Select |
 | Ctrl-A, Ctrl-C, Ctrl-X, Ctrl-V | Select all, copy, cut, paste |
 | F1 | Help |
+
+In the status line, click **Ln**, **Col**, the byte offset or the **%** indicator
+to type where to go, and **F1 help** to open the help. Some terminals keep Shift-PageUp/PageDown
+for their own scrollback; Alt-Shift-PageUp/PageDown selects by page there.
 
 ## Saving
 

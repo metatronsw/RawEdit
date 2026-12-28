@@ -44,7 +44,7 @@ func checkRender(_ editor: Editor, _ note: String) throws {
     var position = 0
     for row in all {
         #expect(row.start == position, "\(note)")
-        #expect(row.cells.count <= (editor.params.wrap == .none ? TextLayout.maxLineColumns : max(editor.params.width, 2)))
+        if editor.params.wrap != .none { #expect(row.cells.count <= max(editor.params.width, 2)) }
         position = row.end
     }
     #expect(position == editor.document.count)
@@ -345,4 +345,326 @@ func checkRender(_ editor: Editor, _ note: String) throws {
     let count = editor.bufferedRowCount
     editor.apply(try stale.run())
     #expect(editor.bufferedRowCount == count)
+}
+
+@Test func jumpsByFractionLandOnLineStarts() throws {
+    // 1000 lines of 10 bytes each: 1% is exactly one line, 10% is ten.
+    let text = (0..<1000).map { String(format: "line %04d", $0) + "\n" }.joined()
+    let editor = makeEditor(text)
+    let lineStart = { (offset: Int) in offset % 10 == 0 }
+
+    try editor.jump(byFraction: 0.01)
+    #expect(editor.cursor == 100)
+    try editor.jump(byFraction: 0.10)
+    #expect(editor.cursor == 1100)
+    try editor.jump(byFraction: -0.01)
+    #expect(editor.cursor == 1000)
+    #expect(editor.selection == nil)
+
+    // From inside a line the jump still ends on a line start, and always moves.
+    try editor.goTo(offset: 1234)
+    try editor.jump(byFraction: 0.001)
+    #expect(editor.cursor == 1240)
+    try editor.goTo(offset: 1234)
+    try editor.jump(byFraction: -0.001)
+    #expect(editor.cursor == 1220)
+
+    // With extend the selection grows from where the cursor was.
+    try editor.goTo(offset: 500)
+    try editor.jump(byFraction: 0.10, extend: true)
+    try editor.jump(byFraction: 0.01, extend: true)
+    #expect(editor.selection == 500..<1600)
+
+    // The ends are reached and held.
+    try editor.goTo(offset: 9950)
+    try editor.jump(byFraction: 0.10)
+    #expect(editor.cursor == 10000)
+    try editor.jump(byFraction: 0.10)
+    #expect(editor.cursor == 10000)
+    try editor.goTo(offset: 30)
+    try editor.jump(byFraction: -0.10)
+    #expect(editor.cursor == 0)
+
+    try editor.goTo(fraction: 0.5)
+    #expect(editor.cursor == 5000)
+    try editor.goTo(fraction: 0.5004)
+    #expect(lineStart(editor.cursor) && editor.cursor == 5000)
+    try editor.goTo(fraction: 7)
+    #expect(editor.cursor == 10000)
+
+    // Hex view: jumps land on row starts.
+    try editor.setMode(.hex)
+    try editor.goTo(offset: 0)
+    try editor.jump(byFraction: 0.01)
+    #expect(editor.cursor > 0 && editor.cursor <= 100 && editor.cursor % editor.hexBytesPerRow == 0)
+}
+
+@Test func jumpsInAFileWithoutLineFeedsMoveByTheStep() throws {
+    // One 2 MB line of two-byte characters: there is no line start to land on.
+    let bytes = Array(String(repeating: "é", count: 1 << 20).utf8)
+    let editor = Editor(document: Document(bytes: bytes), columns: 80, rows: 24)
+    let step = bytes.count / 10
+    try editor.goTo(offset: 1_000_000)
+    try editor.jump(byFraction: 0.10)
+    #expect(editor.cursor >= 1_000_000 + step && editor.cursor <= 1_000_000 + step + 1)
+    #expect(editor.cursor % 2 == 0)
+    let from = editor.cursor
+    try editor.jump(byFraction: -0.10)
+    #expect(from - editor.cursor >= step - 1 && from - editor.cursor <= step)
+    #expect(editor.cursor % 2 == 0)
+    try editor.goTo(fraction: 0.5)
+    #expect(abs(editor.cursor - bytes.count / 2) <= 1 && editor.cursor % 2 == 0)
+}
+
+/// Edits deep inside long wrapped lines only re-lay out the rows near the edit;
+/// the result must still be what laying out the whole document gives.
+@Test func editsInsideLongWrappedLinesRenderLikeAFreshLayout() throws {
+    var rng = SplitMix(23)
+    let pieces = ["a", "bb", "word", "é", " ", " ", "longerword", "-", "x", "\t", "漢"]
+    func text(_ n: Int) -> String {
+        (0..<n).map { _ in
+            Int.random(in: 0..<400, using: &rng) == 0 ? "\n" : pieces.randomElement(using: &rng)!
+        }.joined()
+    }
+    for round in 0..<12 {
+        let editor = makeEditor(
+            text(Int.random(in: 500...1500, using: &rng)),
+            columns: Int.random(in: 14...50, using: &rng), rows: Int.random(in: 3...10, using: &rng))
+        editor.wrap = round % 3 == 2 ? .character : .word
+        editor.bufferScreens = Int.random(in: 0...2, using: &rng)
+        for step in 0..<120 {
+            let note = "round \(round) step \(step)"
+            switch Int.random(in: 0..<12, using: &rng) {
+            case 0:
+                try editor.goTo(offset: Int.random(in: 0...editor.document.count, using: &rng))
+                try editor.move(.left)
+            case 1...4: try editor.insert(text: text(Int.random(in: 1...3, using: &rng)))
+            case 5, 6: try editor.deleteBackward()
+            case 7, 8: try editor.deleteForward()
+            case 9: try editor.undo()
+            case 10: try editor.move([.left, .right, .up, .down, .wordLeft, .wordRight].randomElement(using: &rng)!)
+            default: try editor.scroll(rows: Int.random(in: -6...6, using: &rng))
+            }
+            try checkRender(editor, note)
+        }
+    }
+}
+
+// MARK: Long unwrapped lines
+
+/// With wrapping off, compares what the editor shows (long lines laid out by visible
+/// columns only) with every line laid out whole.
+func checkUnwrappedRender(_ editor: Editor, _ note: String) throws {
+    let frame = try editor.render()
+    var whole = editor.params
+    whole.longLineLimit = .max
+    let all = try TextLayout.rows(editor.document.snapshot(), whole, from: 0, startsLine: true, maxRows: .max)
+    guard let top = all.firstIndex(where: { $0.start == editor.topOffset }) else {
+        Issue.record("top offset \(editor.topOffset) is not a line start (\(note))")
+        return
+    }
+    let gutter = editor.gutterWidth
+    let scroll = editor.horizontalScroll
+    let visible = editor.textWidth
+    for r in 0..<frame.rows {
+        var expected = [Unicode.Scalar](repeating: " ", count: visible)
+        if top + r < all.count {
+            let cells = all[top + r].cells
+            for c in 0..<visible where c + scroll < cells.count {
+                var cell = cells[c + scroll]
+                if cell.isContinuation, c == 0 { cell = .blank }
+                if !cell.isContinuation, c == visible - 1, c + scroll + 1 < cells.count, cells[c + scroll + 1].isContinuation {
+                    cell = .blank
+                }
+                expected[c] = cell.scalar
+            }
+        }
+        let actual = (0..<visible).map { frame[gutter + $0, r].scalar }
+        #expect(actual == expected, "row \(r) scroll \(scroll) \(note)")
+    }
+    let cursorRow = all.lastIndex(where: { $0.start <= editor.cursor })!
+    if cursorRow >= top, cursorRow < top + frame.rows {
+        let column = all[cursorRow].column(of: editor.cursor) - scroll
+        if column >= 0, column <= visible {
+            #expect(frame.cursor?.row == cursorRow - top, "\(note)")
+            #expect(frame.cursor?.column == min(gutter + column, editor.width - 1), "\(note)")
+        } else {
+            #expect(frame.cursor == nil, "\(note)")
+        }
+    }
+}
+
+let longLinePieces = ["a", "bb", "word ", "é", "ő", "\t", "漢", "e\u{0301}", " ", "\u{01}", "0123456789", "-"]
+
+func longLineText(_ n: Int, newlineOneIn: Int, _ rng: inout SplitMix) -> String {
+    (0..<n).map { _ in
+        Int.random(in: 0..<newlineOneIn, using: &rng) == 0
+            ? ["\n", "\n", "\r\n"].randomElement(using: &rng)! : longLinePieces.randomElement(using: &rng)!
+    }.joined()
+}
+
+@Test func longUnwrappedLinesRenderLikeWholeLines() throws {
+    var rng = SplitMix(41)
+    let moves: [Editor.Movement] = [
+        .left, .right, .up, .down, .lineStart, .lineEnd, .pageUp, .pageDown, .documentStart, .documentEnd,
+        .wordLeft, .wordRight,
+    ]
+    for round in 0..<24 {
+        let editor = makeEditor(
+            longLineText(Int.random(in: 50...1200, using: &rng), newlineOneIn: [20, 60, 400, 100_000][round % 4], &rng),
+            columns: Int.random(in: 14...60, using: &rng), rows: Int.random(in: 2...10, using: &rng))
+        editor.wrap = .none
+        // Tiny limits so that ordinary test lines go through the long-line code,
+        // but with everything in reach, so that all columns are exact.
+        editor.longLineLimit = [8, 16, 64][round % 3]
+        editor.checkpointSpacing = [4, 16, 100][round % 3]
+        editor.bufferScreens = Int.random(in: 0...2, using: &rng)
+        for step in 0..<150 {
+            let note = "round \(round) step \(step)"
+            switch Int.random(in: 0..<22, using: &rng) {
+            case 0...7:
+                try editor.move(moves.randomElement(using: &rng)!, extend: Int.random(in: 0..<4, using: &rng) == 0)
+                #expect(try editor.render().cursor != nil, "\(note)")
+            case 8...10:
+                try editor.insert(text: longLineText(Int.random(in: 1...3, using: &rng), newlineOneIn: 30, &rng))
+                #expect(try editor.render().cursor != nil, "\(note)")
+            case 11: try editor.deleteBackward()
+            case 12: try editor.deleteForward()
+            case 13: try editor.undo()
+            case 14: try editor.redo()
+            case 15: try editor.scroll(rows: Int.random(in: -6...6, using: &rng))
+            case 16: editor.scroll(columns: Int.random(in: -30...60, using: &rng))
+            case 17:
+                editor.resize(columns: Int.random(in: 14...60, using: &rng), rows: Int.random(in: 2...10, using: &rng))
+            case 18:
+                while let job = editor.prefetchJob() { editor.apply(try job.run()) }
+            case 19:
+                try editor.goTo(offset: Int.random(in: 0...editor.document.count, using: &rng))
+                try editor.move(.left)
+            case 20:
+                // A click lands on the character under it, as in a line laid out whole.
+                _ = try editor.render()
+                var whole = editor.params
+                whole.longLineLimit = .max
+                let all = try TextLayout.rows(editor.document.snapshot(), whole, from: 0, startsLine: true, maxRows: .max)
+                let top = all.firstIndex(where: { $0.start == editor.topOffset })!
+                let row = Int.random(in: 0..<editor.height, using: &rng)
+                let column = Int.random(in: 0..<editor.width, using: &rng)
+                try editor.click(column: column, row: row)
+                let target = all[min(top + row, all.count - 1)]
+                #expect(
+                    editor.cursor == target.offset(atColumn: max(column - editor.gutterWidth + editor.horizontalScroll, 0)),
+                    "\(note)")
+            default:
+                // Down keeps the column, as in a line laid out whole.
+                try editor.move(.right)
+                var whole = editor.params
+                whole.longLineLimit = .max
+                let all = try TextLayout.rows(editor.document.snapshot(), whole, from: 0, startsLine: true, maxRows: .max)
+                let index = all.lastIndex(where: { $0.start <= editor.cursor })!
+                let column = all[index].column(of: editor.cursor)
+                try editor.move(.down)
+                #expect(editor.cursor == all[min(index + 1, all.count - 1)].offset(atColumn: column), "\(note)")
+            }
+            try checkUnwrappedRender(editor, note)
+        }
+    }
+}
+
+@Test func veryLongLinesAreUsableAtOnceAndBecomeExactInTheBackground() throws {
+    var rng = SplitMix(43)
+    let moves: [Editor.Movement] = [.left, .right, .up, .down, .lineStart, .lineEnd, .pageDown, .pageUp, .wordLeft, .wordRight]
+    for round in 0..<10 {
+        // Mostly one enormous line (by the tiny limits set below).
+        let editor = makeEditor(
+            longLineText(Int.random(in: 2000...6000, using: &rng), newlineOneIn: [100_000, 1500][round % 2], &rng),
+            columns: Int.random(in: 20...60, using: &rng), rows: Int.random(in: 3...8, using: &rng))
+        editor.wrap = .none
+        editor.longLineLimit = 32
+        editor.checkpointSpacing = 16
+        editor.columnReach = [40, 150, 600][round % 3]
+        editor.columnJobSlice = [64, 300][round % 2]
+        if round % 4 == 3 { editor.estimateReach = 2048 }
+        var sawEstimate = false
+        for step in 0..<120 {
+            let note = "round \(round) step \(step)"
+            switch Int.random(in: 0..<14, using: &rng) {
+            case 0...4:
+                try editor.move(moves.randomElement(using: &rng)!, extend: Int.random(in: 0..<5, using: &rng) == 0)
+            case 5, 6:
+                try editor.goTo(offset: Int.random(in: 0...editor.document.count, using: &rng))
+            case 7: try editor.goTo(fraction: Double.random(in: 0...1, using: &rng))
+            case 8: try editor.jump(byFraction: Double.random(in: -0.3...0.3, using: &rng))
+            case 9: try editor.insert(text: longLineText(Int.random(in: 1...3, using: &rng), newlineOneIn: 200, &rng))
+            case 10: try editor.deleteBackward()
+            case 11: try editor.undo()
+            case 12:
+                editor.scroll(columns: Int.random(in: -40...40, using: &rng))
+                try editor.move(.right)
+            default: try editor.move(.documentEnd)
+            }
+            // Usable immediately: the cursor is on screen, whatever is still estimated.
+            #expect(try editor.render().cursor != nil, "\(note)")
+            if editor.columnJob() != nil { sawEstimate = true }
+            // Let the background measuring finish: then everything is exact.
+            if Int.random(in: 0..<3, using: &rng) == 0 {
+                var rounds = 0
+                while true {
+                    _ = try editor.render()
+                    guard let job = editor.columnJob() else { break }
+                    editor.apply(try job.run())
+                    rounds += 1
+                    #expect(rounds < 10_000, "\(note)")
+                    if rounds >= 10_000 { break }
+                }
+                try checkUnwrappedRender(editor, note)
+            }
+        }
+        #expect(sawEstimate, "round \(round) never needed an estimate")
+    }
+}
+
+@Test func lineBoundsNotIndexedYetAreFilledInLater() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rawedit-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    // A short line, then one of 3 MB (longer than what is searched directly), then two short ones.
+    var bytes = Array("first\n".utf8)
+    let chunk = Array("0123456789 abcdefghij ".utf8)
+    while bytes.count < 3 << 20 { bytes.append(contentsOf: chunk) }
+    let longEnd = bytes.count
+    bytes.append(contentsOf: Array("\nnext line\nlast".utf8))
+    let path = dir.appendingPathComponent("big.txt").path
+    FileManager.default.createFile(atPath: path, contents: Data(bytes))
+
+    let document = try Document(path: path)
+    let editor = Editor(document: document, columns: 60, rows: 6)
+    editor.wrap = .none
+    // Nothing is indexed: neither end of the long line can be found from its middle.
+    try editor.goTo(offset: 2_000_000)
+    let before = try editor.render()
+    #expect(before.cursor != nil)
+    let shown = before.text(row: 0).dropFirst(editor.gutterWidth)
+    #expect(shown.contains("0123456789"))
+    try editor.move(.right)
+    try editor.insert(text: "!")
+    #expect(try editor.undo())
+    try editor.goTo(offset: 2_000_000)
+    let again = try editor.render()
+
+    try document.lineIndexer.run()
+    let after = try editor.render()
+    // The row is now the whole line, and the same text is still on screen.
+    #expect(editor.topOffset == 6)
+    #expect(after.cursor?.column == again.cursor?.column)
+    #expect(after.text(row: 0).dropFirst(editor.gutterWidth) == again.text(row: 0).dropFirst(editor.gutterWidth))
+    #expect(after.cursor != nil)
+    try editor.move(.lineEnd)
+    #expect(editor.cursor == longEnd)
+    try editor.move(.down)
+    try editor.move(.lineStart)
+    #expect(editor.cursor == longEnd + 1)
+    try editor.move(.up)
+    try editor.move(.up)
+    #expect(editor.cursor == 0)
 }
