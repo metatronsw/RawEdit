@@ -38,6 +38,8 @@ public final class Editor {
     public var showInvisibles = true
     /// The text view has a column of line numbers on its left.
     public var showLineNumbers = true
+	/// Rows past the end of the document are marked with a `~`.
+	public var showEndMarks = true
     /// Bytes per row in hex view; nil picks 16 or 8 depending on the width.
     public var hexBytesPerRowSetting: Int?
     /// How many screens of rows to keep laid out above and below the visible part.
@@ -109,6 +111,8 @@ public final class Editor {
     private var knownLineCount = 1
 
     private enum TypingKind { case insert, backspace, delete }
+	/// The last rows of the document, for the scroll bar; see `scrollExtent`.
+	private var tail: Tail?
     private var typingRun: (kind: TypingKind, at: Int, version: Int)?
 
     static let clipboardLimit = 256 << 20
@@ -198,7 +202,10 @@ public final class Editor {
         }
         if cacheVersion != document.version || cacheParams != current {
             cache.removeAll()
-            if cacheVersion != document.version { colours.removeAll() }
+            if cacheVersion != document.version {
+				colours.removeAll()
+				tail = nil
+			}
             // Column positions do not depend on the window width, only on how text is decoded.
             if cacheVersion != document.version || cacheParams?.encoding != current.encoding
                 || cacheParams?.tabWidth != current.tabWidth || cacheParams?.wrap != current.wrap
@@ -890,6 +897,8 @@ public final class Editor {
         invalidateCache(from: offset)
         invalidateMaps(from: offset, removed: removed, inserted: inserted)
         colours.edited(at: offset, removed: removed, inserted: inserted)
+		// The last rows stay what they are if the edit ended before them.
+		if let known = tail, !known.fits, let inserted, offset + inserted < document.count - known.full {} else { tail = nil }
         cacheVersion = document.version
         match = nil
         preferredColumn = nil
@@ -1074,12 +1083,11 @@ public final class Editor {
         sync()
         if mode == .hex {
             let b = hexBytesPerRow
-            let lastRow = document.count / b
-            topOffset = min(max(topOffset / b + delta, 0), lastRow) * b
+            topOffset = min(max(topOffset / b + delta, 0), lastHexTop) * b
             return
         }
         let index = try rowIndex(for: topOffset)
-        topOffset = cache[try rowIndex(index, offsetBy: delta)].start
+        topOffset = cache[try clampedTop(try rowIndex(index, offsetBy: delta))].start
         trimCache()
     }
 
@@ -1089,24 +1097,117 @@ public final class Editor {
 
     /// Jumps the view to a position given as a fraction of the document (scroll bar).
     public func scroll(toFraction fraction: Double) throws {
-        sync()
-        let offset = min(Int(Double(document.count) * min(max(fraction, 0), 1)), document.count)
-        if mode == .hex {
-            topOffset = offset / hexBytesPerRow * hexBytesPerRow
-        } else {
-            topOffset = cache[try rowIndex(for: offset)].start
-        }
+        try scroll(toOffset: Int(Double(document.count) * min(max(fraction, 0), 1)))
     }
 
-	/// Puts the start of a 1-based line on the first row of the view and leaves the
-	/// cursor where it is. False if that line is not known (yet).
+	/// Puts the row that holds this byte at the top of the view, as far as the end of
+	/// the document lets it.
+	public func scroll(toOffset offset: Int) throws {
+		sync()
+		let offset = min(max(offset, 0), document.count)
+		if mode == .hex {
+			topOffset = min(offset / hexBytesPerRow, lastHexTop) * hexBytesPerRow
+		} else {
+			topOffset = cache[try clampedTop(try rowIndex(for: offset))].start
+			trimCache()
+		}
+	}
+
+	// MARK: The end of the document
+
+	/// The last row of the document is never higher than the middle of the view, and a
+	/// document that fits into the view does not scroll at all.
+	private var lastHexTop: Int {
+		let last = document.count / hexBytesPerRow
+		return last < height ? 0 : last - height / 2
+	}
+
+	/// The same for the text view: `index` in the cache, or the furthest that is allowed.
+	/// Lays out what the view would show from there.
+	private func clampedTop(_ index: Int) throws -> Int {
+		while index + height > cache.count, let last = cache.last, !last.isLast {
+			try extendForward(index + height - cache.count)
+		}
+		guard index + height > cache.count else { return index }
+		// Rows are only added in front here.
+		let before = cache.count
+		_ = try rowIndex(before - 1, offsetBy: 1 - height)
+		if cache[0].start == 0, cache.count <= height { return 0 }
+		return min(index + cache.count - before, max(cache.count - 1 - height / 2, 0))
+	}
+
+	/// The last screen of the document, measured in bytes from its end.
+	private struct Tail {
+		var params: LayoutParams
+		var height: Int
+		/// From the first row of the last full screen.
+		var full: Int
+		/// From the row that is at the top when the view is scrolled as far as it goes.
+		var half: Int
+		/// The whole document is no more than a screen.
+		var fits: Bool
+	}
+
+	private func lastRows() throws -> Tail {
+		if let tail, tail.params == params, tail.height == height { return tail }
+		let snapshot = document.snapshot()
+		var rows: ArraySlice<Row>
+		if let last = cache.last, last.isLast {
+			_ = try rowIndex(cache.count - 1, offsetBy: 1 - height)
+			rows = cache[...]
+		} else {
+			let (from, startsLine) = try TextLayout.start(snapshot, params, before: document.count)
+			rows = try TextLayout.rows(
+				snapshot, params, from: from, startsLine: startsLine, maxRows: height, mustCover: document.count)[...]
+			while rows.count < height, let first = rows.first, first.start > 0 {
+				let more = try TextLayout.rowsBefore(
+					snapshot, params, rowStart: first.start, startsLine: first.startsLine)
+				if more.isEmpty { break }
+				rows = more + rows
+			}
+		}
+		let shown = Array(rows.suffix(height))
+		let result = Tail(
+			params: params, height: height, full: document.count - shown[0].start,
+			half: document.count - shown[max(shown.count - 1 - height / 2, 0)].start,
+			fits: rows.count <= height && shown[0].start == 0)
+		// Not kept while the line index has yet to tell where these lines begin.
+		if wrap != .none || shown[0].startsLine || shown[0].start == 0 { tail = result }
+		return result
+	}
+
+	/// How far the view scrolls, in bytes, and how much of the document a screen shows.
+	/// Past the last full screen it still tells what a full one would show, so a scroll
+	/// bar does not shrink there. Ask after `render`.
+	public struct ScrollExtent: Sendable, Equatable {
+		/// The largest `topOffset`; 0 if everything fits.
+		public var lastTop: Int
+		public var visible: Int
+	}
+
+	public func scrollExtent() throws -> ScrollExtent {
+		sync()
+		let count = document.count
+		if mode == .hex {
+			let top = lastHexTop * hexBytesPerRow
+			return ScrollExtent(lastTop: top, visible: top == 0 ? count : height * hexBytesPerRow)
+		}
+		let tail = try lastRows()
+		if tail.fits { return ScrollExtent(lastTop: 0, visible: count) }
+		return ScrollExtent(
+			lastTop: count - tail.half,
+			visible: topOffset >= count - tail.full ? tail.full : max(visibleEnd - topOffset, 1))
+	}
+
+	/// Puts the start of a 1-based line on the first row of the view (a line near the
+	/// end as far up as the view goes) and leaves the cursor where it is. False if that line is not known (yet).
 	public func scroll(toLine line: Int) throws -> Bool {
 		sync()
 		guard let offset = try document.offset(ofLine: line - 1) else { return false }
 		if mode == .hex {
-			topOffset = offset / hexBytesPerRow * hexBytesPerRow
+			topOffset = min(offset / hexBytesPerRow, lastHexTop) * hexBytesPerRow
 		} else {
-			topOffset = cache[try rowIndex(for: offset)].start
+			topOffset = cache[try clampedTop(try rowIndex(for: offset))].start
 			trimCache()
 		}
 		return true
@@ -1763,12 +1864,28 @@ public final class Editor {
 		return stride(from: 0, to: digits.count, by: 2).map { digits[$0]! << 4 | digits[$0 + 1]! }
 	}
 
+	/// How what is typed into a search is read. Regular expressions are to be the second one.
+	public enum SearchSyntax: Sendable, CaseIterable {
+		case plain
+	}
+
+	/// What to search for when `text` is typed (in the hex column of the hex view: hex
+	/// digits). Nil if there is nothing to search for; throws if the syntax does not
+	/// allow it, with an error to show to the user.
+	public func searchPattern(
+		for text: String, syntax: SearchSyntax = .plain, ignoresCase: Bool = false
+	) throws -> SearchPattern? {
+		switch syntax {
+		case .plain:
+			if ignoresCase, let folded = foldedPattern(from: text) { return .folded(folded) }
+			return pattern(from: text).map { .exact($0) }
+		}
+	}
+
     /// A search that can run on any thread. Wraps around the ends of the document.
     public struct SearchJob: Sendable {
         let snapshot: DocumentSnapshot
-        public let pattern: [UInt8]
-		/// Searched for instead of `pattern` if there is one.
-		let folded: FoldedPattern?
+        public let pattern: SearchPattern
         let origin: Int
         let backward: Bool
         let wraps: Bool
@@ -1777,19 +1894,7 @@ public final class Editor {
 
         public func run(isCancelled: () -> Bool = { false }) throws -> Range<Int>? {
             let count = snapshot.count
-            let overlap = pattern.count - 1
-			if let folded {
-				if backward {
-					if let found = try snapshot.lastRange(
-						of: folded, in: 0..<min(count, origin + overlap), isCancelled: isCancelled) { return found }
-					if isCancelled() || !wraps { return nil }
-					return try snapshot.lastRange(of: folded, in: min(origin, count)..<count, isCancelled: isCancelled)
-				}
-				if let found = try snapshot.firstRange(
-					of: folded, in: min(origin, count)..<count, isCancelled: isCancelled) { return found }
-				if isCancelled() || !wraps { return nil }
-				return try snapshot.firstRange(of: folded, in: 0..<min(count, origin + overlap), isCancelled: isCancelled)
-			}
+            let overlap = pattern.longestMatch - 1
             if backward {
                 if let found = try snapshot.lastRange(of: pattern, in: 0..<min(count, origin + overlap), isCancelled: isCancelled) {
                     return found
@@ -1806,9 +1911,8 @@ public final class Editor {
     }
 
     /// Search from the cursor. With `wraps` it continues from the other end of the document.
-	/// `folded` (see `foldedPattern`) is the same text for a search that ignores case.
 	public func searchJob(
-		pattern: [UInt8], folded: FoldedPattern? = nil, backward: Bool = false, wraps: Bool = true
+		pattern: SearchPattern, backward: Bool = false, wraps: Bool = true
 	) -> SearchJob {
         sync()
         let origin: Int
@@ -1820,7 +1924,7 @@ public final class Editor {
             origin = selection?.lowerBound ?? cursor
         }
         return SearchJob(
-			snapshot: document.snapshot(), pattern: pattern, folded: folded, origin: origin, backward: backward, wraps: wraps,
+			snapshot: document.snapshot(), pattern: pattern, origin: origin, backward: backward, wraps: wraps,
 			version: document.snapshotVersion)
     }
 
@@ -1842,7 +1946,7 @@ public final class Editor {
     /// Convenience for small documents and tests: searches on the calling thread.
     @discardableResult
     public func find(_ pattern: [UInt8], backward: Bool = false) throws -> Bool {
-        let job = searchJob(pattern: pattern, backward: backward)
+        let job = searchJob(pattern: .exact(pattern), backward: backward)
         guard let found = try job.run() else { return false }
         return try show(match: found, version: job.version)
     }
@@ -1850,18 +1954,16 @@ public final class Editor {
     /// Collects every (non-overlapping) occurrence; for "replace all".
     public struct FindAllJob: Sendable {
         let snapshot: DocumentSnapshot
-        public let pattern: [UInt8]
-		let folded: FoldedPattern?
+        public let pattern: SearchPattern
         public let version: Int
 
         public func run(limit: Int = 20_000_000, isCancelled: () -> Bool = { false }) throws -> [Range<Int>] {
-			if let folded { return try snapshot.ranges(of: folded, limit: limit, isCancelled: isCancelled) }
 			return try snapshot.ranges(of: pattern, limit: limit, isCancelled: isCancelled)
         }
     }
 
-	public func findAllJob(pattern: [UInt8], folded: FoldedPattern? = nil) -> FindAllJob {
-		FindAllJob(snapshot: document.snapshot(), pattern: pattern, folded: folded, version: document.snapshotVersion)
+	public func findAllJob(pattern: SearchPattern) -> FindAllJob {
+		FindAllJob(snapshot: document.snapshot(), pattern: pattern, version: document.snapshotVersion)
     }
 
     /// Replaces the current selection (normally the search hit) and leaves the cursor after it.
@@ -2120,12 +2222,9 @@ public final class Editor {
         let visible = textWidth
         if wrap != .none, wrapColumn == nil { horizontalScroll = 0 }
         let scroll = horizontalScroll
-        let top = try rowIndex(for: topOffset)
-        topOffset = cache[top].start
         // Only what is shown; rows beyond the screen are prepared by the background prefetch.
-        while top + height > cache.count, let last = cache.last, !last.isLast {
-            try extendForward(top + height - cache.count)
-        }
+        let top = try clampedTop(try rowIndex(for: topOffset))
+        topOffset = cache[top].start
         let shown = cache[top..<min(top + height, cache.count)]
         visibleEnd = cache[min(top + height, cache.count) - 1].end
         let selected = selection
@@ -2145,7 +2244,7 @@ public final class Editor {
         for r in 0..<height {
             let index = top + r
             guard index < cache.count else {
-                put(Cell("~", [.gutter, .dim]), 0, r, &frame)
+                if showEndMarks { put(Cell("~", [.gutter, .dim]), 0, r, &frame) }
                 continue
             }
             let row = cache[index]
@@ -2245,7 +2344,7 @@ public final class Editor {
     private func renderHex(_ frame: inout Frame) throws {
         let b = hexBytesPerRow
         let count = document.count
-        topOffset = topOffset / b * b
+        topOffset = min(topOffset / b, lastHexTop) * b
         let bytes = try document.bytes(in: min(topOffset, count)..<min(count, topOffset + b * height))
         visibleEnd = min(count, topOffset + b * height)
         let selected = selection
@@ -2291,7 +2390,7 @@ public final class Editor {
         for r in 0..<height {
             let rowStart = topOffset + r * b
             guard rowStart <= count else {
-                put(Cell("~", [.gutter, .dim]), 0, r, &frame)
+                if showEndMarks { put(Cell("~", [.gutter, .dim]), 0, r, &frame) }
                 continue
             }
             var value = rowStart

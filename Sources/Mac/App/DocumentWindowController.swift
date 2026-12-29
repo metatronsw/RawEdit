@@ -22,11 +22,16 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
     var onOpenFiles: (([String]) -> Void)?
     /// Line numbers are switched for every window at once.
     var onToggleLineNumbers: (() -> Void)?
+	/// So are the tildes past the end.
+	var onToggleEndMarks: (() -> Void)?
     /// The memory options of this window's document were changed (they are the app's).
     var onMemoryChanged: ((DocumentWindowController) -> Void)?
     var onShowHelp: (() -> Void)?
 
     private var editor: Editor { session.editor }
+
+	private(set) lazy var findPanel = FindPanel(session: session, parent: window) { [weak self] in self?.refresh() }
+	private var hasFindPanel = false
 
     init(session: Session, fontSize: CGFloat) {
         self.session = session
@@ -92,6 +97,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		window.subtitle = session.document.path.map { ($0 as NSString).deletingLastPathComponent } ?? ""
 		window.representedURL = session.document.path.map { URL(fileURLWithPath: $0) }
 		window.isDocumentEdited = status.isModified
+		if hasFindPanel { findPanel.update() }
 
 		if session.isFinished {
 			close()
@@ -113,13 +119,29 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 
 	func perform(_ command: Command) { panel.perform(command) }
 
-	/// Line numbers are the app's choice, for every window at once.
+	/// Finding and replacing have a window of their own here, and some settings are the
+	/// app's choice, for every window at once.
 	func editorPanel(_ panel: EditorPanel, handles command: Command) -> Bool {
-		guard case .toggleLineNumbers = command, case .none = session.interaction, let onToggleLineNumbers else {
-			return false
+		guard case .none = session.interaction else { return false }
+		switch command {
+		case .find: showFindPanel(.find)
+		case .replace: showFindPanel(.replace)
+		case .findNext where hasFindPanel && findPanel.isVisible: findPanel.find(backward: false)
+		case .findPrevious where hasFindPanel && findPanel.isVisible: findPanel.find(backward: true)
+		case .toggleLineNumbers:
+			guard let onToggleLineNumbers else { return false }
+			onToggleLineNumbers()
+		case .toggleEndMarks:
+			guard let onToggleEndMarks else { return false }
+			onToggleEndMarks()
+		default: return false
 		}
-		onToggleLineNumbers()
 		return true
+	}
+
+	private func showFindPanel(_ kind: FindPanel.Kind) {
+		hasFindPanel = true
+		findPanel.show(kind)
 	}
 
     /// The memory options as they were last seen: a change (a menu item, or the
@@ -284,6 +306,14 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
         session.message = "Line numbers: " + (shown ? "on" : "off")
         refresh()
     }
+	@objc func toggleEndMarks(_ sender: Any?) { perform(.toggleEndMarks) }
+
+	func setEndMarks(_ shown: Bool) {
+		guard editor.showEndMarks != shown else { return }
+		editor.showEndMarks = shown
+		session.message = "Tildes past the end: " + (shown ? "on" : "off")
+		refresh()
+	}
     @objc func chooseWrap(_ sender: NSMenuItem) { perform(.setWrap(WrapMode.allCases[sender.tag])) }
     @objc func chooseEncoding(_ sender: NSMenuItem) { perform(.setEncoding(TextEncoding.allCases[sender.tag])) }
 
@@ -307,6 +337,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
         case #selector(switchHexColumn(_:)): return editor.mode == .hex
         case #selector(toggleInvisibles(_:)): item.state = editor.showInvisibles ? .on : .off
         case #selector(toggleLineNumbers(_:)): item.state = editor.showLineNumbers ? .on : .off
+		case #selector(toggleEndMarks(_:)): item.state = editor.showEndMarks ? .on : .off
         case #selector(chooseWrap(_:)): item.state = WrapMode.allCases[item.tag] == editor.wrap ? .on : .off
         case #selector(chooseEncoding(_:)):
             item.state = TextEncoding.allCases[item.tag] == editor.encoding ? .on : .off
@@ -358,6 +389,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
     private func close() {
         guard !isClosed else { return }
         isClosed = true
+		if hasFindPanel { findPanel.close() }
 		panel.stop()
         window.delegate = nil
         window.close()

@@ -269,7 +269,7 @@ import Testing
 
 @Test func draggingAfterALineThatIsNotIndexed() throws {
 	let dir = TempDir()
-	let path = try dir.file("long", "one two\n" + String(repeating: "x", count: 3 << 20))
+	let path = dir.file("long", "one two\n" + String(repeating: "x", count: 3 << 20))
 	let editor = Editor(document: try Document(path: path, options: .init(memory: .never)), columns: 60, rows: 10)
 	let gutter = editor.gutterWidth
 	try editor.select(.word, column: gutter, row: 0)

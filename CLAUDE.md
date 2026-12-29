@@ -171,6 +171,9 @@ Rétegek, lefelé függnek:
 ### RawEditMac
 - `DocumentWindowController.swift`: ablakonként egy `EditorPanel` és állapotsor;
   kérdések lapként (`NSAlert`, `NSSavePanel`), menüparancsok, bezárás.
+- `FindPanel.swift`: a keresés és a csere saját kis ablaka (nem lap, logó nélkül), a
+  dokumentum fölött marad; a `Session` program felőli hívásait használja (`find`,
+  `replaceFound`, `replaceAll`, `count`), nem a kérdéseit. A terminál a kérdéseknél maradt.
 - `StatusBarView.swift`: lábléc; a kattintható részek (`HoverButton`) egér alatt
   kiemelődnek, a mutató kézzé válik.
 - `AppDelegate.swift`: menük, megnyitás, kilépés, súgó.
@@ -187,6 +190,13 @@ Rétegek, lefelé függnek:
 - **Kis- és nagybetűtől független keresés** (`FoldedPattern`, `Session.ignoresCase`,
   `--ignore-case`): külön keresőciklus, a pontos keresésé változatlan. Csak azok a betűk
   párosulnak, amelyek két alakja ugyanannyi bájt az adott kódolásban.
+- **Minta** (`SearchPattern`: `.exact`, `.folded`): minden keresés, csere és számlálás ezen
+  megy át. **A regex ide jön** új esetként, a szövegből mintát az `Editor.searchPattern`
+  készít (`SearchSyntax`, hibát dobhat, a felület kiírja), a `Session.searchSyntax` állítja.
+  Hiányzik még hozzá: a motor, a találatonként eltérő csereszöveg (`$1`), jelölőnégyzet a
+  panelen, `--kapcsoló`.
+- **Számlálás**: `Session.count` háttérszálon, a kereséstől függetlenül; kérés nélkül csak a
+  `memoryLimit` méretéig (`countsUnasked`).
 - **Be- és kihúzás** (`Indenting.swift`): az érintett sorok egyetlen cserével, egy
   visszavonási lépésben; 16 MB (`indentLimit`) kijelölés fölött nem fut. A terminálban
   behúzásra nincs billentyű (a Shift-Tab kihúz), és dupla kattintás sincs.
@@ -237,6 +247,14 @@ Rétegek, lefelé függnek:
   Terminál: Ctrl-T. Mac: ⇧⌘L vagy Ctrl-T, **minden ablakra egyszerre** hat, és a
   beállítás megmarad (`UserDefaults`, „LineNumbers"). A terminál nem jegyzi meg,
   mert nincs beállításfájlja; ott a kapcsoló adja az induló állapotot.
+- **A görgetés vége** (2026-12-29): az utolsó sor legfeljebb a nézet közepéig jön fel, ami
+  egészben elfér, az nem görgethető (`Editor.clampedTop`, `lastHexTop`); a `render` is
+  betartatja, így átméretezés és törlés után is igaz, a terminálban is. A görgetősáv az
+  `Editor.scrollExtent()`-ből él: a vége után is egy teli képernyőnyit mutat, ezért nem
+  zsugorodik; az utolsó sorok mérete megjegyzett (`Tail`), és a korábbi helyen történt
+  szerkesztést túléli.
+- **A `~` jelek** (`Editor.showEndMarks`, `.toggleEndMarks`, `--no-tildes`): mint a
+  sorszámozás, a Macen minden ablakra egyszerre, megjegyezve („EndMarks").
 - **Ctrl-H** vált szöveg és hex között (F4 is). Ha a terminál Backspace-e maga
   Ctrl-H-t küld (`VERASE`), ott az a bájt törlés marad.
 
@@ -448,7 +466,7 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 146 teszt (Swift Testing) hét tesztcélban (2026-12-29, macOS). Az
+- `make test`: 154 teszt (Swift Testing) hét tesztcélban (2026-12-29, macOS). Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az

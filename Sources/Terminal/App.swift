@@ -427,6 +427,7 @@ final class App {
         "  Ctrl-F  find                      Ctrl-N / F3  next     Ctrl-P / Shift-F3  previous",
         "  Ctrl-R  find and replace          Ctrl-G  go to line / offset / percent",
         "  Ctrl-B  go to byte (decimal or hex)         Start with --ignore-case to find a in A too",
+		"  Start with --no-tildes to leave out the ~ past the end of the file",
         "  Ctrl-H / F4  text <-> hex view    Tab (hex view)  switch between hex and text column",
         "  Ctrl-K  hex view: line feed, carriage return, tab and other control characters as signs / dots",
         "  Insert / Ctrl-O  insert <-> overwrite       Ctrl-T  line numbers on / off",

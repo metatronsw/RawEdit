@@ -117,6 +117,8 @@
 	"setting.dotsShown": "Hex view: control characters shown as dots",
 	"setting.lineNumbersOn": "Line numbers: on",
 	"setting.lineNumbersOff": "Line numbers: off",
+	"setting.endMarksOn": "Tildes past the end: on",
+	"setting.endMarksOff": "Tildes past the end: off",
 	"setting.ignoreCaseOn": "Finding ignores upper and lower case",
 	"setting.ignoreCaseOff": "Finding tells upper from lower case",
 	"setting.coloursOn": "Syntax colours: on",

@@ -259,7 +259,7 @@ func checkRender(_ editor: Editor, _ note: String) throws {
     try editor.replaceSelection(with: Array("X".utf8))
     #expect(try screen(editor).contains(" 150 line 150 X bar foo"))
 
-    let job = editor.findAllJob(pattern: foo)
+    let job = editor.findAllJob(pattern: .exact(foo))
     let matches = try job.run()
     #expect(matches.count == 399)
     #expect(try editor.replaceAll(matches, with: Array("quux".utf8), version: job.version))
@@ -268,7 +268,7 @@ func checkRender(_ editor: Editor, _ note: String) throws {
     // A stale result is refused.
     #expect(try !editor.replaceAll(matches, with: [], version: job.version))
     try editor.undo()
-    #expect(try editor.findAllJob(pattern: foo).run().count == 399)
+    #expect(try editor.findAllJob(pattern: .exact(foo)).run().count == 399)
 }
 
 @Test func encodingsDecodeAndEncode() throws {
@@ -641,7 +641,8 @@ func longLineText(_ n: Int, newlineOneIn: Int, _ rng: inout SplitMix) -> String 
     FileManager.default.createFile(atPath: path, contents: Data(bytes))
 
     let document = try Document(path: path, options: .init(memory: .never))
-    let editor = Editor(document: document, columns: 60, rows: 6)
+    // Fewer rows than lines: a document that fits into the view does not scroll.
+    let editor = Editor(document: document, columns: 60, rows: 3)
     editor.wrap = .none
     // Nothing is indexed: neither end of the long line can be found from its middle.
     try editor.goTo(offset: 2_000_000)

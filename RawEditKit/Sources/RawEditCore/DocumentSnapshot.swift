@@ -130,7 +130,7 @@ public struct DocumentSnapshot: Sendable {
 
     /// Scans `range` once and reports non-overlapping occurrences of `pattern` in order.
     /// `body` returns false to stop. Reads block by block; `isCancelled` is polled between blocks.
-    private func forEachMatch(
+    func forEachMatch(
         of pattern: [UInt8], in range: Range<Int>, blockSize: Int,
         isCancelled: () -> Bool, _ body: (Range<Int>) -> Bool
     ) throws {

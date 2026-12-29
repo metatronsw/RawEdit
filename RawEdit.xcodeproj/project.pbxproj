@@ -22,6 +22,7 @@
 
 /* Begin PBXBuildFile section */
 		5EED17000000000000000008 /* StatusBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000007 /* StatusBarView.swift */; };
+		5EED17000000000000000202 /* FindPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000201 /* FindPanel.swift */; };
 		5EED1700000000000000000B /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED1700000000000000000A /* AppDelegate.swift */; };
 		5EED1700000000000000000D /* DocumentWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED1700000000000000000C /* DocumentWindowController.swift */; };
 		5EED17000000000000000011 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000010 /* main.swift */; };
@@ -41,6 +42,7 @@
 
 /* Begin PBXFileReference section */
 		5EED17000000000000000007 /* StatusBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StatusBarView.swift; path = Sources/Mac/App/StatusBarView.swift; sourceTree = SOURCE_ROOT; };
+		5EED17000000000000000201 /* FindPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FindPanel.swift; path = Sources/Mac/App/FindPanel.swift; sourceTree = SOURCE_ROOT; };
 		5EED1700000000000000000A /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = Sources/Mac/App/AppDelegate.swift; sourceTree = SOURCE_ROOT; };
 		5EED1700000000000000000C /* DocumentWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DocumentWindowController.swift; path = Sources/Mac/App/DocumentWindowController.swift; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000010 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = main.swift; path = Sources/Mac/App/main.swift; sourceTree = SOURCE_ROOT; };
@@ -97,6 +99,7 @@
 				5EED1700000000000000000A /* AppDelegate.swift */,
 				5EED1700000000000000000C /* DocumentWindowController.swift */,
 				5EED17000000000000000007 /* StatusBarView.swift */,
+				5EED17000000000000000201 /* FindPanel.swift */,
 			);
 			name = "App – windows, menus, start";
 			sourceTree = "<group>";
@@ -290,6 +293,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				5EED17000000000000000008 /* StatusBarView.swift in Sources */,
+				5EED17000000000000000202 /* FindPanel.swift in Sources */,
 				5EED1700000000000000000B /* AppDelegate.swift in Sources */,
 				5EED1700000000000000000D /* DocumentWindowController.swift in Sources */,
 				5EED17000000000000000011 /* main.swift in Sources */,

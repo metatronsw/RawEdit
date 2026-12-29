@@ -298,23 +298,15 @@ func questionsAreAskedInSheets() async throws {
     key("\u{F728}", code: 117, .function)  // forward delete
     #expect(documentText(controller) == "alpha beta alpha gamma alpha\n")
 
-    controller.findText(nil)
-    try await pause()
-    try await answer("beta", picture: "7-find-sheet")
-    #expect(controller.session.editor.selection == 6..<10)
-    #expect(window.attachedSheet == nil)
-
-    // Replace: first hit yes, then all the rest.
-    controller.perform(.move(.documentStart))
-    controller.replaceText(nil)
-    try await pause()
-    try await answer("alpha")
-    try await answer("A")
-    try await press("Yes", picture: "8-replace-sheet")
-    #expect(documentText(controller) == "A beta alpha gamma alpha\n")
-    try await press("All in file")
-    #expect(documentText(controller) == "A beta A gamma A\n")
-    #expect(window.attachedSheet == nil)
+	// Finding has a panel of its own, not a sheet: OK finds and closes.
+	controller.findText(nil)
+	try await pause()
+	#expect(window.attachedSheet == nil && controller.findPanel.isVisible)
+	controller.findPanel.findField.stringValue = "beta"
+	controller.findPanel.update()
+	try #require(findButton("OK", in: controller.findPanel.window.contentView)).performClick(nil)
+	try await pause()
+	#expect(controller.session.editor.selection == 6..<10 && !controller.findPanel.isVisible)
 
     controller.goToAnything(nil)
     try await pause()
@@ -471,4 +463,110 @@ func questionsAreAskedInSheets() async throws {
     #expect(colour(before) != colour(lit))
     button.mouseExited(with: mouse(.mouseExited))
     #expect(!button.isHovering)
+}
+
+/// Works on the panel without showing its document's window.
+@MainActor
+@Test func findAndReplacePanels() async throws {
+	let controller = try makeWindow("alpha beta alpha gamma ALPHA\n")
+	let panel = controller.findPanel
+	panel.window.appearance = NSAppearance(named: .aqua)
+	let session = controller.session
+	func press(_ title: String) async throws {
+		try #require(findButton(title, in: panel.window.contentView), "no button \(title)").performClick(nil)
+		try await settle()
+	}
+	/// The panel is not waiting for a search or a count any more.
+	func settle() async throws {
+		for _ in 0..<50 {
+			try await pause(200)
+			if !panel.isWaiting { return }
+		}
+	}
+	func type(_ text: String) async throws {
+		panel.findField.stringValue = text
+		panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+		try await settle()
+	}
+
+	controller.findText(nil)
+	#expect(panel.isVisible && panel.kind == .find)
+	#expect(findButton("Replace", in: panel.window.contentView) == nil)
+	try await type("alpha")
+	#expect(panel.info.stringValue == "2 matches" && panel.countButton.isHidden, "counted by itself")
+	_ = snapshot(panel.window.contentView!, "12-find-panel")
+	try await press("Next")
+	#expect(session.editor.selection == 0..<5 && panel.isVisible)
+	try await press("Next")
+	#expect(session.editor.selection == 11..<16)
+	controller.findNext(nil)
+	try await settle()
+	#expect(session.editor.selection == 0..<5, "around the end, from the menu")
+	try await press("Prev")
+	#expect(session.editor.selection == 11..<16)
+	// OK keeps the hit that is there.
+	try await press("OK")
+	#expect(session.editor.selection == 11..<16 && !panel.isVisible)
+
+	controller.replaceText(nil)
+	#expect(panel.isVisible && panel.kind == .replace && panel.findField.stringValue == "alpha")
+	#expect(findButton("OK", in: panel.window.contentView) == nil)
+	let replace = try #require(findButton("Replace", in: panel.window.contentView))
+	#expect(!replace.isEnabled, "nothing found yet")
+	panel.replaceField.stringValue = "A"
+	try await press("Prev")
+	#expect(session.editor.selection == 0..<5 && replace.isEnabled)
+	_ = snapshot(panel.window.contentView!, "13-replace-panel")
+	try await press("Replace")
+	#expect(documentText(controller) == "A beta alpha gamma ALPHA\n" && !panel.isVisible)
+
+	controller.replaceText(nil)
+	panel.ignoreCase.performClick(nil)
+	try await settle()
+	#expect(session.ignoresCase && panel.info.stringValue == "2 matches")
+	try await press("Replace All")
+	#expect(documentText(controller) == "A beta A gamma A\n" && panel.isVisible)
+	#expect(panel.info.stringValue == "2 replaced · 0 matches")
+	controller.undo(nil)
+	try await settle()
+	#expect(documentText(controller) == "A beta alpha gamma ALPHA\n", "one step")
+	#expect(panel.info.stringValue.hasSuffix("2 matches"), "counted again")
+	try await type("nowhere")
+	try await press("Next")
+	#expect(panel.info.stringValue == "Not found · 0 matches")
+
+	// Bigger than what is read into memory: only when asked.
+	session.document.setMemory(.automatic, limit: 10)
+	try await type("alpha")
+	#expect(panel.info.stringValue.isEmpty && !panel.countButton.isHidden)
+	_ = snapshot(panel.window.contentView!, "14-count-button")
+	try await press("Count")
+	#expect(panel.info.stringValue == "2 matches")
+
+	try await press("Cancel")
+	#expect(!panel.isVisible)
+}
+
+@MainActor
+@Test func theScrollBarStopsWithTheLastLineInTheMiddle() throws {
+	let controller = try makeWindow((1...300).map { "line \($0)" }.joined(separator: "\n"))
+	func scroller(in view: NSView) -> NSScroller? {
+		(view as? NSScroller) ?? view.subviews.lazy.compactMap { scroller(in: $0) }.first
+	}
+	let bar = try #require(scroller(in: controller.window.contentView!))
+	let knob = bar.knobProportion
+	controller.perform(.scrollRows(10_000))
+	let rows = controller.gridView.gridSize.rows
+	#expect(controller.session.editor.topLine == 300 - rows / 2)
+	#expect(bar.doubleValue == 1 && abs(bar.knobProportion - knob) < 0.02)
+	_ = snapshot(controller.window.contentView!, "15-end")
+
+	// The tildes are the app's choice for every window.
+	var asked = 0
+	controller.onToggleEndMarks = { asked += 1 }
+	controller.toggleEndMarks(nil)
+	#expect(asked == 1 && controller.session.editor.showEndMarks)
+	controller.setEndMarks(false)
+	#expect(!controller.session.editor.showEndMarks)
+	_ = snapshot(controller.window.contentView!, "16-end-without-tildes")
 }

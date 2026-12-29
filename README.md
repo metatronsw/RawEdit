@@ -88,6 +88,7 @@ rawedit [options] FILE [+LINE]
   --wrap-column N     wrap at a fixed column instead of the window width
   --hide-invisibles   hex view: control characters as dots instead of signs
   --no-line-numbers   text view without the column of line numbers
+  --no-tildes         no ~ in front of the empty rows past the end
   --buffer N          screens of text kept ready before and after the view (default 3)
   --ignore-case       find text in upper or lower case alike
   --no-color          no syntax colours (see below)
@@ -149,11 +150,11 @@ Markdown are coloured in files up to 256 KB.
 
 `RawEdit.app` shows the same document, text and hex views as the terminal
 version, in a window per file, with the usual Mac menus and keys: ⌘O, ⌘S, ⌘Z,
-⌘F and ⌘G to find, ⌥⌘F to replace, ⌘] and ⌘[ to indent and outdent lines,
+⌘F and ⌘G to find, ⌘R to replace, ⌘] and ⌘[ to indent and outdent lines,
 ⌘L to go to a line, offset or percentage,
 ⇧⌘H (or F4) for the hex view, ⇧⌘L for line numbers (for every window, and
 remembered). Everything a command-line option sets is in the **Options** menu
-(hex view, line numbers, wrap mode and column, encoding, file lock, safe save,
+(hex view, line numbers, tildes past the end, wrap mode and column, encoding, file lock, safe save,
 the screens kept ready, which files are read into memory, syntax colours; the
 memory choices count from the next file that is opened or reloaded), text size is in the View menu, and **Help > RawEdit Keys** lists everything. The keys of the terminal
 version (Ctrl-S, Ctrl-F, Ctrl-G, Ctrl-H and the rest of the table above) work in
@@ -164,6 +165,13 @@ above:
 ```sh
 RawEdit.app/Contents/MacOS/RawEdit --hex FILE +120
 ```
+
+Finding and replacing have a small window that stays open while **Next** and
+**Prev** go from hit to hit. It counts the matches in the background: by itself in
+files up to the size that is read into memory (10 MB, see `--memory-limit`), with
+the **Count** button in bigger ones. **OK** finds and closes the window, **Replace**
+changes the selected hit and closes it, **Replace All** changes every one in a
+single undo step.
 
 Drawing goes through a small protocol (`FrameRenderer`), so the Core Text
 renderer can be exchanged for another one without touching the rest of the app.

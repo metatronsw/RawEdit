@@ -23,6 +23,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+	private static let endMarksKey = "EndMarks"
+	/// The tildes past the end of a document: remembered in the same way.
+	private var endMarks = true {
+		didSet {
+			for controller in controllers { controller.setEndMarks(endMarks) }
+		}
+	}
+
+	private func toggleEndMarks() {
+		endMarks.toggle()
+		UserDefaults.standard.set(endMarks, forKey: AppDelegate.endMarksKey)
+	}
+
     /// The memory options are one choice for every window and for files opened later.
     private func memoryChanged(in changed: DocumentWindowController) {
         let chosen = changed.session.document.options
@@ -61,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let remembered = UserDefaults.standard.object(forKey: AppDelegate.lineNumbersKey) as? Bool ?? true
         lineNumbers = remembered && options.lineNumbers
+		endMarks = options.tildes && UserDefaults.standard.object(forKey: AppDelegate.endMarksKey) as? Bool ?? true
         NSApp.mainMenu = makeMenus()
     }
 
@@ -108,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         var settings = options
         settings.lineNumbers = lineNumbers
+		settings.tildes = endMarks
         // The line given when starting is for the files given with it.
         if hasLaunched { settings.startLine = nil }
         do {
@@ -137,6 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         controller.onShowHelp = { [weak self] in self?.showKeys(nil) }
         controller.onToggleLineNumbers = { [weak self] in self?.toggleLineNumbers() }
+		controller.onToggleEndMarks = { [weak self] in self?.toggleEndMarks() }
         controller.onMemoryChanged = { [weak self] changed in self?.memoryChanged(in: changed) }
         let window = controller.window
         window.setFrameAutosaveName("Document")
@@ -153,6 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func newDocument(_ sender: Any?) {
         var settings = options
         settings.lineNumbers = lineNumbers
+		settings.tildes = endMarks
         settings.startLine = nil
         if hasLaunched { settings.startHex = false }
         if let session = try? settings.makeSession(path: nil) { add(session) }
@@ -213,8 +230,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           ⌘]  indent lines     ⌘[ / ⇧Tab  outdent lines     Double click  a word     Triple click  a line
 
         Finding
-          ⌘F  find         ⌥⌘F  find and replace         ⌘G / F3  next        ⇧⌘G / ⇧F3  previous
-          Esc stops a search that is running. Options > Ignore Case When Finding: a finds A too.
+          ⌘F  find         ⌘R  replace         ⌘G / F3  next        ⇧⌘G / ⇧F3  previous
+          The panel stays open for Next and Prev; OK finds and closes it, Replace changes the hit that is
+          selected and closes it. Matches are counted at once in files up to the size that is read into
+          memory (Options), in bigger ones with the Count button. Esc stops a search that is running.
 
         Moving
           ⌥← ⌥→  by word            ⌘← ⌘→ (Home, End)  start / end of line
@@ -233,7 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         Options
           Everything a command-line option of the terminal version sets is in the Options
-          menu: hex view, control characters, line numbers, wrap mode and column, encoding,
+          menu: hex view, control characters, line numbers, tildes past the end, wrap mode and column, encoding,
           locking the file, safe save (saves that have to move data write a new copy
           instead of shifting it inside the file), the screens of text kept ready,
           which files are read into memory, finding in any case, and syntax colours.
@@ -341,7 +360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 		add(edit, "Select Line", #selector(Window.selectLine(_:)))
         edit.addItem(.separator())
         add(edit, "Find…", #selector(Window.findText(_:)), "f")
-        add(edit, "Find and Replace…", #selector(Window.replaceText(_:)), "f", [.command, .option])
+        add(edit, "Replace…", #selector(Window.replaceText(_:)), "r")
         add(edit, "Find Next", #selector(Window.findNext(_:)), "g")
         add(edit, "Find Previous", #selector(Window.findPrevious(_:)), "g", [.command, .shift])
         edit.addItem(.separator())
@@ -358,6 +377,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             add(options, "Control Characters as Signs", #selector(Window.toggleInvisibles(_:)), "k", [.command, .shift]),
             "--hide-invisibles")
         option(add(options, "Line Numbers", #selector(Window.toggleLineNumbers(_:)), "l", [.command, .shift]), "--no-line-numbers")
+		option(add(options, "Tildes Past the End", #selector(Window.toggleEndMarks(_:))), "--no-tildes")
         options.addItem(.separator())
         let wrap = NSMenu(title: "Wrap")
         let wrapItem = add(options, "Wrap", nil)

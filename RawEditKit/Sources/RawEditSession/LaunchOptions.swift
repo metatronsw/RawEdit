@@ -9,6 +9,8 @@ public struct LaunchOptions {
     public var startHex = false
     public var showInvisibles = true
     public var lineNumbers = true
+	/// Rows past the end of the document are marked with a `~`.
+	public var tildes = true
     public var lock = false
     public var saveMode = SaveMode.inPlace
     /// Whether the file is read into memory: by its size, always, or never.
@@ -46,6 +48,7 @@ public struct LaunchOptions {
                              characters as dots, not as signs (Ctrl-K switches)
           --no-line-numbers  text view without the column of line numbers
                              (Ctrl-T switches)
+          --no-tildes        no ~ in front of the empty rows past the end
           --lock             hold an exclusive lock on the file while it is open
           --safe-save        saves that must move data write a new copy instead of
                              shifting it inside the file (needs free disk space)
@@ -98,6 +101,7 @@ public struct LaunchOptions {
             case "--hex": options.startHex = true
             case "--hide-invisibles": options.showInvisibles = false
             case "--no-line-numbers": options.lineNumbers = false
+			case "--no-tildes": options.tildes = false
             case "--lock": options.lock = true
             case "--safe-save": options.saveMode = .safeRewrite
             // Each of these three says all there is to say about memory: the last one counts.
@@ -198,6 +202,7 @@ public struct LaunchOptions {
         if let bufferScreens { editor.bufferScreens = bufferScreens }
         editor.showInvisibles = showInvisibles
         editor.showLineNumbers = lineNumbers
+		editor.showEndMarks = tildes
         editor.usesSyntaxColours = syntaxColors
         editor.chooseLanguage(forPath: path)
         if startHex {

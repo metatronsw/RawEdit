@@ -57,10 +57,12 @@ A ready-made view for AppKit is in the package `RawEditViews` next to this one.
 
 `Document(bytes:)` edits a text in memory and never touches a file. `Session` then has
 `content()`, `markSaved(version:)`, `replaceContent(with:)`, `contentChanged`, `find`,
-`replaceAll`, `goTo(line:)`, `scrollTo(line:)`, `select(_:)`, `selectLine(_:)`, `selectAll()`
+`replaceAll`, `count(_:done:)`, `goTo(line:)`, `scrollTo(line:)`, `select(_:)`, `selectLine(_:)`, `selectAll()`
 and `deleteSelection()` (see `Embedding.swift`). `session.ignoresCase` makes every search
 find upper and lower case alike; `.indent` and `.outdent` shift whole lines by
-`editor.indentText` (a tab, or spaces).
+`editor.indentText` (a tab, or spaces). The view stops scrolling when the last line is in
+its middle, so `scrollTo(line:)` cannot put a line near the end at the top;
+`editor.scrollExtent()` tells a scroll bar how far it goes.
 
 With `Document(bytes:journalPath:name:)` every edit is also written to a journal at that
 path. After a crash, give the same name and the same bytes again: `session.start()` then

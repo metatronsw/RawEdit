@@ -44,7 +44,7 @@ public struct FoldedPattern: Sendable, Equatable {
 
 extension DocumentSnapshot {
 	/// As `forEachMatch` for a plain pattern.
-	private func forEachMatch(
+	func forEachMatch(
 		of pattern: FoldedPattern, in range: Range<Int>, blockSize: Int,
 		isCancelled: () -> Bool, _ body: (Range<Int>) -> Bool
 	) throws {

@@ -235,27 +235,24 @@ public final class EditorPanel: NSView, GridViewDelegate, NSMenuItemValidation {
 	}
 
 	private func updateScroller() {
-		let count = session.document.count
-		let top = editor.topOffset
-		let visible = max(editor.visibleEnd - top, 1)
-		guard count > 0, !(top == 0 && editor.visibleEnd >= count) else {
+		guard let extent = try? editor.scrollExtent(), extent.lastTop > 0 else {
 			scroller.isEnabled = false
 			scroller.knobProportion = 1
 			scroller.doubleValue = 0
 			return
 		}
 		scroller.isEnabled = true
-		scroller.knobProportion = CGFloat(min(max(Double(visible) / Double(count), 0.02), 1))
-		scroller.doubleValue = count > visible ? min(Double(top) / Double(count - visible), 1) : 0
+		// Not smaller than can be taken hold of, however big the file is.
+		scroller.knobProportion = CGFloat(max(Double(extent.visible) / Double(extent.lastTop + extent.visible), 0.05))
+		scroller.doubleValue = min(Double(editor.topOffset) / Double(extent.lastTop), 1)
 	}
 
 	@objc private func scrolled(_ sender: NSScroller) {
 		let rows = max(gridView.gridSize.rows - 1, 1)
 		switch sender.hitPart {
 		case .knob, .knobSlot:
-			let count = session.document.count
-			let visible = max(editor.visibleEnd - editor.topOffset, 1)
-			session.perform(.scrollTo(offset: Int(sender.doubleValue * Double(max(count - visible, 0)))))
+			let lastTop = (try? editor.scrollExtent().lastTop) ?? 0
+			session.perform(.scrollTo(offset: Int((sender.doubleValue * Double(lastTop)).rounded())))
 			// The knob stays where the user holds it.
 			refresh(syncScroller: false)
 		case .decrementPage: perform(.scrollRows(-rows))
