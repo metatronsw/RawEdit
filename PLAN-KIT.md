@@ -6,6 +6,11 @@ dokumentum érvényes**. A felhasználóval egyeztetve, 2026-12-29.
 **Állapot: csak terv.** Kód még nem változott miatta. A megvalósítás lépésenként
 megy, minden lépés előtt egyeztetéssel (`CLAUDE.md`: előbb megbeszélés, utána kód).
 
+A ThinkNodes munkamenete a tervet véleményezte (2026-12-29): a B út megfelel neki,
+a kiegészítései be vannak építve. **A ThinkNodes az 1. és 2. lépés elkészültéig
+nem kezd semmit**; amikor kész, a felhasználónak kell szólni, a ThinkNodes oldali
+munkát ő indítja el.
+
 ## 1. Elvek
 
 Ezekhez mérünk minden kérést, a ThinkNodes-ét is:
@@ -40,6 +45,8 @@ Ezekhez mérünk minden kérést, a ThinkNodes-ét is:
 | SVG-export | **Elvetve.** |
 | Android | Távoli feladat: csak a belső mag, Swift 6-tal, saját felülettel. Most nem tervezünk rá. |
 | Nagy fájl a ThinkNodes-ban | Nem zárható ki, de későbbi mód (6. fejezet). Az alap az 1–10 MB-os fájl. |
+| Hogyan kerül a kód a ThinkNodes-ba | Szinkronizált másolatként, nem almodulként (a ThinkNodes szervere Fedorán is fordítja a színezőt). A RawEdittől ez nem kér semmit. |
+| Mi kell az első beágyazáshoz | Az 1. és a 2. lépés. A kódtáblázat és a napló ráér. |
 
 A `PLAN-THINKNODES.md`-ből így **kimarad**: a `Session.Features` (3.1), a mentés és a
 külső változások figyelésének átalakítása (3.3, a csak olvasható mód kivételével),
@@ -66,10 +73,22 @@ felület nélküli marad.
   **opcionális**, mert nagy fájlnál ismeretlen lehet); fájlt húztak rá; súgót kértek.
 - **Billentyűk**: két mód. `.terminal` a mostani viselkedés és a RawEdit app alapja;
   `.system` csak a Mac szövegkezelő billentyűit kezeli, minden más a befogadó
-  menüiből jön.
+  menüiből jön. A `.system` módból a Ctrl-betűk és az F-billentyűk mellett az
+  **Insert és a Help is kimarad** (ma a `GridView` felülíró módba vált rájuk).
+- **Vágólap**: két beállítás a panelen, a RawEdit appban mindkettő a mostani
+  viselkedést adja:
+  - a nyers bájttípus (`org.rawedit.bytes`) **tiltható**, különben érvénytelen
+    UTF-8 kerülhetne a befogadó szövegébe;
+  - beillesztéskor a sorvégek **átalakíthatók** a dokumentuméra (a ThinkNodes-ban
+    LF-re). A RawEdit appban ez ki van kapcsolva: ott a bájtok változatlanul
+    kerülnek be.
 - **Megjelenés**: átadható paletta (papír, betű, margó, kijelölés, találat,
   vezérlőjel, a színező fajtái) és betűcsalád. Az alapérték a mostani kinézet. A
   színeket rajzoláskor kell feloldani (világos és sötét mód).
+- **A rajz kettévágása**: a `CoreTextRenderer` rajza `CGContext`-be dolgozó,
+  platformfüggetlen rész legyen, és csak a vékony gazdanézet `NSView` (később
+  `UIView`). Az áthelyezéskor a legolcsóbb megcsinálni. Feltétel: a mérés nem
+  romolhat. Az UIKit gazdanézet nem része ennek a körnek.
 - **A RawEdit appban marad**: ablak, menük, állapotsor (`StatusBarView`), súgó,
   kérdéslapok, a beállítások tárolása. A `DocumentWindowController` lesz a panel
   első befogadója.
@@ -81,25 +100,54 @@ felület nélküli marad.
 
 Mind kicsi, és egyik sem változtat a RawEdit mostani viselkedésén.
 
-- **A befogadó szövege**: fájl nélküli dokumentum már van (`Document(bytes:)`).
-  Kell mellé egy „elmentve" jelzés (a „módosítva" állapot törlése, a visszavonás
-  megtartásával). A teljes tartalom cseréje egy visszavonható lépésben ma is megy
-  (`replace(0..<count, with:)`): ezt használja a befogadó, ha a szinkron új
-  szöveget hoz. A `save`, `saveAs`, `quit` parancsot a befogadó nem küldi.
-- **Változásjelzés**: a `Document.version` megvan (minden változásnál nő); kell
-  mellé visszahívás, hogy ne kelljen figyelni.
+- **Szerkesztő bájtokból, a `LaunchOptions` nélkül**: a
+  `Session(document: Document(bytes:), editor:)` út legyen teljes értékű; a
+  beállítások (tördelés, sorszám, színezés) tulajdonságként adhatók meg.
+- **A nyelvet a befogadó adja meg**, és az megmarad. Ma a színezés
+  visszakapcsolása (és több más hely a `Session`-ben) a `document.path`-ból
+  választ nyelvet; fájl nélkül ez `nil`, tehát a kívülről megadott nyelv elveszne.
+- **„Elmentve" jelzés**: a „módosítva" állapot törlése, a visszavonás megtartásával.
+  A `save`, `saveAs`, `quit` parancsot a befogadó nem küldi.
+- **A teljes tartalom cseréje a `Session` parancsaként** (amikor a szinkron új
+  szöveget hoz, vagy ütközésnél a másik változat marad): visszavonható, a nézet
+  gyorsítótárait (sorok, színek, oszloptérkép) frissíti, a kurzort és a görgetést
+  értelmes helyen hagyja. A puszta `Document.replace` erre nem elég, mert a
+  `Session` alatt nyúlna a dokumentumhoz.
+- **Változásjelzés visszahívással**, a `Session` szálán; szerkesztésnél,
+  visszavonásnál, újra-végrehajtásnál és a teljes cserénél is jön. (A
+  `Document.version` megvan, de azt figyelni kellene.)
 - **Csak olvasható mód**: a szerkesztő parancsok elutasítása. (Hogy a RawEdit
   maga kapjon-e rá kapcsolót, eldöntendő; ha igen, a README, a súgó és a
   `LaunchOptions.usage` együtt frissül.)
-- **Paraméteres keresés és ugrás**: a `find`, `replace`, `goToLine` ma kérdéssort
-  nyit. Kell kérdés nélküli párjuk, amely **adatot ad vissza** (megvan, nincs meg,
-  hány csere történt), nem üzenetszöveget. A leendő szövegműveletek és a
-  szkriptelés is erre épül.
-- **Sorvég-beállítás**: LF / CRLF / a fájlt követi. A fájl sorvégének
-  megállapítása **korlátos olvasással** történjen (az 1. elv miatt nem olvashatja
-  végig a fájlt).
-- **Későbbre**: a nézet helye sorban (a forrás és a formázott nézet együtt
-  görgetéséhez); a beviteli módszer félkész szövegének megjelenítése.
+- **Kérdés nélküli keresés, csere és sorra ugrás**: a `find`, `replace`,
+  `goToLine` ma kérdéssort nyit. Kell párjuk, amely **adatot ad vissza** (megvan,
+  nincs meg, hány csere történt), nem üzenetszöveget. A leendő szövegműveletek és
+  a szkriptelés is erre épül.
+- **A nézet helye sorban**: olyan ugrás, amely a megadott sort **a nézet tetejére**
+  teszi (nem csak a kurzort viszi oda), és a felső sor jelzése a befogadónak. A
+  forrás és a formázott nézet együtt görgetéséhez kell. Memóriában a sorindex
+  azonnal teljes, törtrész nem kell; nagy fájlnál a sor ismeretlen lehet, ezért a
+  jelzésben opcionális.
+
+Ami ebből a körből **kimaradt, és ráér**:
+
+- **Sorvég-beállítás** (LF / CRLF / a fájlt követi): a ThinkNodes-nak nem kell,
+  mert a memóriában mindig LF-et tart, és mentéskor teszi vissza a CRLF-et. Ez a
+  RawEdit saját igénye. Ha elkészül, a fájl sorvégének megállapítása **korlátos
+  olvasással** történjen (az 1. elv miatt nem olvashatja végig a fájlt).
+- A beviteli módszer félkész szövegének megjelenítése; VoiceOver.
+
+### Mikor adható át a ThinkNodes-nak
+
+Az 1. és a 2. lépés után, ha:
+
+- a RawEdit app ugyanúgy viselkedik, mint előtte;
+- egy teszt a panelt `AppDelegate` nélkül, **bájtokból** építi fel;
+- a kód Swift 5.9-cel és 6-tal is fordul;
+- a tesztek zöldek, a mérés nem romlott.
+
+Ekkor a felhasználónak kell szólni. A ThinkNodes ezután veszi át a másolatot, és a
+színező WebAssembly-próbája is csak ekkor fut le.
 
 ### 3. lépés: kódtáblázat a szövegekhez
 
@@ -154,6 +202,9 @@ lesz állítható.
 - **Tesztminták**: a közös `highlight.json` és a mintafájlok a
   `RawEditKit/Tests/RawEditHighlightTests/Fixtures` mappában maradnak, a formátum
   nem változik.
+- **A nyilvános felület ne változzon**: amire a ThinkNodes saját HTML-kimenete
+  épül (`CodeScanner.bytes`, `tokens`, `steps`, `CodeHighlight.stepLimit`, a nyelv
+  kiválasztása, a `scan`), az ma nyilvános, és az is maradjon.
 - A két változat ma: a JavaScript-, Swift- és Markdown-elemző azonos; a JSON,
   HTML és CSS egy-egy sorban tér el; a `CodeHighlight.swift` eltér (a RawEdit
   kiegészítései, illetve a ThinkNodes HTML-kimenete); a conf és a shell csak a
@@ -161,16 +212,20 @@ lesz állítható.
 
 ## 5. Amit a ThinkNodes maga csinál
 
-- A `RawEditKit`-et (és az 1. lépés után a `RawEditViews`-t) helyi útvonalról
-  húzza be; külön tár nincs.
+Mindezt csak az átadás után kezdi (a ThinkNodes-ban közben nagy átalakítás folyik).
+
+- A RawEdit kódját **szinkronizált másolatként** veszi át a saját tárába.
 - A saját fájljait maga menti és szinkronizálja; az ütközéseket a saját
-  felületén kezeli.
+  felületén kezeli. A dokumentumosztálya ma is így működik, csak a szöveg forrása
+  változik. Az automatikus mentés a változásjelzésre indul.
 - Saját keresősáv, saját menük, saját (magyar, később többnyelvű) szövegek.
-- A színező átvétele és WebAssembly-próbája (4. fejezet).
+- A színező átvétele és WebAssembly-próbája (4. fejezet). Ha a conf vagy a shell
+  elemző megbukik, az visszajön a RawEdithez javításra.
+- iPaden és iPhone-on a ThinkNodes régi szerkesztője marad, amíg nincs UIKit
+  gazdanézet.
 
 ## 6. Nyitott pontok
 
-- **A ThinkNodes véleménye a B útról.** Ha nem felel meg neki, új mód készül.
 - **Nagy fájl a ThinkNodes-ban**: akkor a fájlt a RawEdit nyitná meg és mentené,
   ahogy a saját appjában; ehhez a szinkronnal való együttműködést kell majd
   megtervezni.
@@ -180,7 +235,7 @@ lesz állítható.
 ## 7. Sorrend
 
 1. nézetkönyvtár;
-2. a mag kiegészítései;
+2. a mag kiegészítései; **utána átadás a ThinkNodes-nak**;
 3. kódtáblázat (hibák és kérdések, majd üzenetek);
 4. napló a befogadó szövegéhez;
 5. a később felsoroltak, igény szerint.
