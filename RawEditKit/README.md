@@ -51,8 +51,26 @@ session.perform(.insert(text: "hello"))
 let frame = try session.editor.render()  // cells with characters and styles: draw these
 ```
 
-There is no ready-made view in the package. `Sources/Mac/Views` one folder up shows
-how one is made with AppKit.
+A ready-made view for AppKit is in the package `RawEditViews` next to this one.
+
+### Content that your program keeps
+
+`Document(bytes:)` edits a text in memory and never touches a file. `Session` then has
+`content()`, `markSaved(version:)`, `replaceContent(with:)`, `contentChanged`, `find`,
+`replaceAll`, `goTo(line:)`, `scrollTo(line:)`, `select(_:)`, `selectLine(_:)`, `selectAll()`
+and `deleteSelection()` (see `Embedding.swift`).
+
+With `Document(bytes:journalPath:name:)` every edit is also written to a journal at that
+path. After a crash, give the same name and the same bytes again: `session.start()` then
+asks whether to restore the edits. Each `markSaved` starts the journal afresh; call
+`document.closeJournal()` when the text is closed without a crash. Edits made while the
+program is still storing an older version are only safe again after the next `markSaved`.
+
+### Other languages
+
+Every message, question and error has a code (`TextCode`). Translate `Texts/en.json`,
+one file for each language, and set `session.texts = try TextTable(json: data)`; what a
+file does not have comes out in English. `TextTable.problems()` tells what is missing.
 
 ## Rules for changing it
 

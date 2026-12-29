@@ -47,6 +47,11 @@ public final class Editor {
     public var usesSyntaxColours = true {
         didSet { if !usesSyntaxColours { language = nil } }
     }
+	/// The language chosen by the program around the editor, for a document whose file
+	/// name does not tell (or that has none). `chooseLanguage` then always takes it.
+	public var fixedLanguage: CodeLanguageKind? {
+		didSet { if usesSyntaxColours { language = fixedLanguage } }
+	}
     /// Colours what is on screen; see `Colouring` for how and for its limits.
     var colours = Colouring()
 
@@ -63,7 +68,7 @@ public final class Editor {
     public private(set) var height: Int
     public var clipboard: [UInt8] = []
     /// Set when a command could not be carried out; the front end shows and clears it.
-    public var notice: String?
+    public var notice: CodedText?
 
     private var hexLowNibble = false
     /// The byte as the first hex digit left it, while the second one is awaited.
@@ -116,6 +121,10 @@ public final class Editor {
             language = nil
             return
         }
+		if let fixedLanguage {
+			language = fixedLanguage
+			return
+		}
         let head = (try? document.bytes(in: 0..<min(document.count, Editor.shebangReach))) ?? []
         language = CodeHighlight.language(forShebang: head) ?? path.flatMap { CodeHighlight.language(forPath: $0) }
     }
@@ -645,7 +654,7 @@ public final class Editor {
         } else {
             found = try locate(start: line.start, end: end, .character(wanted))
             if maps[line.start]?.anchor != nil {
-                notice = "This line is not measured that far yet: the column is approximate for now"
+                notice = CodedText(.editApproximateColumn)
             }
         }
         try goTo(offset: found.byte)
@@ -1083,6 +1092,26 @@ public final class Editor {
         }
     }
 
+	/// Puts the start of a 1-based line on the first row of the view and leaves the
+	/// cursor where it is. False if that line is not known (yet).
+	public func scroll(toLine line: Int) throws -> Bool {
+		sync()
+		guard let offset = try document.offset(ofLine: line - 1) else { return false }
+		if mode == .hex {
+			topOffset = offset / hexBytesPerRow * hexBytesPerRow
+		} else {
+			topOffset = cache[try rowIndex(for: offset)].start
+			trimCache()
+		}
+		return true
+	}
+
+	/// 1-based number of the line at the top of the view; nil while the line index of
+	/// a big file has not got there.
+	public var topLine: Int? {
+		(try? document.line(at: min(topOffset, document.count)))?.map { $0 + 1 }
+	}
+
     /// Position of the view in the document, 0...1.
     public var scrollFraction: Double {
         document.count == 0 ? 0 : Double(topOffset) / Double(document.count)
@@ -1257,6 +1286,70 @@ public final class Editor {
         cursor = document.count
     }
 
+	/// Selects these bytes and shows the end of them (or the start, with `cursorAtStart`).
+	/// In UTF-8 the edges move outwards to whole characters.
+	public func select(_ range: Range<Int>, cursorAtStart: Bool = false) throws {
+		sync()
+		let count = document.count
+		var lower = min(max(range.lowerBound, 0), count)
+		var upper = min(max(range.upperBound, lower), count)
+		if encoding == .utf8, mode == .text {
+			let bytes = try document.bytes(in: max(lower - 3, 0)..<min(lower + 1, count))
+			if lower < count {
+				var back = 0
+				while back < bytes.count - 1, bytes[bytes.count - 1 - back] & 0xC0 == 0x80 { back += 1 }
+				// Not a stray continuation byte: those are characters of their own.
+				let start = bytes.count - 1 - back
+				if back > 0, encoding.decode(try document.bytes(in: lower - back..<min(lower - back + 4, count)), at: 0).length > back,
+					bytes[start] >= 0xC2
+				{
+					lower -= back
+				}
+			}
+			upper = max(try characterBoundary(atOrAfter: upper, snapshot: document.snapshot()), lower)
+		}
+		setSelection(anchor: cursorAtStart ? upper : lower, cursor: cursorAtStart ? lower : upper)
+		try reveal(center: true)
+	}
+
+	private func setSelection(anchor: Int, cursor: Int) {
+		typingRun = nil
+		match = nil
+		hexLowNibble = false
+		preferredColumn = nil
+		self.anchor = anchor
+		self.cursor = cursor
+	}
+
+	/// Selects the whole lines that the selection (or the cursor) touches, each with its
+	/// line feed. The view stays where it is. False while the line index of a big file
+	/// has not found the ends of a very long line.
+	@discardableResult
+	public func selectLines() throws -> Bool {
+		sync()
+		let snapshot = document.snapshot()
+		let old = selection ?? cursor..<cursor
+		guard let lines = try lineBounds(old, snapshot: snapshot) else { return false }
+		setSelection(anchor: lines.lowerBound, cursor: lines.upperBound)
+		return true
+	}
+
+	/// The lines that `range` touches, with their line feeds; nil if not known yet. A
+	/// range that ends at the start of a line does not touch that line.
+	private func lineBounds(_ range: Range<Int>, snapshot: DocumentSnapshot) throws -> Range<Int>? {
+		let lower: Int
+		switch try snapshot.lineFeed(before: range.lowerBound) {
+		case .found(let at): lower = at + 1
+		case .none: lower = 0
+		case .unknown: return nil
+		}
+		switch try snapshot.lineFeed(atOrAfter: range.isEmpty ? range.upperBound : range.upperBound - 1) {
+		case .found(let at): return lower..<at + 1
+		case .none: return lower..<snapshot.count
+		case .unknown: return nil
+		}
+	}
+
     public func goTo(offset: Int) throws {
         sync()
         typingRun = nil
@@ -1353,7 +1446,7 @@ public final class Editor {
         if mode == .hex, hexPane == .hex {
             for scalar in text.unicodeScalars {
                 guard let digit = Editor.hexValue(scalar) else {
-                    notice = "Only hex digits can be typed here (Tab switches to the text column)"
+                    notice = CodedText(.editOnlyHexDigits)
                     return
                 }
                 try typeHexDigit(digit)
@@ -1376,7 +1469,7 @@ public final class Editor {
         let selected = selection
         if let selected {
             if mode == .hex, overwrite, selected.count != bytes.count {
-                notice = "Overwrite mode cannot change the length (Insert key switches mode)"
+                notice = CodedText(.editOverwriteKeepsLength)
                 return
             }
             range = selected
@@ -1457,7 +1550,7 @@ public final class Editor {
 
     private func refuseLengthChange() -> Bool {
         if mode == .hex, overwrite {
-            notice = "Overwrite mode cannot change the length (Insert key switches mode)"
+            notice = CodedText(.editOverwriteKeepsLength)
             return true
         }
         return false
@@ -1488,6 +1581,15 @@ public final class Editor {
             try delete(cursor..<next, kind: .delete)
         }
     }
+
+	/// Deletes what is selected. False, and nothing happens, if nothing is.
+	@discardableResult
+	public func deleteSelection() throws -> Bool {
+		sync()
+		guard let selected = selection, !refuseLengthChange() else { return false }
+		try delete(selected, kind: nil)
+		return true
+	}
 
     @discardableResult
     public func undo() throws -> Bool {
@@ -1529,7 +1631,7 @@ public final class Editor {
         sync()
         guard let selected = selection else { return nil }
         guard selected.count <= Editor.clipboardLimit else {
-            notice = "Selection is too large to copy (\(selected.count) bytes)"
+            notice = CodedText(.editTooLargeToCopy, ["bytes": .number(selected.count)])
             return nil
         }
         clipboard = try document.bytes(in: selected)
@@ -1566,6 +1668,7 @@ public final class Editor {
         let origin: Int
         let backward: Bool
         let wraps: Bool
+		/// The document's `snapshotVersion` when the search began.
         public let version: Int
 
         public func run(isCancelled: () -> Bool = { false }) throws -> Range<Int>? {
@@ -1599,14 +1702,14 @@ public final class Editor {
         }
         return SearchJob(
             snapshot: document.snapshot(), pattern: pattern, origin: origin, backward: backward, wraps: wraps,
-            version: document.version)
+			version: document.snapshotVersion)
     }
 
     /// Selects and highlights a search hit. False if the document changed since the search started.
     @discardableResult
     public func show(match found: Range<Int>, version: Int) throws -> Bool {
         sync()
-        guard version == document.version, found.upperBound <= document.count else { return false }
+		guard version == document.snapshotVersion, found.upperBound <= document.count else { return false }
         typingRun = nil
         anchor = found.lowerBound
         cursor = found.upperBound
@@ -1637,7 +1740,7 @@ public final class Editor {
     }
 
     public func findAllJob(pattern: [UInt8]) -> FindAllJob {
-        FindAllJob(snapshot: document.snapshot(), pattern: pattern, version: document.version)
+		FindAllJob(snapshot: document.snapshot(), pattern: pattern, version: document.snapshotVersion)
     }
 
     /// Replaces the current selection (normally the search hit) and leaves the cursor after it.
@@ -1645,7 +1748,7 @@ public final class Editor {
         sync()
         guard let selected = selection else { return }
         if mode == .hex, overwrite, selected.count != bytes.count {
-            notice = "Overwrite mode cannot change the length (Insert key switches mode)"
+            notice = CodedText(.editOverwriteKeepsLength)
             return
         }
         document.replace(selected, with: bytes)
@@ -1656,11 +1759,105 @@ public final class Editor {
         try reveal()
     }
 
+	/// The next thing typed starts an undo step of its own.
+	public func endTypingRun() { typingRun = nil }
+
+	/// Makes `new` the whole content, as one undo step. Only the part that differs is
+	/// replaced; the cursor, the selection and the view stay with the text they are at.
+	/// False if `new` is what the document holds already.
+	@discardableResult
+	public func replaceContent(with new: [UInt8]) throws -> Bool {
+		sync()
+		typingRun = nil
+		let count = document.count
+		let snapshot = document.snapshot()
+		let step = 1 << 16
+		let shorter = min(count, new.count)
+
+		// What is the same at the start, then at the end.
+		var prefix = 0
+		while prefix < shorter {
+			let n = min(step, shorter - prefix)
+			let old = try snapshot.bytes(in: prefix..<prefix + n)
+			let same = old.withUnsafeBufferPointer { a in
+				new.withUnsafeBufferPointer { b in
+					var i = 0
+					while i < n, a[i] == b[prefix + i] { i += 1 }
+					return i
+				}
+			}
+			prefix += same
+			if same < n { break }
+		}
+		if prefix == count, prefix == new.count { return false }
+		var suffix = 0
+		while suffix < shorter - prefix {
+			let n = min(step, shorter - prefix - suffix)
+			let old = try snapshot.bytes(in: count - suffix - n..<count - suffix)
+			let base = new.count - suffix - n
+			let same = old.withUnsafeBufferPointer { a in
+				new.withUnsafeBufferPointer { b in
+					var i = 0
+					while i < n, a[n - 1 - i] == b[base + n - 1 - i] { i += 1 }
+					return i
+				}
+			}
+			suffix += same
+			if same < n { break }
+		}
+		if encoding == .utf8 {
+			// Whole characters: the cursor may end up at either edge.
+			func continues(_ offset: Int) throws -> Bool {
+				if offset < new.count, new[offset] & 0xC0 == 0x80 { return true }
+				guard offset < count else { return false }
+				return try snapshot.bytes(in: offset..<offset + 1)[0] & 0xC0 == 0x80
+			}
+			var steps = 0
+			while prefix > 0, steps < 4, try continues(prefix) {
+				prefix -= 1
+				steps += 1
+			}
+			steps = 0
+			while suffix > 0, steps < 4, new[new.count - suffix] & 0xC0 == 0x80 {
+				suffix -= 1
+				steps += 1
+			}
+		}
+
+		let old = prefix..<count - suffix
+		let middle = Array(new[prefix..<new.count - suffix])
+		func moved(_ offset: Int) -> Int {
+			if offset <= old.lowerBound { return offset }
+			if offset >= old.upperBound { return offset - old.count + middle.count }
+			return old.lowerBound
+		}
+		let newCursor = moved(cursor)
+		let newTop = moved(topOffset)
+		// A selection that the change cuts into is given up.
+		var newAnchor = anchor
+		if let selected = selection, selected.overlaps(old) || (old.isEmpty && selected.contains(old.lowerBound)) {
+			newAnchor = nil
+		} else {
+			newAnchor = anchor.map(moved)
+		}
+
+		document.replace(old, with: middle)
+		didEdit(at: old.lowerBound, removed: old.count, inserted: middle.count)
+		cursor = newCursor
+		anchor = newAnchor
+		if mode == .hex {
+			topOffset = min(newTop, document.count) / hexBytesPerRow * hexBytesPerRow
+		} else {
+			topOffset = cache[try rowIndex(for: min(newTop, document.count))].start
+		}
+		return true
+	}
+
     /// Replaces all `matches` in one undo step. False if the document changed since they were found.
     @discardableResult
     public func replaceAll(_ matches: [Range<Int>], with bytes: [UInt8], version: Int) throws -> Bool {
         sync()
-        guard version == document.version, let first = matches.first else { return false }
+		guard version == document.snapshotVersion, let first = matches.first else { return false }
         document.replace(ranges: matches, with: bytes)
         didEdit(at: first.lowerBound)
         cursor = first.lowerBound + bytes.count

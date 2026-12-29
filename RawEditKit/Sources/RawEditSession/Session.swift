@@ -36,13 +36,19 @@ public enum Command {
     case pasteRaw(bytes: [UInt8])
     case newline
     case tab
+	/// Shift-Tab: the other column of the hex view, as Tab; nothing in the text view.
+	case backTab
     case deleteBackward
     case deleteForward
+	/// Deletes what is selected; does nothing if nothing is.
+	case deleteSelection
     case toggleOverwrite
     case escape
     case undo
     case redo
     case selectAll
+	/// The whole lines that the selection (or the cursor) touches.
+	case selectLine
     case copy
     case cut
     /// Inserts what `copy` or `cut` last took (the editor's own clipboard).
@@ -112,6 +118,8 @@ public final class Session {
         /// The key that picks it (lowercase).
         public let key: Character
         public let title: String
+		/// What the title says, for a program that has words of its own for it.
+		public let text: CodedText
     }
 
     public enum PromptKind: Sendable {
@@ -124,6 +132,7 @@ public final class Session {
     public struct Prompt {
         public let id: Int
         public let label: String
+		public let text: CodedText
         /// Shown at first; the first typed character replaces it.
         public let suggestion: String
         public let kind: PromptKind
@@ -134,6 +143,7 @@ public final class Session {
     public struct Choice {
         public let id: Int
         public let text: String
+		public let coded: CodedText
         public let options: [Option]
         fileprivate let done: (Character) -> Void
     }
@@ -145,6 +155,16 @@ public final class Session {
         case choice(Choice)
         /// Something slow is running and can be cancelled.
         case busy(id: Int, text: String)
+
+		/// Tells one question (or piece of slow work) from the next; nil for `.none`.
+		public var id: Int? {
+			switch self {
+			case .none: return nil
+			case .prompt(let prompt): return prompt.id
+			case .choice(let choice): return choice.id
+			case .busy(let id, _): return id
+			}
+		}
     }
 
     /// What a status line shows, besides the message.
@@ -161,6 +181,8 @@ public final class Session {
         /// The content is held in memory; the file on disk is not read any more.
         public var isInMemory: Bool
         public var isSelecting: Bool
+		/// Commands that would change the content are refused.
+		public var isReadOnly: Bool
         /// Edits are meant to go to a journal beside the file.
         public var isJournaling: Bool
         /// Why they do not, although they are meant to; nil when all is well.
@@ -181,16 +203,35 @@ public final class Session {
     public var copyToSystemClipboard: ([UInt8]) -> Void = { _ in }
     /// Shows progress of a save, which runs on the session's thread.
     public var showProgress: (String) -> Void = { _ in }
+	/// The content changed: an edit, undo, redo, new content, a reload. Called on the
+	/// session's thread, once for each thing the user (or the program) did.
+	public var contentChanged: () -> Void = {}
     /// "Save as" asks before replacing an existing file. Off where the front end's
     /// own file dialog has asked already.
     public var confirmsOverwrite = true
 
     public private(set) var interaction: Interaction = .none
     /// Shown until the next command.
-    public var message = ""
+	public var message = "" {
+		didSet { if !isSaying { messageTexts = [] } }
+	}
+	/// What `message` is made of, with codes; empty if a front end wrote it.
+	public private(set) var messageTexts: [CodedText] = []
+	private var isSaying = false
+	/// The language of messages and questions.
+	public var texts = TextTable.english
     /// The document was closed by the user.
     public private(set) var isFinished = false
     public private(set) var isSelecting = false
+	/// Commands that would change the content are refused. `replaceContent` still
+	/// works: it is for the program that provides the content.
+	public var isReadOnly = false
+
+	/// The document's `contentVersion` that `contentChanged` was last called for.
+	private var reportedContent: Int
+	/// The search a program started with `find` or `replaceAll`, and who waits for it.
+	private var request: (id: Int, cancel: CancelFlag, done: (Result<[Range<Int>], Error>, Int) -> Void)?
+	private var requestID = 0
 
     private let mailbox = Mailbox<Note>()
     private var lastFindText = ""
@@ -205,7 +246,7 @@ public final class Session {
     private var runningIndexer: LineIndexer?
     private var warnedAboutExternalChange = false
     /// The journal problem the user has been told about.
-    private var reportedJournalProblem: String?
+    private var reportedJournalProblem: CodedText?
     /// Last bytes of the file as we know it, to tell "appended to" from "rewritten".
     private var tailSample: (range: Range<Int>, bytes: [UInt8])?
     /// The line asked for when starting, until the line index has got there or the
@@ -219,6 +260,7 @@ public final class Session {
         self.document = document
         self.editor = editor
         self.saveMode = saveMode
+		reportedContent = document.contentVersion
         pendingLine = startLine.flatMap { $0 > 0 ? $0 : nil }
     }
 
@@ -229,6 +271,29 @@ public final class Session {
         goToPendingLine()
         askAboutFoundJournal()
     }
+
+	// MARK: Texts
+
+	private func say(_ code: TextCode, _ values: [String: CodedText.Value] = [:]) { say(CodedText(code, values)) }
+
+	private func say(_ text: CodedText) {
+		isSaying = true
+		defer { isSaying = false }
+		messageTexts = [text]
+		message = texts.string(text)
+	}
+
+	/// Shows an error that came up outside the session (while drawing, for example).
+	public func report(_ error: Error) { say(.error, ["error": .error(error)]) }
+
+	/// Goes on with the message that is there.
+	private func sayMore(_ code: TextCode) {
+		isSaying = true
+		defer { isSaying = false }
+		let text = CodedText(code)
+		messageTexts.append(text)
+		message += texts.string(text)
+	}
 
     // MARK: Edit journal
 
@@ -242,38 +307,38 @@ public final class Session {
         pendingLine = nil
         switch found {
         case .edits(let count, let lastChange):
-            var when = ""
-            if let lastChange {
-                let format = DateFormatter()
-                format.dateFormat = "yyyy-MM-dd HH:mm"
-                when = " from " + format.string(from: lastChange)
-            }
+			var values: [String: CodedText.Value] = ["count": .number(count)]
+			if let lastChange {
+				let format = DateFormatter()
+				format.dateFormat = "yyyy-MM-dd HH:mm"
+				values["time"] = .plain(format.string(from: lastChange))
+			}
+			let code: TextCode =
+				lastChange == nil
+				? (count == 1 ? .askRestoreOne : .askRestoreMany) : (count == 1 ? .askRestoreOneFrom : .askRestoreManyFrom)
             choose(
-                "Not closed properly last time: \(count) unsaved edit\(count == 1 ? "" : "s")\(when).",
-                [("r", "restore"), ("d", "discard"), ("c", "close")]
+				CodedText(code, values),
+				[("r", CodedText(.answerRestore)), ("d", CodedText(.answerDiscard)), ("c", CodedText(.answerClose))]
             ) { [self] answer in
                 switch answer {
                 case "r":
                     do {
                         let restored = try document.restoreFoundJournal()
                         try editor.reveal()
-                        message = restored.complete
-                            ? "Restored \(restored.edits) unsaved edits (undo takes them back; the file is not saved yet)"
-                            : "The journal was damaged at its end: restored the \(restored.edits) edits before that"
+						say(restored.complete ? .restored : .restoredPartly, ["count": .number(restored.edits)])
                     } catch {
-                        message = "Could not restore: \(error)"
+                        say(.restoreFailed, ["error": .error(error)])
                     }
                 case "d":
                     document.discardFoundJournal()
-                    message = "The unsaved edits of the earlier run were discarded"
+                    say(.editsDiscarded)
                 default:
                     finish()
                 }
             }
         case .interruptedSave:
             choose(
-                "A save of this file was interrupted.",
-                [("f", "finish it from the journal"), ("c", "close")]
+				CodedText(.askFinishSave), [("f", CodedText(.answerFinishSave)), ("c", CodedText(.answerClose))]
             ) { [self] answer in
                 guard answer == "f" else {
                     finish()
@@ -285,21 +350,21 @@ public final class Session {
                     warnedAboutExternalChange = false
                     rememberTail()
                     startIndexer()
-                    message = "The interrupted save was finished: the file is as it was saved"
+                    say(.saveFinished)
                 } catch {
-                    message = "Could not finish the save: \(error)"
+                    say(.finishFailed, ["error": .error(error)])
                     // The journal is still there and still undecided.
                     if document.foundJournal != nil { askAboutFoundJournal() }
                 }
             }
         case .unusable(let reason):
             choose(
-                "The edit journal found cannot be used: \(reason).",
-                [("d", "delete it"), ("c", "close")]
+				CodedText(.askDeleteJournal, ["reason": .text(reason)]),
+				[("d", CodedText(.answerDeleteJournal)), ("c", CodedText(.answerClose))]
             ) { [self] answer in
                 if answer == "d" {
                     document.discardFoundJournal()
-                    message = "The journal was deleted"
+                    say(.journalDeleted)
                 } else {
                     finish()
                 }
@@ -313,7 +378,7 @@ public final class Session {
         guard problem != reportedJournalProblem else { return false }
         reportedJournalProblem = problem
         guard let problem else { return false }
-        message = "Warning: edits are not journaled: \(problem)"
+        say(.notJournaled, ["reason": .text(problem)])
         return true
     }
 
@@ -364,15 +429,15 @@ public final class Session {
                 message = ""
             } else if document.lineIndexer.isComplete {
                 pendingLine = nil
-                try goTo(line: line)  // says that there is no such line
+                try goToOrSay(line: line)  // says that there is no such line
             } else {
                 let indexer = document.lineIndexer
                 let percent = indexer.totalBytes > 0 ? indexer.indexedBytes * 100 / indexer.totalBytes : 0
-                message = "Line \(line): waiting for the line index (\(percent)%); any key cancels"
+                say(.waitingForLine, ["line": .number(line), "percent": .number(percent)])
             }
         } catch {
             pendingLine = nil
-            message = "Error: \(error)"
+            say(.error, ["error": .error(error)])
         }
     }
 
@@ -396,22 +461,22 @@ public final class Session {
         }
     }
 
-    private func beginBusy(_ text: String) -> (id: Int, cancel: CancelFlag) {
+    private func beginBusy(_ code: TextCode) -> (id: Int, cancel: CancelFlag) {
         jobID += 1
         interactionID += 1
         let cancel = CancelFlag()
         busyCancel = cancel
-        interaction = .busy(id: interactionID, text: text)
+        interaction = .busy(id: interactionID, text: texts.string(CodedText(code)))
         return (jobID, cancel)
     }
 
     private func startSearch(backward: Bool, wraps: Bool = true) {
         guard let pattern = lastPattern else {
-            message = "Nothing to search for yet"
+            say(.nothingToSearch)
             return
         }
         let job = editor.searchJob(pattern: pattern, backward: backward, wraps: wraps)
-        let (id, cancel) = beginBusy("Searching… (Esc cancels)")
+        let (id, cancel) = beginBusy(.searching)
         background { post in
             do {
                 let found = try job.run(isCancelled: { cancel.isSet })
@@ -425,7 +490,7 @@ public final class Session {
     private func startReplaceAll() {
         guard let pattern = lastPattern else { return }
         let job = editor.findAllJob(pattern: pattern)
-        let (id, cancel) = beginBusy("Finding all occurrences… (Esc cancels)")
+        let (id, cancel) = beginBusy(.findingAll)
         background { post in
             do {
                 let ranges = try job.run(isCancelled: { cancel.isSet })
@@ -444,7 +509,7 @@ public final class Session {
         jobID += 1
         replacement = nil
         interaction = .none
-        message = "Cancelled"
+        say(.cancelled)
     }
 
     private var isBusy: Bool {
@@ -455,6 +520,7 @@ public final class Session {
     /// Takes over what background work has finished. Returns true if what is shown changed.
     @discardableResult
     public func drain() -> Bool {
+		defer { reportChange() }
         var changed = false
         for note in mailbox.drain() { changed = handle(note) || changed }
         return changed
@@ -472,11 +538,16 @@ public final class Session {
         case .indexProgress:
             goToPendingLine()
             return true
+		case .requested(let id, let result, let version):
+			guard let request, request.id == id else { return false }
+			self.request = nil
+			request.done(result, version)
+			return true
         case .failed(let id, let text):
             guard id == jobID else { return false }
             interaction = .none
             replacement = nil
-            message = "Error: \(text)"
+            say(.error, ["error": .plain(text)])
             return true
         case .found(let id, let range, let version):
             guard id == jobID, isBusy else { return false }
@@ -489,11 +560,11 @@ public final class Session {
                         message = ""
                     }
                 } else {
-                    message = replacement != nil ? "No more occurrences" : "Not found"
+                    say(replacement != nil ? .noMore : .notFound)
                     replacement = nil
                 }
             } catch {
-                message = "Error: \(error)"
+                say(.error, ["error": .error(error)])
             }
             return true
         case .foundAll(let id, let ranges, let version):
@@ -503,14 +574,14 @@ public final class Session {
             replacement = nil
             do {
                 if ranges.isEmpty {
-                    message = "Not found"
+                    say(.notFound)
                 } else if try editor.replaceAll(ranges, with: bytes, version: version) {
-                    message = "Replaced \(ranges.count) occurrences (undo takes all of them back)"
+                    say(.replaced, ["count": .number(ranges.count)])
                 } else {
-                    message = "The document changed meanwhile; nothing replaced"
+                    say(.changedMeanwhile)
                 }
             } catch {
-                message = "Error: \(error)"
+                say(.error, ["error": .error(error)])
             }
             return true
         }
@@ -527,6 +598,7 @@ public final class Session {
     /// Call about once a second: notices when another program changed the file.
     /// Returns true if what is shown changed.
     public func tick() -> Bool {
+		defer { reportChange() }
         document.syncJournal()
         if case .none = interaction, message.isEmpty, noteJournalProblem() { return true }
         guard document.path != nil, document.hasChangedOnDisk() else { return false }
@@ -535,10 +607,7 @@ public final class Session {
         if document.isModified || removed {
             guard !warnedAboutExternalChange else { return false }
             warnedAboutExternalChange = true
-            message =
-                removed
-                ? "Warning: this file was removed from disk (saving writes it again)"
-                : "Warning: another program changed this file on disk"
+			say(removed ? .fileRemoved : .fileChanged)
             return true
         }
         guard case .none = interaction else { return false }
@@ -556,12 +625,12 @@ public final class Session {
             if wasAtEnd { try editor.goTo(offset: document.count) } else { try editor.reveal() }
             // What was reloaded may begin with another `#!` line.
             editor.chooseLanguage(forPath: document.path)
-            message = appended ? "File grew on disk: reloaded" : "File changed on disk: reloaded"
+            say(appended ? .fileGrew : .fileReloaded)
             warnedAboutExternalChange = false
             rememberTail()
             startIndexer()
         } catch {
-            message = "Reload failed: \(error)"
+            say(.reloadFailed, ["error": .error(error)])
         }
         return true
     }
@@ -569,16 +638,19 @@ public final class Session {
     // MARK: Questions
 
     private func ask(
-        _ label: String, suggestion: String = "", kind: PromptKind = .text, done: @escaping (String?) -> Void
+        _ code: TextCode, suggestion: String = "", kind: PromptKind = .text, done: @escaping (String?) -> Void
     ) {
         interactionID += 1
-        interaction = .prompt(Prompt(id: interactionID, label: label, suggestion: suggestion, kind: kind, done: done))
+        let text = CodedText(code)
+		interaction = .prompt(Prompt(
+			id: interactionID, label: texts.string(text), text: text, suggestion: suggestion, kind: kind, done: done))
     }
 
-    private func choose(_ text: String, _ options: [(Character, String)], done: @escaping (Character) -> Void) {
+    private func choose(_ text: CodedText, _ options: [(Character, CodedText)], done: @escaping (Character) -> Void) {
         interactionID += 1
         interaction = .choice(Choice(
-            id: interactionID, text: text, options: options.map { Option(key: $0.0, title: $0.1) }, done: done))
+            id: interactionID, text: texts.string(text), coded: text,
+			options: options.map { Option(key: $0.0, title: texts.string($0.1), text: $0.1) }, done: done))
     }
 
     /// The user's answer to the prompt that `interaction` shows; nil if they cancelled.
@@ -586,6 +658,7 @@ public final class Session {
         guard case .prompt(let prompt) = interaction else { return }
         cancelPendingLine()
         interaction = .none
+		defer { reportChange() }
         prompt.done(text)
     }
 
@@ -596,6 +669,7 @@ public final class Session {
         if let key, !choice.options.contains(where: { $0.key == key }) { return }
         cancelPendingLine()
         interaction = .none
+		defer { reportChange() }
         choice.done(key ?? "\u{1B}")
     }
 
@@ -606,17 +680,39 @@ public final class Session {
         cancelPendingLine()
         guard case .none = interaction else { return }
         message = ""
+		defer { reportChange() }
+		if isReadOnly, changesContent(command) {
+			say(.editReadOnly)
+			return
+		}
         do {
             try run(command)
         } catch {
-            message = "Error: \(error)"
+            say(.error, ["error": .error(error)])
         }
         if let notice = editor.notice {
-            message = notice
+			say(notice)
             editor.notice = nil
         }
         if message.isEmpty { _ = noteJournalProblem() }
     }
+
+	private func changesContent(_ command: Command) -> Bool {
+		switch command {
+		case .insert, .paste, .pasteRaw, .deleteBackward, .deleteForward, .deleteSelection, .undo, .redo, .cut,
+			.pasteClipboard, .replace, .toggleOverwrite:
+			return true
+		// In the hex view these two only move.
+		case .newline, .tab: return editor.mode == .text
+		default: return false
+		}
+	}
+
+	func reportChange() {
+		guard document.contentVersion != reportedContent else { return }
+		reportedContent = document.contentVersion
+		contentChanged()
+	}
 
     private func run(_ command: Command) throws {
         switch command {
@@ -654,27 +750,34 @@ public final class Session {
             } else {
                 try editor.insert(text: "\t")
             }
+		case .backTab:
+			if editor.mode == .hex { editor.hexPane = editor.hexPane == .hex ? .ascii : .hex }
         case .deleteBackward:
             isSelecting = false
             try editor.deleteBackward()
         case .deleteForward:
             isSelecting = false
             try editor.deleteForward()
+		case .deleteSelection:
+			isSelecting = false
+			try editor.deleteSelection()
         case .toggleOverwrite:
             editor.overwrite.toggle()
         case .escape:
             isSelecting = false
             editor.clearSelection()
         case .undo:
-            if try !editor.undo() { message = "Nothing to undo" }
+            if try !editor.undo() { say(.nothingToUndo) }
         case .redo:
-            if try !editor.redo() { message = "Nothing to redo" }
+            if try !editor.redo() { say(.nothingToRedo) }
         case .selectAll:
             editor.selectAll()
+		case .selectLine:
+			if try !editor.selectLines() { say(.thisLineNotIndexed) }
         case .copy:
             if let bytes = try editor.copy() {
                 copyToSystemClipboard(bytes)
-                message = "Copied \(bytes.count) bytes"
+                say(.copied, ["bytes": .number(bytes.count)])
             }
         case .cut:
             if let bytes = try editor.copy() { copyToSystemClipboard(bytes) }
@@ -683,7 +786,7 @@ public final class Session {
             try editor.paste()
         case .toggleSelecting:
             isSelecting.toggle()
-            message = isSelecting ? "Selecting: move the cursor, Esc ends" : ""
+            if isSelecting { say(.selecting) } else { message = "" }
             if !isSelecting { editor.clearSelection() }
 
         case .save: save()
@@ -707,11 +810,11 @@ public final class Session {
             editor.overwrite = editor.mode == .hex
         case .toggleInvisibles:
             editor.showInvisibles.toggle()
-            message = "Hex view: control characters shown as " + (editor.showInvisibles ? "signs" : "dots")
+            say(editor.showInvisibles ? .signsShown : .dotsShown)
         case .toggleLineNumbers:
             editor.showLineNumbers.toggle()
             try editor.reveal()
-            message = "Line numbers: " + (editor.showLineNumbers ? "on" : "off")
+            say(editor.showLineNumbers ? .lineNumbersOn : .lineNumbersOff)
         case .nextWrap:
             let modes = WrapMode.allCases
             try setWrap(modes[(modes.firstIndex(of: editor.wrap)! + 1) % modes.count])
@@ -728,36 +831,33 @@ public final class Session {
         case .toggleLock:
             do {
                 try document.setLocked(!document.isLocked)
-                message = document.isLocked
-                    ? "The file is locked while it is open" : "The file is no longer locked"
+                say(document.isLocked ? .locked : .unlocked)
             } catch {
-                message = "Cannot lock: \(error)"
+                say(.cannotLock, ["error": .error(error)])
             }
         case .toggleSafeSave:
             saveMode = saveMode == .inPlace ? .safeRewrite : .inPlace
-            message = saveMode == .safeRewrite
-                ? "Saves that have to move data write a new copy of the file"
-                : "Saves that have to move data shift it inside the file"
+            say(saveMode == .safeRewrite ? .safeSaveOn : .safeSaveOff)
         case .toggleMemoryAlways:
             document.setMemory(document.options.memory == .always ? .automatic : .always)
-            message = memoryNotice
+            say(memoryText)
         case .toggleMemoryNever:
             document.setMemory(document.options.memory == .never ? .automatic : .never)
-            message = memoryNotice
+            say(memoryText)
         case .memoryLimit: promptMemoryLimit()
         case .toggleSyntaxColours:
             editor.usesSyntaxColours.toggle()
             editor.chooseLanguage(forPath: document.path)
-            message = "Syntax colours: " + (editor.usesSyntaxColours ? "on" : "off")
+            say(editor.usesSyntaxColours ? .coloursOn : .coloursOff)
         case .toggleJournal:
             document.setJournaling(!document.isJournaling)
             reportedJournalProblem = nil
             if document.isJournaling {
                 if !noteJournalProblem() {
-                    message = "Edit journal: on (unsaved edits survive a crash; an interrupted save can be finished)"
+                    say(.journalOn)
                 }
             } else {
-                message = "Edit journal: off (a crash loses unsaved edits; an interrupted save in place damages the file)"
+                say(.journalOff)
             }
         }
     }
@@ -767,80 +867,81 @@ public final class Session {
 
     /// What the memory options say now, and that the open document is not touched:
     /// they count when a file is opened or reloaded.
-    public var memoryNotice: String {
-        let what: String
-        switch document.options.memory {
-        case .always: what = "every file is read into memory"
-        case .never: what = "no file is read into memory"
-        case .automatic: what = "files up to \(LaunchOptions.sizeText(document.options.memoryLimit)) are read into memory"
-        }
-        return "Memory: \(what), from the next one opened or reloaded (this one stays as it is)"
-    }
+	public var memoryNotice: String { texts.string(memoryText) }
+
+	private var memoryText: CodedText {
+		switch document.options.memory {
+		case .always: return CodedText(.memoryAlways)
+		case .never: return CodedText(.memoryNever)
+		case .automatic:
+			return CodedText(.memoryUpTo, ["size": .plain(LaunchOptions.sizeText(document.options.memoryLimit))])
+		}
+	}
 
     private func promptMemoryLimit() {
         ask(
-            "Largest file read into memory (bytes, or with K, M, G; 0 = none): ",
+            .askMemoryLimit,
             suggestion: LaunchOptions.sizeText(document.options.memoryLimit)
         ) { [self] answer in
             guard let text = answer?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return }
             guard let size = LaunchOptions.byteSize(text) else {
-                message = "Did not understand \"\(text)\""
+                say(.notUnderstood, ["text": .plain(text)])
                 return
             }
             document.setMemory(size == 0 ? .never : .automatic, limit: size)
-            message = memoryNotice
+            say(memoryText)
         }
     }
 
     private func promptWrapColumn() {
         ask(
-            "Wrap at column (a number; nothing = the window's width): ",
+            .askWrapColumn,
             suggestion: editor.wrapColumn.map { "\($0)" } ?? ""
         ) { [self] answer in
             guard let text = answer?.trimmingCharacters(in: .whitespaces) else { return }
             if text.isEmpty {
                 editor.wrapColumn = nil
-                message = "Wrap: at the window's width"
+                say(.wrapAtWindow)
             } else if let column = Int(text), column > 0 {
                 editor.wrapColumn = column
-                message = "Wrap: at column \(column)"
+                say(.wrapAtColumn, ["column": .number(column)])
             } else {
-                message = "Did not understand \"\(text)\""
+                say(.notUnderstood, ["text": .plain(text)])
                 return
             }
-            do { try editor.reveal() } catch { message = "Error: \(error)" }
+            do { try editor.reveal() } catch { say(.error, ["error": .error(error)]) }
         }
     }
 
     private func promptBufferScreens() {
-        ask("Screens of text kept ready around the view (0-1000): ", suggestion: "\(editor.bufferScreens)") { [self] answer in
+        ask(.askBufferScreens, suggestion: "\(editor.bufferScreens)") { [self] answer in
             guard let text = answer?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return }
             guard let screens = Int(text), (0...1000).contains(screens) else {
-                message = "Did not understand \"\(text)\""
+                say(.notUnderstood, ["text": .plain(text)])
                 return
             }
             editor.bufferScreens = screens
-            message = "Keeping \(screens) screens of text ready before and after the view"
+            say(.bufferScreens, ["count": .number(screens)])
         }
     }
 
     private func setWrap(_ mode: WrapMode) throws {
         editor.wrap = mode
         try editor.reveal()
-        message = "Wrap: \(mode.rawValue)"
+        say(.wrapMode, ["mode": .plain(mode.rawValue)])
     }
 
     private func setEncoding(_ encoding: TextEncoding) throws {
         editor.encoding = encoding
         try editor.reveal()
-        message = "Encoding: \(encoding.displayName)"
+        say(.encoding, ["name": .plain(encoding.displayName)])
     }
 
     // MARK: Search and go to
 
     private func promptFind(thenReplace: Bool) {
         let hex = editor.mode == .hex && editor.hexPane == .hex
-        ask(hex ? "Find (hex bytes): " : "Find: ", suggestion: lastFindText) { [self] answer in
+        ask(hex ? .askFindHex : .askFind, suggestion: lastFindText) { [self] answer in
             guard let answer, !answer.isEmpty, let pattern = editor.pattern(from: answer) else { return }
             lastFindText = answer
             lastPattern = pattern
@@ -848,7 +949,7 @@ public final class Session {
                 startSearch(backward: false)
                 return
             }
-            ask(hex ? "Replace with (hex bytes): " : "Replace with: ") { [self] answer in
+            ask(hex ? .askReplaceWithHex : .askReplaceWith) { [self] answer in
                 guard let answer else { return }
                 replacement = editor.pattern(from: answer) ?? []
                 startSearch(backward: false, wraps: false)
@@ -857,7 +958,13 @@ public final class Session {
     }
 
     private func askReplace() {
-        choose("Replace this one?", [("y", "yes"), ("n", "skip"), ("a", "all in file"), ("q", "stop")]) { [self] answer in
+        choose(
+			CodedText(.askReplaceThis),
+			[
+				("y", CodedText(.answerYes)), ("n", CodedText(.answerSkip)), ("a", CodedText(.answerAllInFile)),
+				("q", CodedText(.answerStop)),
+			]
+		) { [self] answer in
             do {
                 switch answer {
                 case "y":
@@ -872,13 +979,13 @@ public final class Session {
                 }
             } catch {
                 replacement = nil
-                message = "Error: \(error)"
+                say(.error, ["error": .error(error)])
             }
         }
     }
 
     private func promptGoTo() {
-        ask("Go to (line, 0xOFFSET, @offset, 50%, $ = end): ") { [self] answer in
+        ask(.askGoTo) { [self] answer in
             guard let text = answer?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return }
             do {
                 if text == "$" {
@@ -893,71 +1000,183 @@ public final class Session {
                     if editor.mode == .hex {
                         try editor.goTo(offset: number)
                     } else {
-                        try goTo(line: number)
+                        try goToOrSay(line: number)
                     }
                 } else {
-                    message = "Did not understand \"\(text)\""
+                    say(.notUnderstood, ["text": .plain(text)])
                 }
             } catch {
-                message = "Error: \(error)"
+                say(.error, ["error": .error(error)])
             }
         }
     }
 
     /// Go to an exact byte offset, typed as a plain number or in hex.
     private func promptGoToByte() {
-        ask("Go to byte (123 = decimal; 0x7B, 7Bh or any A-F digit = hex): ") { [self] answer in
+        ask(.askGoToByte) { [self] answer in
             guard let text = answer?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return }
             guard let offset = Session.byteOffset(text) else {
-                message = "Did not understand \"\(text)\""
+                say(.notUnderstood, ["text": .plain(text)])
                 return
             }
             do {
                 try editor.goTo(offset: offset)
-                if offset > document.count { message = "The file ends at byte \(document.count)" }
+                if offset > document.count { say(.fileEndsAt, ["offset": .number(document.count)]) }
             } catch {
-                message = "Error: \(error)"
+                say(.error, ["error": .error(error)])
             }
         }
     }
 
     private func promptGoToPercent() {
-        ask("Go to percent (0-100): ") { [self] answer in
+        ask(.askGoToPercent) { [self] answer in
             guard var text = answer?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return }
             if text.hasSuffix("%") { text.removeLast() }
             guard let percent = Session.number(text) else {
-                message = "Did not understand \"\(text)\""
+                say(.notUnderstood, ["text": .plain(text)])
                 return
             }
-            do { try editor.goTo(fraction: percent / 100) } catch { message = "Error: \(error)" }
+            do { try editor.goTo(fraction: percent / 100) } catch { say(.error, ["error": .error(error)]) }
         }
     }
 
     private func promptGoToLine() {
-        ask("Go to line: ") { [self] answer in
+        ask(.askGoToLine) { [self] answer in
             guard let text = answer?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return }
             guard let number = Int(text), number > 0 else {
-                message = "Did not understand \"\(text)\""
+                say(.notUnderstood, ["text": .plain(text)])
                 return
             }
-            do { try goTo(line: number) } catch { message = "Error: \(error)" }
+            do { try goToOrSay(line: number) } catch { say(.error, ["error": .error(error)]) }
         }
     }
 
     private func promptGoToColumn() {
-        ask("Go to column (character in this line): ") { [self] answer in
+        ask(.askGoToColumn) { [self] answer in
             guard let text = answer?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return }
             guard let number = Int(text), number > 0 else {
-                message = "Did not understand \"\(text)\""
+                say(.notUnderstood, ["text": .plain(text)])
                 return
             }
             do {
-                if try !editor.goTo(column: number) { message = "This line is not indexed yet" }
+                if try !editor.goTo(column: number) { say(.thisLineNotIndexed) }
             } catch {
-                message = "Error: \(error)"
+                say(.error, ["error": .error(error)])
             }
         }
     }
+
+	// MARK: Searching for a program
+
+	public enum FindResult: Sendable, Equatable {
+		/// Found, selected and shown.
+		case found(Range<Int>)
+		case notFound
+		/// The content changed while the search ran, or another one was started.
+		case cancelled
+		case failed(String)
+	}
+
+	public enum ReplaceResult: Sendable, Equatable {
+		case replaced(count: Int)
+		case notFound
+		case cancelled
+		case refused
+		case failed(String)
+	}
+
+	/// Searches from the cursor, on another thread, without questions or messages.
+	/// `done` is called on the session's thread, from `drain()` (at once if there is
+	/// nothing to search for). A new search ends the one that is running. Afterwards
+	/// `.findNext` and `.findPrevious` go on with the same text.
+	public func find(
+		_ text: String, backward: Bool = false, wraps: Bool = true, done: @escaping (FindResult) -> Void
+	) {
+		cancelRequest()
+		guard !text.isEmpty, let pattern = editor.pattern(from: text) else { return done(.notFound) }
+		remember(text, pattern)
+		let job = editor.searchJob(pattern: pattern, backward: backward, wraps: wraps)
+		start({ try job.run(isCancelled: $0).map { [$0] } ?? [] }, version: job.version) { [self] result, version in
+			do {
+				guard let range = try result.get().first else {
+					return done(version == document.snapshotVersion ? .notFound : .cancelled)
+				}
+				done(try editor.show(match: range, version: version) ? .found(range) : .cancelled)
+			} catch is CancellationError {
+				done(.cancelled)
+			} catch {
+				done(.failed("\(error)"))
+			}
+		}
+	}
+
+	/// Replaces the hit that `find` selected. False if there is none (or read-only).
+	@discardableResult
+	public func replaceFound(with text: String) throws -> Bool {
+		guard !isReadOnly, let match = editor.match, match == editor.selection else { return false }
+		defer { reportChange() }
+		try editor.replaceSelection(with: text.isEmpty ? [] : editor.pattern(from: text) ?? [])
+		return true
+	}
+
+	/// Replaces every occurrence in one undo step. `done` is called as for `find`.
+	public func replaceAll(_ text: String, with replacement: String, done: @escaping (ReplaceResult) -> Void) {
+		cancelRequest()
+		guard !isReadOnly else { return done(.refused) }
+		guard !text.isEmpty, let pattern = editor.pattern(from: text) else { return done(.notFound) }
+		remember(text, pattern)
+		let bytes = replacement.isEmpty ? [] : editor.pattern(from: replacement) ?? []
+		let job = editor.findAllJob(pattern: pattern)
+		start({ try job.run(isCancelled: $0) }, version: job.version) { [self] result, version in
+			do {
+				let ranges = try result.get()
+				guard version == document.snapshotVersion else { return done(.cancelled) }
+				if ranges.isEmpty { return done(.notFound) }
+				guard !isReadOnly else { return done(.refused) }
+				done(try editor.replaceAll(ranges, with: bytes, version: version) ? .replaced(count: ranges.count) : .cancelled)
+			} catch is CancellationError {
+				done(.cancelled)
+			} catch {
+				done(.failed("\(error)"))
+			}
+		}
+	}
+
+	/// Ends a search that `find` or `replaceAll` started; it reports `.cancelled`.
+	public func cancelRequest() {
+		guard let request else { return }
+		self.request = nil
+		request.cancel.set()
+		request.done(.failure(CancellationError()), document.version)
+	}
+
+	private func remember(_ text: String, _ pattern: [UInt8]) {
+		lastFindText = text
+		lastPattern = pattern
+	}
+
+	private func start(
+		_ work: @escaping @Sendable (_ isCancelled: () -> Bool) throws -> [Range<Int>], version: Int,
+		done: @escaping (Result<[Range<Int>], Error>, Int) -> Void
+	) {
+		requestID += 1
+		let id = requestID
+		let cancel = CancelFlag()
+		request = (id, cancel, done)
+		background { post in
+			let result = Result { try work { cancel.isSet } }
+			post(.requested(id: id, result: result, version: version))
+		}
+	}
+
+	/// Makes `bytes` the whole content (it changed elsewhere), as one undo step. The
+	/// cursor and the view stay with the text they are at. Works in a read-only
+	/// document too. False if this is the content already.
+	@discardableResult
+	public func replaceContent(with bytes: [UInt8]) throws -> Bool {
+		defer { reportChange() }
+		return try editor.replaceContent(with: bytes)
+	}
 
     /// A byte offset as typed: decimal, or hex when marked with 0x, a trailing h, or by its digits.
     static func byteOffset(_ text: String) -> Int? {
@@ -981,12 +1200,14 @@ public final class Session {
         Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "."))
     }
 
-    private func goTo(line number: Int) throws {
+    private func goToOrSay(line number: Int) throws {
         if try !editor.goTo(line: number) {
             let status = try editor.status()
-            message = status.lineCount == nil
-                ? "Line \(number) is not indexed yet (\(Int(status.indexedFraction * 100))% done)"
-                : "There is no line \(number) (the file has \(status.lineCount!) lines)"
+            if let lines = status.lineCount {
+				say(.noSuchLine, ["line": .number(number), "count": .number(lines)])
+			} else {
+				say(.lineNotIndexed, ["line": .number(number), "percent": .number(Int(status.indexedFraction * 100))])
+			}
         }
     }
 
@@ -994,7 +1215,7 @@ public final class Session {
 
     private func save(then: (() -> Void)? = nil) {
         guard document.path != nil else {
-            ask("Save as: ", kind: .savePath) { [self] answer in
+            ask(.askSaveAs, kind: .savePath) { [self] answer in
                 guard let path = answer, !path.isEmpty else { return }
                 saveAs(path, then: then)
             }
@@ -1004,17 +1225,23 @@ public final class Session {
         switch plan.strategy {
         case .shiftInPlace where plan.bytesToWrite >= Session.bigSave:
             choose(
-                savesAreProtected
-                    ? "Saving moves \(humanSize(plan.bytesToWrite)) inside the file (protected by the journal)."
-                    : "Saving moves \(humanSize(plan.bytesToWrite)) inside the file; interrupting it damages the file.",
-                [("y", "go"), ("s", "safe copy (needs \(humanSize(document.count)) free)"), ("n", "cancel")]
+				CodedText(
+					savesAreProtected ? .askMoveProtected : .askMoveUnprotected,
+					["size": .plain(humanSize(plan.bytesToWrite))]),
+				[
+					("y", CodedText(.answerGo)),
+					("s", CodedText(.answerSafeCopy, ["size": .plain(humanSize(document.count))])),
+					("n", CodedText(.answerCancel)),
+				]
             ) { [self] answer in
                 if answer == "y" { performSave(mode: .inPlace, then: then) }
                 if answer == "s" { performSave(mode: .safeRewrite, then: then) }
             }
         case .rewrite where plan.bytesToWrite >= Session.bigSave:
-            choose("Saving writes a new \(humanSize(plan.bytesToWrite)) copy of the file.", [("y", "go"), ("n", "cancel")]) {
-                [self] answer in
+			choose(
+				CodedText(.askRewrite, ["size": .plain(humanSize(plan.bytesToWrite))]),
+				[("y", CodedText(.answerGo)), ("n", CodedText(.answerCancel))]
+			) { [self] answer in
                 if answer == "y" { performSave(mode: saveMode, then: then) }
             }
         default:
@@ -1029,20 +1256,23 @@ public final class Session {
             do {
                 try document.save(to: target, progress: progressReporter())
                 editor.chooseLanguage(forPath: target)
-                message = "Saved \(humanSize(document.count)) to \(path)"
+                say(.savedAs, ["size": .plain(humanSize(document.count)), "path": .plain(path)])
                 warnedAboutExternalChange = false
                 rememberTail()
                 startIndexer()
                 then?()
             } catch {
-                message = "Save failed: \(error)"
+                say(.saveFailed, ["error": .error(error)])
             }
         }
         guard confirmsOverwrite, FileManager.default.fileExists(atPath: target) else {
             write()
             return
         }
-        choose("\(path) already exists.", [("o", "overwrite it"), ("n", "cancel")]) { answer in
+        choose(
+			CodedText(.askFileExists, ["path": .plain(path)]),
+			[("o", CodedText(.answerOverwrite)), ("n", CodedText(.answerCancel))]
+		) { answer in
             if answer == "o" { write() }
         }
     }
@@ -1050,10 +1280,11 @@ public final class Session {
     /// The save runs on this thread, so progress is handed straight to the front end.
     private func progressReporter() -> (Int, Int) -> Void {
         var last = Date()
-        return { [showProgress] done, total in
+        return { [showProgress, texts] done, total in
             guard Date().timeIntervalSince(last) > 0.1, total > 0 else { return }
             last = Date()
-            showProgress("Saving… \(done * 100 / total)% of \(humanSize(total))")
+            showProgress(texts.string(CodedText(
+				.saving, ["percent": .number(done * 100 / total), "size": .plain(humanSize(total))])))
         }
     }
 
@@ -1061,13 +1292,14 @@ public final class Session {
         do {
             let plan = try document.save(
                 mode: mode, ignoringExternalChanges: force, unprotected: unprotected, progress: progressReporter())
+			let size: [String: CodedText.Value] = ["size": .plain(humanSize(plan.bytesToWrite))]
             switch plan.strategy {
-            case .nothing: message = "No changes to save"
-            case .patchInPlace: message = "Saved: wrote \(humanSize(plan.bytesToWrite)) in place, the rest of the file was not touched"
-            case .shiftInPlace: message = "Saved: moved and wrote \(humanSize(plan.bytesToWrite)) in place"
-            case .rewrite: message = "Saved: wrote a new copy (\(humanSize(plan.bytesToWrite)))"
+            case .nothing: say(.nothingToSave)
+            case .patchInPlace: say(.savedInPlace, size)
+            case .shiftInPlace: say(.savedMoving, size)
+            case .rewrite: say(.savedCopy, size)
             }
-            if !plan.keepsUndo { message += " (undo history cleared)" }
+            if !plan.keepsUndo { sayMore(.undoCleared) }
             // A `#!` line typed since the file was opened counts from now on.
             editor.chooseLanguage(forPath: document.path)
             warnedAboutExternalChange = false
@@ -1076,8 +1308,8 @@ public final class Session {
             then?()
         } catch RawEditError.fileChangedOnDisk {
             choose(
-                "Another program changed the file.",
-                [("o", "overwrite it"), ("r", "reload from disk (lose my edits)"), ("n", "cancel")]
+				CodedText(.askChangedOnDisk),
+				[("o", CodedText(.answerOverwrite)), ("r", CodedText(.answerReload)), ("n", CodedText(.answerCancel))]
             ) { [self] answer in
                 if answer == "o" { performSave(mode: mode, force: true, unprotected: unprotected, then: then) }
                 if answer == "r" {
@@ -1087,22 +1319,22 @@ public final class Session {
                         try editor.reveal()
                         rememberTail()
                         startIndexer()
-                        message = "Reloaded from disk"
+                        say(.reloaded)
                     } catch {
-                        message = "Reload failed: \(error)"
+                        say(.reloadFailed, ["error": .error(error)])
                     }
                 }
             }
         } catch RawEditError.saveNotProtected(let reason) {
             // Nothing was touched yet.
             choose(
-                "This save cannot be protected (\(reason)); interrupting it would damage the file.",
-                [("y", "save anyway"), ("n", "cancel")]
+				CodedText(.askNotProtected, ["reason": .text(reason)]),
+				[("y", CodedText(.answerSaveAnyway)), ("n", CodedText(.answerCancel))]
             ) { [self] answer in
                 if answer == "y" { performSave(mode: mode, force: force, unprotected: true, then: then) }
             }
         } catch {
-            message = "Save failed: \(error)"
+            say(.saveFailed, ["error": .error(error)])
             _ = noteJournalProblem()
         }
     }
@@ -1112,7 +1344,10 @@ public final class Session {
             finish()
             return
         }
-        choose("There are unsaved changes.", [("s", "save and quit"), ("d", "discard"), ("c", "cancel")]) { [self] answer in
+        choose(
+			CodedText(.askUnsaved),
+			[("s", CodedText(.answerSaveAndQuit)), ("d", CodedText(.answerDiscard)), ("c", CodedText(.answerCancel))]
+		) { [self] answer in
             if answer == "d" { finish() }
             if answer == "s" { save { [self] in finish() } }
         }
@@ -1127,8 +1362,8 @@ public final class Session {
             fileName: document.path.map { ($0 as NSString).lastPathComponent },
             isModified: document.isModified, size: document.count, mode: editor.mode, overwrite: editor.overwrite,
             encoding: editor.encoding, wrap: editor.wrap, isLocked: document.isLocked,
-            isInMemory: document.isInMemory, isSelecting: isSelecting,
-            isJournaling: document.isJournaling, journalProblem: document.journalProblem,
+            isInMemory: document.isInMemory, isSelecting: isSelecting, isReadOnly: isReadOnly,
+            isJournaling: document.isJournaling, journalProblem: document.journalProblem.map(texts.string),
             position: try? editor.status())
     }
 }
@@ -1143,6 +1378,8 @@ enum Note: Sendable {
     case foundAll(id: Int, ranges: [Range<Int>], version: Int)
     case failed(id: Int, text: String)
     case indexProgress
+	/// The result of a `find` or `replaceAll` that a program asked for.
+	case requested(id: Int, result: Result<[Range<Int>], Error>, version: Int)
 }
 
 /// Results posted by worker threads for the session's thread.

@@ -1,9 +1,10 @@
+#if canImport(AppKit)
 import AppKit
 import RawEditEditor
 import RawEditSession
 
 @MainActor
-protocol GridViewDelegate: AnyObject {
+public protocol GridViewDelegate: AnyObject {
     func gridView(_ view: GridView, perform command: Command)
     /// The number of cells that fit has changed.
     func gridViewDidResize(_ view: GridView)
@@ -18,10 +19,28 @@ protocol GridViewDelegate: AnyObject {
 /// The part of the window that shows the document. It owns keyboard, mouse and
 /// scroll wheel and turns them into commands; the drawing is left to a
 /// `FrameRenderer`, whose view fills this one.
-final class GridView: NSView {
-    weak var delegate: GridViewDelegate?
+public final class GridView: NSView {
+	/// Which keys the view answers to by itself.
+	public enum Keys: Sendable {
+		/// The terminal version's keys (Ctrl with letters and arrows, F1, F3, F4, Insert)
+		/// besides the Mac's own text keys.
+		case terminal
+		/// Only the Mac's own text keys, as the system binds them. The function keys and
+		/// Insert go on to whoever is next in the responder chain; other commands are for
+		/// the program around the view to send.
+		case system
+	}
 
-    var renderer: FrameRenderer {
+    public weak var delegate: GridViewDelegate?
+	public var keys = Keys.terminal
+	/// False: keys that would select something in order to delete it do nothing.
+	public var isEditable = true
+	/// Whether files dropped on the view are taken (and passed to the delegate).
+	public var acceptsDroppedFiles = true {
+		didSet { if acceptsDroppedFiles { registerForDraggedTypes([.fileURL]) } else { unregisterDraggedTypes() } }
+	}
+
+    public var renderer: FrameRenderer {
         didSet {
             oldValue.view.removeFromSuperview()
             install(renderer)
@@ -34,7 +53,7 @@ final class GridView: NSView {
     private var markedText = ""
     private var lastSize = CGSize.zero
 
-    init(renderer: FrameRenderer) {
+    public init(renderer: FrameRenderer) {
         self.renderer = renderer
         super.init(frame: .zero)
         install(renderer)
@@ -50,26 +69,26 @@ final class GridView: NSView {
         addSubview(renderer.view)
     }
 
-    override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
+    public override var isFlipped: Bool { true }
+    public override var acceptsFirstResponder: Bool { true }
 
-    override func becomeFirstResponder() -> Bool {
+    public override func becomeFirstResponder() -> Bool {
         delegate?.gridViewFocusChanged(self)
         return true
     }
 
-    override func resignFirstResponder() -> Bool {
+    public override func resignFirstResponder() -> Bool {
         delegate?.gridViewFocusChanged(self)
         return true
     }
 
     /// How many whole cells fit.
-    var gridSize: (columns: Int, rows: Int) {
+    public var gridSize: (columns: Int, rows: Int) {
         let cell = renderer.cellSize
         return (max(Int(bounds.width / cell.width), 1), max(Int(bounds.height / cell.height), 1))
     }
 
-    override func layout() {
+    public override func layout() {
         super.layout()
         if bounds.size != lastSize {
             lastSize = bounds.size
@@ -85,7 +104,15 @@ final class GridView: NSView {
 
     /// Keys are taken in this order: the terminal version's keys (so that both
     /// versions answer to the same ones), then the Mac's own text keys.
-    override func keyDown(with event: NSEvent) {
+    public override func keyDown(with event: NSEvent) {
+		if keys == .system {
+			// The function keys (Insert, which arrives as Help, is one) are not text.
+			switch event.specialKey {
+			case .insert?, .help?: return super.keyDown(with: event)
+			case let key? where (0xF704...0xF726).contains(key.rawValue): return super.keyDown(with: event)
+			default: return interpretKeyEvents([event])
+			}
+		}
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let shift = flags.contains(.shift)
         let control = flags.contains(.control)
@@ -157,7 +184,7 @@ final class GridView: NSView {
         return true
     }
 
-    override func doCommand(by selector: Selector) {
+    public override func doCommand(by selector: Selector) {
         switch selector {
         case #selector(moveLeft(_:)), #selector(moveBackward(_:)): send(.move(.left))
         case #selector(moveRight(_:)), #selector(moveForward(_:)): send(.move(.right))
@@ -206,23 +233,30 @@ final class GridView: NSView {
             send(.deleteBackward)
         case #selector(deleteForward(_:)): send(.deleteForward)
         case #selector(deleteWordBackward(_:)):
+			guard isEditable else { return }
             send(.move(.wordLeft, extend: true))
             send(.deleteBackward)
         case #selector(deleteWordForward(_:)):
+			guard isEditable else { return }
             send(.move(.wordRight, extend: true))
             send(.deleteForward)
         case #selector(deleteToBeginningOfLine(_:)):
+			guard isEditable else { return }
             send(.move(.lineStart, extend: true))
             send(.deleteBackward)
         case #selector(deleteToEndOfLine(_:)), #selector(deleteToEndOfParagraph(_:)):
+			guard isEditable else { return }
             send(.move(.lineEnd, extend: true))
             send(.deleteForward)
 
         case #selector(insertNewline(_:)), #selector(insertLineBreak(_:)),
             #selector(insertNewlineIgnoringFieldEditor(_:)):
             send(.newline)
-        case #selector(insertTab(_:)), #selector(insertBacktab(_:)), #selector(insertTabIgnoringFieldEditor(_:)):
+        case #selector(insertTab(_:)), #selector(insertTabIgnoringFieldEditor(_:)):
             send(.tab)
+		case #selector(insertBacktab(_:)): send(.backTab)
+		case #selector(selectAll(_:)): send(.selectAll)
+		case #selector(selectLine(_:)), #selector(selectParagraph(_:)): send(.selectLine)
         case #selector(cancelOperation(_:)): send(.escape)
         default: break
         }
@@ -236,13 +270,13 @@ final class GridView: NSView {
         return (Int((point.x / cell.width).rounded(.down)), Int((point.y / cell.height).rounded(.down)))
     }
 
-    override func mouseDown(with event: NSEvent) {
+    public override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let (column, row) = cell(at: event)
         send(.click(column: max(column, 0), row: max(row, 0), extend: event.modifierFlags.contains(.shift)))
     }
 
-    override func mouseDragged(with event: NSEvent) {
+    public override func mouseDragged(with event: NSEvent) {
         let (column, row) = cell(at: event)
         // Dragging past the top or bottom edge scrolls on.
         if row < 0 { send(.scrollRows(-1)) }
@@ -250,7 +284,7 @@ final class GridView: NSView {
         send(.click(column: max(column, 0), row: min(max(row, 0), gridSize.rows - 1), extend: true))
     }
 
-    override func scrollWheel(with event: NSEvent) {
+    public override func scrollWheel(with event: NSEvent) {
         let cell = renderer.cellSize
         var rows = 0
         var columns = 0
@@ -278,11 +312,11 @@ final class GridView: NSView {
         return (urls ?? []).map { $0.path }
     }
 
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         droppedPaths(sender).isEmpty ? [] : .copy
     }
 
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let paths = droppedPaths(sender)
         guard !paths.isEmpty else { return false }
         delegate?.gridView(self, openFiles: paths)
@@ -302,30 +336,31 @@ extension GridView: NSTextInputClient {}
 #endif
 
 extension GridView {
-    func insertText(_ string: Any, replacementRange: NSRange) {
+    public func insertText(_ string: Any, replacementRange: NSRange) {
         markedText = ""
         let text = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
         if !text.isEmpty { send(.insert(text: text)) }
     }
 
-    func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+    public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         markedText = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
     }
 
-    func unmarkText() { markedText = "" }
-    func hasMarkedText() -> Bool { !markedText.isEmpty }
-    func markedRange() -> NSRange {
+    public func unmarkText() { markedText = "" }
+    public func hasMarkedText() -> Bool { !markedText.isEmpty }
+    public func markedRange() -> NSRange {
         markedText.isEmpty ? NSRange(location: NSNotFound, length: 0) : NSRange(location: 0, length: markedText.utf16.count)
     }
-    func selectedRange() -> NSRange { NSRange(location: NSNotFound, length: 0) }
-    func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
-    func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? { nil }
-    func characterIndex(for point: NSPoint) -> Int { 0 }
+    public func selectedRange() -> NSRange { NSRange(location: NSNotFound, length: 0) }
+    public func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
+    public func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? { nil }
+    public func characterIndex(for point: NSPoint) -> Int { 0 }
 
     /// Where an input method puts its window: at the view's top left corner.
-    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+    public func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
         let cell = renderer.cellSize
         let local = NSRect(x: 0, y: 0, width: cell.width, height: cell.height)
         return window?.convertToScreen(convert(local, to: nil)) ?? .zero
     }
 }
+#endif

@@ -1,5 +1,24 @@
 import Foundation
 
+/// What a journal is about when no file holds the content: the program around the
+/// document keeps it, and gives it again after a crash.
+struct HostedContent {
+	/// Where the journal goes; nowhere else.
+	var journalPath: String
+	/// What the program calls the content (a path, an identifier).
+	var name: String
+	/// Size and check of the content the edits are relative to.
+	var size: Int
+	var check: UInt64
+
+	init(journalPath: String, name: String, content: [UInt8]) {
+		self.journalPath = journalPath
+		self.name = name
+		size = content.count
+		check = JournalHasher.hash(seed: 2, content)
+	}
+}
+
 /// What the document knows about its edit journal.
 struct JournalState {
     /// Edits are journaled (when the document has a file to journal against).
@@ -10,7 +29,7 @@ struct JournalState {
     /// holds what was added since it was started.
     var addBase = 0
     /// Why edits are not journaled although they should be.
-    var problem: String?
+    var problem: CodedText?
     /// A journal an earlier session left behind, until it is decided what to do with it.
     var found: FoundJournal?
     /// Records are being read back: nothing is written.
@@ -19,6 +38,8 @@ struct JournalState {
     var unprotectedSave = false
     /// A save in place was announced in the journal; nothing more is appended to it.
     var sealed: SealedSave?
+	/// Set for content that the program around the document keeps.
+	var hosted: HostedContent?
 }
 
 /// A save in place of a document that reads its file, as the journal announces it.
@@ -59,7 +80,7 @@ struct FoundJournal {
         /// A save in place did not finish; the file is in between.
         case fileSave(FileSaveInfo)
         case memorySave(MemorySaveInfo)
-        case unusable(String)
+        case unusable(CodedText)
     }
 
     let path: String
@@ -178,7 +199,7 @@ public enum JournalFinding: Sendable, Equatable {
     /// A save was interrupted: the file on disk is half old, half new.
     case interruptedSave
     /// A journal that cannot be applied to the file as it is now.
-    case unusable(reason: String)
+    case unusable(reason: CodedText)
 }
 
 extension Document {
@@ -189,7 +210,7 @@ extension Document {
 
     /// Why edits are not journaled although `isJournaling`: the journal cannot be
     /// written, or the file is open elsewhere. Nil when all is well.
-    public var journalProblem: String? { journal.enabled ? journal.problem : nil }
+    public var journalProblem: CodedText? { journal.enabled ? journal.problem : nil }
 
     /// A journal that an earlier session left beside the file. Until it is restored,
     /// finished or discarded, the document must not be edited.
@@ -218,6 +239,7 @@ extension Document {
 
     /// The file a journal would describe; nil while the document has no file.
     var journalTarget: String? {
+		if let hosted = journal.hosted { return hosted.name }
         guard let path, original is FileSource || diskCopy != nil else { return nil }
         return Document.destination(of: path)
     }
@@ -231,6 +253,7 @@ extension Document {
     }
 
     private var journalCandidates: [String] {
+		if let hosted = journal.hosted { return [hosted.journalPath] }
         guard let target = journalTarget else { return [] }
         return [JournalLocation.beside(target), JournalLocation.fallback(for: target, in: tuning.journalDirectory)]
             .compactMap { $0 }
@@ -247,12 +270,12 @@ extension Document {
         guard let target = journalTarget else { return nil }
         let candidates = journalCandidates
         if let taken = candidates.first(where: { FileManager.default.fileExists(atPath: $0) }) {
-            journal.problem = "a journal of this file exists already (\(taken)): is the file open in another RawEdit?"
+            journal.problem = CodedText(.journalTaken, ["path": .plain(taken)])
             return nil
         }
         let header = JournalHeader(
             path: target, identity: (original as? FileSource)?.file.identity() ?? diskCopy?.identity,
-            baseSize: original.count, modified: stamp?.modified)
+            baseSize: original.count, modified: stamp?.modified, contentCheck: journal.hosted?.check)
         var failure: Error?
         for candidate in candidates {
             do {
@@ -263,7 +286,7 @@ extension Document {
             }
         }
         guard let writer = journal.writer else {
-            journal.problem = "the edit journal cannot be written" + (failure.map { ": \($0)" } ?? "")
+            journal.problem = failure.map { CodedText(.journalWriteFailed, ["error": .error($0)]) } ?? CodedText(.journalNotWritable)
             return nil
         }
         // Edits made before the journal existed: the whole present state goes in as one edit.
@@ -287,7 +310,7 @@ extension Document {
     }
 
     private func journalFailed(_ error: Error) {
-        journal.problem = "the edit journal cannot be written: \(error)"
+        journal.problem = CodedText(.journalWriteFailed, ["error": .error(error)])
     }
 
     /// Appends `bytes` as `add` records (several if there are very many).
@@ -457,17 +480,17 @@ extension Document {
         guard journal.enabled, journal.found == nil, let target = journalTarget else { return }
         for candidate in journalCandidates where FileManager.default.fileExists(atPath: candidate) {
             guard let opened = try? openFile(path: candidate, mode: .readWrite) else {
-                journal.problem = "a journal of this file exists (\(candidate)) but cannot be opened"
+                journal.problem = CodedText(.journalCannotOpen, ["path": .plain(candidate)])
                 return
             }
             let file = tuning.wrapFile?(opened) ?? opened
             #if !os(Windows)
             guard file.tryLock() else {
-                journal.problem = "this file is open in another RawEdit: edits made here are not journaled"
+                journal.problem = CodedText(.journalFileOpenElsewhere)
                 return
             }
             #endif
-            if let found = Document.examine(file, path: candidate, target: target) {
+            if let found = Document.examine(file, path: candidate, target: target, hosted: journal.hosted) {
                 journal.found = found
                 return
             }
@@ -478,7 +501,9 @@ extension Document {
     }
 
     /// Reads a journal through and says what it is. Nil if it holds nothing.
-    static func examine(_ file: any RandomAccessFile, path: String, target: String) -> FoundJournal? {
+    static func examine(
+		_ file: any RandomAccessFile, path: String, target: String, hosted: HostedContent? = nil
+	) -> FoundJournal? {
         let size = (try? file.size()) ?? 0
         var found = FoundJournal(path: path, file: file, size: size, kind: .edits)
         found.lastChange = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
@@ -491,11 +516,11 @@ extension Document {
         case .incomplete:
             return nil
         case .foreign:
-            found.kind = .unusable("it is damaged, or was written by another version of RawEdit")
+            found.kind = .unusable(CodedText(.journalDamaged))
             return found
         }
         guard header.path == target else {
-            found.kind = .unusable("it belongs to another file (\(header.path))")
+            found.kind = .unusable(CodedText(.journalOfOtherFile, ["path": .plain(header.path)]))
             return found
         }
         found.headerEnd = end
@@ -540,14 +565,20 @@ extension Document {
         found.kind = kind
         let now = FileIdentity.of(path: target)
         if let then = header.identity, let now, then != now {
-            found.kind = .unusable("the file was replaced by another one since")
+            found.kind = .unusable(CodedText(.journalFileReplaced))
             return found
         }
         if case .edits = kind {
             guard found.edits > 0 else { return nil }
+			if let hosted {
+				if header.contentCheck != hosted.check || header.baseSize != hosted.size {
+					found.kind = .unusable(CodedText(.journalContentChanged))
+				}
+				return found
+			}
             let stamp = FileStamp.read(target)
             if stamp?.size != header.baseSize || (header.modified != nil && stamp?.modified != header.modified) {
-                found.kind = .unusable("the file has changed since those edits were made")
+                found.kind = .unusable(CodedText(.journalFileChanged))
             }
         }
         return found
@@ -570,10 +601,10 @@ extension Document {
     @discardableResult
     public func restoreFoundJournal() throws -> (edits: Int, complete: Bool) {
         guard let found = journal.found, case .edits = found.kind else {
-            throw RawEditError.journal("there are no journaled edits to restore")
+            throw RawEditError.journal(CodedText(.journalNothingToRestore))
         }
         guard !differsFromBase, undoStack.isEmpty, redoStack.isEmpty else {
-            throw RawEditError.journal("edits can only be restored into a document that was not edited")
+            throw RawEditError.journal(CodedText(.journalAlreadyEdited))
         }
         let base = add.count
         var reader = JournalReader(file: found.file, size: found.editsEnd, position: found.headerEnd, chain: found.headerChain)
@@ -712,7 +743,7 @@ extension Document {
         if journal.sealed != nil { return true }
         if journalWriter() != nil { return true }
         guard unprotected else {
-            throw RawEditError.saveNotProtected(reason: journal.problem ?? "there is no edit journal")
+            throw RawEditError.saveNotProtected(reason: journal.problem ?? CodedText(.journalNone))
         }
         // A journal that stopped being written says nothing true about this save.
         journal.writer?.remove()
@@ -724,7 +755,7 @@ extension Document {
     /// the journal is what an interrupted save is finished from.
     func sealFileSave(oldCount: Int, newCount: Int, movedBytes: Int, moves: Int) throws -> SaveSlots {
         guard let writer = journalWriter() else {
-            throw RawEditError.saveNotProtected(reason: journal.problem ?? "there is no edit journal")
+            throw RawEditError.saveNotProtected(reason: journal.problem ?? CodedText(.journalNone))
         }
         let batchSize = min(tuning.journalBatchSize, movedBytes)
         let maxEntries = min(tuning.journalMaxEntries, max(moves, 1))
@@ -736,7 +767,7 @@ extension Document {
         do {
             try writer.flush()
         } catch {
-            throw RawEditError.saveNotProtected(reason: "the edit journal cannot be written: \(error)")
+            throw RawEditError.saveNotProtected(reason: CodedText(.journalWriteFailed, ["error": .error(error)]))
         }
         let rollback = (writer.position, writer.chain)
         do {
@@ -753,7 +784,7 @@ extension Document {
             return slots
         } catch {
             writer.rollBack(to: rollback.0, chain: rollback.1)
-            throw RawEditError.saveNotProtected(reason: "the edit journal cannot be written: \(error)")
+            throw RawEditError.saveNotProtected(reason: CodedText(.journalWriteFailed, ["error": .error(error)]))
         }
     }
 
@@ -761,12 +792,12 @@ extension Document {
     /// goes into the journal first.
     func sealMemorySave(content: [UInt8]) throws {
         guard let writer = journalWriter() else {
-            throw RawEditError.saveNotProtected(reason: journal.problem ?? "there is no edit journal")
+            throw RawEditError.saveNotProtected(reason: journal.problem ?? CodedText(.journalNone))
         }
         do {
             try writer.flush()
         } catch {
-            throw RawEditError.saveNotProtected(reason: "the edit journal cannot be written: \(error)")
+            throw RawEditError.saveNotProtected(reason: CodedText(.journalWriteFailed, ["error": .error(error)]))
         }
         let rollback = (writer.position, writer.chain)
         do {
@@ -794,7 +825,7 @@ extension Document {
             try writer.sync()
         } catch {
             writer.rollBack(to: rollback.0, chain: rollback.1)
-            throw RawEditError.saveNotProtected(reason: "the edit journal cannot be written: \(error)")
+            throw RawEditError.saveNotProtected(reason: CodedText(.journalWriteFailed, ["error": .error(error)]))
         }
         journal.sealed = SealedSave(kind: .memory, version: version)
     }
@@ -803,7 +834,7 @@ extension Document {
     /// opening the file again can finish it.
     func saveWasInterrupted(_ error: Error) {
         guard journal.sealed != nil else { return }
-        journal.problem = "the last save was interrupted (\(error)): save again, or open the file again to finish it"
+        journal.problem = CodedText(.journalSaveInterrupted, ["error": .error(error)])
     }
 
     // MARK: Finishing an interrupted save
@@ -812,7 +843,7 @@ extension Document {
     /// the file as it is after that save.
     public func finishInterruptedSave(progress: ((_ written: Int, _ total: Int) -> Void)? = nil) throws {
         guard let found = journal.found, let target = journalTarget else {
-            throw RawEditError.journal("there is no interrupted save to finish")
+            throw RawEditError.journal(CodedText(.journalNoSaveToFinish))
         }
         switch found.kind {
         case .memorySave(let info):
@@ -839,7 +870,7 @@ extension Document {
                 file: found.file, size: found.editsEnd, position: found.headerEnd, chain: found.headerChain)
             let result = helper.replay(&reader, addBase: 0)
             guard !result.damaged, result.end == found.editsEnd, helper.count == info.newCount else {
-                throw RawEditError.journal("the journal does not match the save it was written for")
+                throw RawEditError.journal(CodedText(.journalDoesNotMatch))
             }
             helper.journal.enabled = true
             helper.journal.writer = EditJournal(
@@ -848,7 +879,7 @@ extension Document {
             // Ends with the journal removed.
             try helper.saveInPlace(path: target, plan: helper.resumedPlan(), protected: true, progress: progress)
         case .edits, .unusable:
-            throw RawEditError.journal("there is no interrupted save to finish")
+            throw RawEditError.journal(CodedText(.journalNoSaveToFinish))
         }
         found.file.unlock()
         try? FileManager.default.removeItem(atPath: found.path)

@@ -12,24 +12,32 @@ public enum RawEditError: Error, CustomStringConvertible {
     case io(operation: String, path: String, reason: String)
     case unexpectedEndOfFile(path: String)
     case noPath
+	/// The content belongs to a file, which only a save brings up to date.
+	case hasFile
     case fileChangedOnDisk(path: String)
     case fileLocked(path: String)
     /// Something about the edit journal.
-    case journal(String)
+    case journal(CodedText)
     /// A save in place would run without the journal that lets an interrupted save be finished.
-    case saveNotProtected(reason: String)
+    case saveNotProtected(reason: CodedText)
 
-    public var description: String {
-        switch self {
-        case .io(let operation, let path, let reason): return "\(operation) failed for \(path): \(reason)"
-        case .unexpectedEndOfFile(let path): return "unexpected end of file: \(path)"
-        case .noPath: return "the document has no file path yet"
-        case .fileChangedOnDisk(let path): return "the file was changed by another program: \(path)"
-        case .fileLocked(let path): return "the file is locked by another program (or locking is not supported here): \(path)"
-        case .journal(let text): return text
-        case .saveNotProtected(let reason): return "this save is not protected against being interrupted: \(reason)"
-        }
-    }
+	/// In English; `text` has the code for other languages.
+	public var description: String { text.description }
+
+	public var text: CodedText {
+		switch self {
+		case .io(let operation, let path, let reason):
+			return CodedText(
+				.errorIO, ["operation": .plain(operation), "path": .plain(path), "reason": .plain(reason)])
+		case .unexpectedEndOfFile(let path): return CodedText(.errorUnexpectedEnd, ["path": .plain(path)])
+		case .noPath: return CodedText(.errorNoPath)
+		case .hasFile: return CodedText(.errorHasFile)
+		case .fileChangedOnDisk(let path): return CodedText(.errorChangedOnDisk, ["path": .plain(path)])
+		case .fileLocked(let path): return CodedText(.errorLocked, ["path": .plain(path)])
+		case .journal(let text): return text
+		case .saveNotProtected(let reason): return CodedText(.errorNotProtected, ["reason": .text(reason)])
+		}
+	}
 }
 
 enum FileMode {

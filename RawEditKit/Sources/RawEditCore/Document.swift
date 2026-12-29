@@ -108,6 +108,13 @@ public final class Document {
     public internal(set) var isLocked = false
     /// Increases on every content change (edit, undo, redo, reload).
     public internal(set) var version = 0
+	/// Increases when the content changes; unlike `version`, not when a save only
+	/// moves where the same content is kept.
+	public private(set) var contentVersion = 0
+	/// What a snapshot is good for: as long as this is the same, one taken earlier still
+	/// shows the content. A save changes it too if it may rewrite the file that the
+	/// snapshot reads from, but not where the content is in memory.
+	public private(set) var snapshotVersion = 0
     var stamp: FileStamp?
 
     var undoStack: [[EditRecord]] = []
@@ -157,6 +164,19 @@ public final class Document {
         self.init(source: MemorySource(bytes), path: nil, tuning: Tuning())
         _ = try? lineIndexer.run()
     }
+
+	/// Content that the program around the document keeps, with an edit journal at
+	/// `journalPath`: unsaved edits survive a crash. `name` tells the program's texts
+	/// apart; after a crash, give the same name and the same bytes to get the edits
+	/// back (see `foundJournal`). Each time the program has stored the content, say so
+	/// with `markSaved`: the journal then starts afresh.
+	public convenience init(bytes: [UInt8], journalPath: String, name: String) {
+		self.init(
+			source: MemorySource(bytes), path: nil, options: Options(memory: .always, journal: true), tuning: Tuning())
+		_ = try? lineIndexer.run()
+		journal.hosted = HostedContent(journalPath: journalPath, name: name, content: bytes)
+		lookForJournal()
+	}
 
     /// Opens a file. A file that goes into memory (see `Options`) is read now and
     /// its lines are indexed; of any other nothing is read yet, so this is instant
@@ -279,6 +299,8 @@ public final class Document {
         let removed = table.splice(range, with: new)
         lineCum = [0]
         version += 1
+		contentVersion += 1
+		snapshotVersion += 1
         return EditRecord(
             offset: range.lowerBound,
             insertedLength: new.reduce(0) { $0 + $1.length },
@@ -580,12 +602,15 @@ public final class Document {
             index = NewlineIndex(source: source, shift: tuning.lineChunkShift)
         }
         rebase(onto: source, index: index, keepUndo: false)
+		contentVersion += 1
+		snapshotVersion += 1
         adopt(loaded, stampBefore: before)
     }
 
     /// Points the document at `source`, whose content must equal the current document content
     /// (after a save) or replace it (after a reload).
     func rebase(onto source: any ByteSource, index: NewlineIndex, keepUndo: Bool) {
+		if original is FileSource { snapshotVersion += 1 }
         original = source
         if !keepUndo {
             add = AppendBuffer()

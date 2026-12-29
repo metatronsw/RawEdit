@@ -1,4 +1,5 @@
 import AppKit
+import RawEditViews
 
 // RawEdit for macOS. The same options as the terminal version can follow the
 // program's name: RawEdit.app/Contents/MacOS/RawEdit --hex file +120

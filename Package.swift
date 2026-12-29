@@ -10,7 +10,8 @@ let languageVersions: [SwiftVersion] = [.v5]
 #endif
 
 // The programs: the terminal version and the macOS app. What they share is the
-// package in RawEditKit.
+// package in RawEditKit; the app's editor view is the package in RawEditViews.
+var packages: [Package.Dependency] = [.package(path: "RawEditKit")]
 let kit: [Target.Dependency] = ["RawEditCore", "RawEditEditor", "RawEditSession"].map {
     .product(name: $0, package: "RawEditKit")
 }
@@ -23,20 +24,22 @@ var targets: [Target] = [
 ]
 
 #if os(macOS)
-// Graphical front end for macOS (AppKit): Views draws and takes input, App has the
-// windows, menus and the start. `make app` wraps it into RawEdit.app.
+// Graphical front end for macOS (AppKit): windows, menus and the start around the
+// editor panel of RawEditViews. `make app` wraps it into RawEdit.app.
+let mac = kit + [.product(name: "RawEditViews", package: "RawEditViews")]
+packages.append(.package(path: "RawEditViews"))
 products.append(.executable(name: "RawEditMac", targets: ["RawEditMac"]))
-targets.append(.executableTarget(name: "RawEditMac", dependencies: kit, path: "Sources/Mac"))
+targets.append(.executableTarget(name: "RawEditMac", dependencies: mac, path: "Sources/Mac"))
 #endif
 
 #if compiler(>=6.0)
 targets.append(.testTarget(name: "raweditTests", dependencies: ["rawedit"], path: "Tests/TerminalTests"))
 #if os(macOS)
-targets.append(.testTarget(name: "RawEditMacTests", dependencies: ["RawEditMac"] + kit, path: "Tests/MacTests"))
+targets.append(.testTarget(name: "RawEditMacTests", dependencies: ["RawEditMac"] + mac, path: "Tests/MacTests"))
 #endif
 #endif
 
 let package = Package(
     name: "RawEdit", platforms: [.macOS(.v13)], products: products,
-    dependencies: [.package(path: "RawEditKit")], targets: targets,
+    dependencies: packages, targets: targets,
     swiftLanguageVersions: languageVersions)

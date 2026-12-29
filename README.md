@@ -209,7 +209,8 @@ RawEdit is a core with front ends attached:
 | `RawEditEditor` | Editor state shared by all front ends: cursor, selection, views, wrapping, encodings. Its output is a grid of character cells. |
 | `RawEditSession` | What happens to one open document, shared by all front ends: commands, questions to the user, background work, the steps of saving, changes made by other programs. |
 | `rawedit` | The terminal front end: draws the grid and turns keys and mouse events into commands. |
-| `RawEditMac` | The macOS front end (AppKit): windows, menus, dialogs, and a renderer for the grid. |
+| `RawEditViews` | The editor as an AppKit view for any Mac program: grid, renderer, scroll bar, keyboard, mouse and pasteboard. |
+| `RawEditMac` | The macOS front end (AppKit): windows, menus, dialogs, a status bar. |
 
 A new front end only has to draw a cell grid, turn input into commands and show
 the session's questions; the libraries can be used from other Swift packages.

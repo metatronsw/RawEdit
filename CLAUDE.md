@@ -10,6 +10,8 @@ jelenleg a terminálos és a macOS-es (AppKit) felület létezik.
 - **Magyarul válaszolj**, röviden. Hosszú kifejtés nem kell.
 - **Előbb megbeszélés, utána kód.** Csak elfogadott változtatást kezdj el megírni.
   A nyitott döntésekhez kérdéspanelt (AskUserQuestion) szeret, ajánlással.
+- **Az új kódot tabulátorral húzd be** (2026-12-29-i kérés); a meglévő szóközös
+  sorokat ne alakítsd át.
 - **Commit és push csak kérésre.** A távoli tár az `origin`, az ág a `main`.
 - **Ami a terminálban `--kapcsolóval` elérhető, annak a macOS appban az Options
   menüben is ott kell lennie** (2026-12-28-i kérés). Új kapcsolónál: a
@@ -43,6 +45,7 @@ make                      # optimalizált build: .build/release/rawedit
 make run FILE=valami.txt  # ARGS="--hex" kapcsolókat ad át
 make test                 # minden teszt: előbb a közös mag (RawEditKit), aztán a felületek
 make test-kit             # csak a közös mag tesztjei
+make test-views           # csak a RawEditViews tesztjei (macOS)
 make app                  # macOS: RawEdit.app ebbe a mappába (ad hoc aláírással)
 make debug-app            # ugyanaz optimalizálás nélkül, ellenőrzésekkel
 make run-app FILE=...     # macOS: megépíti és megnyitja
@@ -66,16 +69,18 @@ make static               # Linux: --static-swift-stdlib (a fejlesztői gépen n
 
 ## Felépítés
 
-Két Swift-csomag van egy tárban (2026-12-28):
+Három Swift-csomag van egy tárban:
 
 - **`RawEditKit/`**: a közös mag, önálló csomag (macOS, iOS, Linux), függőség nélkül.
   Más projekt (ThinkNodes) helyi útvonalról húzza be; külön tárat a felhasználó most
   nem akar. Leírása: `RawEditKit/README.md`.
+- **`RawEditViews/`**: az AppKit-szerkesztőnézet külön csomagban (2026-12-29), hogy
+  más Mac-program (ThinkNodes) is beágyazhassa. Leírása: `RawEditViews/README.md`.
 - **a gyökér `Package.swift`**: a programok (`rawedit`, `RawEditMac`), a magra építve.
   A tesztjeik: `Tests/TerminalTests`, `Tests/MacTests`.
 
 **Xcode**: `RawEdit.xcodeproj`, `RawEdit` (Mac app), `Terminal` és `Tests` sémával. Az
-Xcode maga fordít, a `RawEditKit`-et helyi csomagként húzza be. A `Sources/Mac` vagy a
+Xcode maga fordít, a `RawEditKit`-et és a `RawEditViews`-t helyi csomagként húzza be. A `Sources/Mac` vagy a
 `Sources/Terminal` alá kívülről felvett új fájlt a projekthez is hozzá kell adni; a
 `RawEditKit` új fájljai maguktól megjelennek. Az Xcode-ban a terminálos program neve
 `rawedit-cli` (a `RawEdit` modullal ütközne egy kis- és nagybetűt nem különböztető lemezen).
@@ -98,7 +103,8 @@ Rétegek, lefelé függnek:
 | `RawEditEditor` | `RawEditKit/Sources/RawEditEditor` | Felületfüggetlen szerkesztőállapot; cellarácsot (`Frame`) ad ki. |
 | `RawEditSession` | `RawEditKit/Sources/RawEditSession` | Felületfüggetlen vezérlés egy nyitott dokumentumhoz. Csak Foundation. |
 | `rawedit` | `Sources/Terminal` | Vékony terminálos felület saját ANSI réteggel. |
-| `RawEditMac` | `Sources/Mac/Views` (rajz, bevitel), `Sources/Mac/App` (ablak, menü, indítás) | macOS felület (AppKit). A `Package.swift`-ben `#if os(macOS)` alatt. |
+| `RawEditViews` | `RawEditViews/Sources/RawEditViews` | Beágyazható AppKit-nézet: rajz, rács, `EditorPanel`. Ablak, menü, kérdéslap, `UserDefaults` nem lehet benne. |
+| `RawEditMac` | `Sources/Mac/App` | macOS app: ablak, menük, állapotsor, kérdéslapok. A `Package.swift`-ben `#if os(macOS)` alatt. |
 
 ### RawEditCore
 - `PieceTable.swift`, `Document.swift`: darabtábla megváltoztathatatlan források
@@ -143,27 +149,48 @@ Rétegek, lefelé függnek:
 - `Terminal.swift`: nyers mód, alternatív képernyő, ébresztő cső, jelkezelők.
 - `main.swift`: indítás.
 
-### RawEditMac
-- `FrameRenderer.swift`: a cserélhető megjelenítő protokollja: egy `Frame`-et kap és
-  megmutatja (`view`, `cellSize`, `fontSize`, `show`). **A leendő Metal megjelenítő
-  ezt valósítja meg**; `DocumentWindowController.setRenderer` cseréli.
-- `CoreTextRenderer.swift`: a mostani megjelenítő (cellánként, betűnként; ami a
-  fix szélességű betűből hiányzik, ahhoz a rendszer keres másikat).
+### RawEditViews
+- `EditorPanel.swift`: a `Session` és a rács összekötése ablak nélkül: `wake`/`drain`,
+  `tick`, villogás, görgetősáv (bájtban), vágólap, betű, paletta. A befogadó az
+  `EditorPanelDelegate`-en át kap jelzést (minden metódusa elhagyható).
+- `GridPainter.swift`: a rajz `CGContext`-be, nézet nélkül (iOS-re is fordul):
+  cellánként, betűnként; ami a betűből hiányzik, ahhoz a rendszer keres másikat.
+- `EditorPalette.swift`: a színek; a megjelenítő minden rajzoláskor elkéri.
+- `FrameRenderer.swift`: a cserélhető megjelenítő protokollja. **A leendő Metal
+  megjelenítő ezt valósítja meg**; `EditorPanel.renderer` cseréli.
+- `CoreTextRenderer.swift`: a mostani megjelenítő, vékony `NSView` a `GridPainter` körül.
 - `GridView.swift`: gazdanézet: billentyű, egér, görgő, fájl ráhúzása. A
   megjelenítő nézete nem kap eseményt. A billentyűk sorrendje a `keyDown`-ban:
   előbb **a terminál billentyűi** (Ctrl-betűk, Ctrl/Alt-nyilak, Home/End, PageUp/Down,
   F1/F3/F4, Insert: ezeknek a terminállal egyezniük kell, a felhasználó kérése),
   utána a Mac sajátjai (`interpretKeyEvents` → `insertText`, `doCommand(by:)`). A
   Ctrl-nyilakat és a Ctrl-Szóközt a rendszer elveheti (Mission Control, beviteli
-  forrás), akkor ide nem jutnak el.
-- `DocumentWindowController.swift`: ablakonként egy `Session`; görgetősáv (bájtban),
-  kérdések lapként (`NSAlert`, `NSSavePanel`), vágólap, menüparancsok, bezárás.
+  forrás), akkor ide nem jutnak el. Ez a `.terminal` mód (a RawEdit appé); `.system`
+  módban csak a Mac saját szövegbillentyűi élnek, a többit a befogadó küldi.
+
+### RawEditMac
+- `DocumentWindowController.swift`: ablakonként egy `EditorPanel` és állapotsor;
+  kérdések lapként (`NSAlert`, `NSSavePanel`), menüparancsok, bezárás.
 - `StatusBarView.swift`: lábléc; a kattintható részek (`HoverButton`) egér alatt
   kiemelődnek, a mutató kézzé válik.
 - `AppDelegate.swift`: menük, megnyitás, kilépés, súgó.
 - `Support/macOS/Info.plist`: a `make app` ezt teszi a csomagba, az ikonnal
   (`AppIcon.icns`) együtt. Az ikon forrása a felhasználó 1024 × 1024-es képe
   (`AppIcon.png`); ha az változik, `make icon` készíti újra az `.icns`-t.
+
+## Beágyazás és szövegek (2026-12-29)
+
+- **A befogadó szövege**: `Document(bytes:)`; a `Session` beágyazó hívásai az
+  `Embedding.swift`-ben és a `Session.swift` „Searching for a program" részében. A
+  `contentVersion` csak tartalomváltozáskor nő (a `version` mentéskor is). A keresés a
+  `snapshotVersion`-t nézi: az akkor nő, ha egy korábbi pillanatkép már nem használható.
+- **`replaceContent`** csak az eltérő középső részt cseréli, ezért a kurzor, a nézet, a
+  színek és a visszavonás megmarad.
+- **Napló a befogadó szövegéhez** (`HostedContent`): a fejlécben az idő helyén a
+  tartalom ellenőrző összege áll (4-es jelző); a fájlos naplók formátuma változatlan.
+- **Minden szöveg a `RawEditCore/Texts.swift`-ben van**, kóddal. A `Session` `say(…)`,
+  `ask(…)`, `choose(…)` kódot kap, soha nem kész mondatot. Új szövegnél a
+  `RawEditKit/Texts/en.json`-t is frissíteni kell (teszt őrzi).
 
 ## Fontos tervezési döntések
 
@@ -415,7 +442,8 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 118 teszt (Swift Testing) hat tesztcélban (Linuxon 110, mert a
+- `make test`: 136 teszt (Swift Testing) hét tesztcélban (2026-12-29, macOS). Az
+  előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az
   `InputParser`-t, a `RawEditSessionTests` a közös vezérlést (keresés, csere,

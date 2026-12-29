@@ -3,8 +3,8 @@
 A RawEdit válasza a `PLAN-THINKNODES.md` kéréseire. Ahol a kettő eltér, **ez a
 dokumentum érvényes**. A felhasználóval egyeztetve, 2026-12-29.
 
-**Állapot: csak terv.** Kód még nem változott miatta. A megvalósítás lépésenként
-megy, minden lépés előtt egyeztetéssel (`CLAUDE.md`: előbb megbeszélés, utána kód).
+**Állapot: az 1–4. lépés elkészült** (2026-12-29). A közben hozott döntések a
+8. fejezetben vannak. A „Később" felsoroltakból semmi nem készült.
 
 A ThinkNodes munkamenete a tervet véleményezte (2026-12-29): a B út megfelel neki,
 a kiegészítései be vannak építve. **A ThinkNodes az 1. és 2. lépés elkészültéig
@@ -242,3 +242,40 @@ Mindezt csak az átadás után kezdi (a ThinkNodes-ban közben nagy átalakítá
 
 Mindegyik lépés önmagában kész állapotot ad, és a RawEdit programjai közben végig
 működnek.
+
+## 8. Megvalósítás: közben hozott döntések
+
+A felhasználó kérésére megállás nélkül készült; ezek a döntések visszavonhatók.
+
+1. **A felső sor nem az értesítésben jön**, hanem lekérdezhető (`panel.topLine`).
+   *Miért:* a sorszám kiszámolása olvasással jár, és a RawEditnek nem kell; így csak
+   az fizet érte, aki kéri.
+2. **Az „elmentve" jelzés verziót kap** (`markSaved(version:)`). *Miért:* mentés
+   közben is lehet gépelni; verzió nélkül a közben írt szöveg is mentettnek látszana.
+3. **A teljes csere csak az eltérő részt cseréli**, és csak olvasható dokumentumban is
+   működik. *Miért:* a kurzor és a nézet így marad a helyén, és a szinkron a csak
+   olvasható fájlokat is frissíti.
+4. **Új keresés leállítja az előzőt** (`.cancelled`). *Miért:* gépelés közbeni
+   kereséshez ez kell.
+5. **`fixedLanguage`** az `Editor`-ban. A sima `language` továbbra is írható, de a
+   színezés ki-be kapcsolása után csak a `fixedLanguage` jön vissza.
+6. **A panel ismeri az Edit menü szokásos parancsait** (másolás, beillesztés,
+   visszavonás). *Miért:* a befogadó menüi így bekötés nélkül működnek.
+7. **A saját csak olvasható kapcsoló kimaradt** a RawEditből (6. fejezet nyitott
+   pontja). *Miért:* új kapcsoló; a felhasználó döntse el.
+8. **A rendszer hibaszövegei** (például „Permission denied") nem kapnak kódot, úgy
+   jelennek meg, ahogy a rendszer adja.
+9. **Ismert korlát**: ha a befogadó épp egy régebbi változatot ment, és közben
+   összeomlik, az azóta írt szerkesztések naplója nem illik az új fájlhoz. A következő
+   sikeres `markSaved` ezt megszünteti.
+10. **A `StatusBarView` az appban maradt**, a `Sources/Mac/Views` mappa megszűnt.
+
+11. **A ThinkNodes véleménye után** (2026-12-29, a felhasználó engedélyével): a mentés
+    jelzése nem szakítja meg a keresést (`Document.snapshotVersion`: csak akkor nő, ha
+    egy korábbi pillanatkép már nem jó); a Shift-Tab nem szúr be tabot; hívható a sor
+    és a minden kijelölése, a kijelölt törlése és tetszőleges tartomány kijelölése.
+
+Ellenőrizve: 136 teszt (Swift 6.0.3), fordítás Xcode 15.2-vel (Swift 5.9), a nézetcsomag
+fordítása iOS-re, valódi ablakos próba, a terminál összeomlás-próbája. A régi és az új
+rajzoló képe bitre azonos, a mérés nem mutat lassulást.
+**Nem futott**: Linuxon és Swift 6.3-mal semmi, WebAssembly-fordítás, igazi befogadó app.

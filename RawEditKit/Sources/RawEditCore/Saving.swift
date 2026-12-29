@@ -225,6 +225,7 @@ extension Document {
                 if !isLocked { lockFile = nil }
             }
             path = newPath
+			journal.hosted = nil
             continueInMemory(content, on: DiskCopy(identity: FileIdentity.of(path: newPath), lockFile: lockFile))
             return
         }
@@ -234,9 +235,44 @@ extension Document {
         if isLocked { isLocked = source.file.tryLock() }
         lineIndexer.cancel()
         path = newPath
+		journal.hosted = nil
         diskCopy = nil
         rebase(onto: source, index: NewlineIndex(source: source, shift: tuning.lineChunkShift), keepUndo: false)
     }
+
+	// MARK: Content that is saved by someone else
+
+	/// Of a document without a file: past this many pieces `markSaved` joins them.
+	static let piecesBeforeJoining = 2000
+
+	/// For a program that keeps the content itself (`Document(bytes:)`): it has saved
+	/// what the document held when its `contentVersion` was `savedVersion`. If that is
+	/// still the content, the document is unmodified from now on, with its undo history
+	/// as it was. False if it was edited meanwhile: it stays modified.
+	@discardableResult
+	public func markSaved(contentVersion savedVersion: Int) throws -> Bool {
+		guard path == nil else { throw RawEditError.hasFile }
+		guard savedVersion == contentVersion, groupDepth == 0 else { return false }
+		if pieceCount > Document.piecesBeforeJoining || (journal.hosted != nil && differsFromBase) {
+			// Every edit costs as much as there are pieces: without a file no save
+			// would ever make them few again. And a journal is relative to what was
+			// stored last, so from here on that has to be the original.
+			let content = try bytes(in: 0..<count)
+			if let hosted = journal.hosted {
+				journal.hosted = HostedContent(journalPath: hosted.journalPath, name: hosted.name, content: content)
+			}
+			try keepOriginalBytesForUndo()
+			let source = MemorySource(content)
+			lineIndexer.cancel()
+			rebase(onto: source, index: NewlineIndex(source: source, shift: tuning.lineChunkShift), keepUndo: true)
+			_ = try? lineIndexer.run()
+		} else if journal.hosted != nil {
+			// Edited and back at what was stored before: nothing to restore.
+			journalEpochEnded(keepsAddBuffer: true)
+		}
+		savedDepth = undoStack.count
+		return true
+	}
 
     // MARK: Saving a document that is in memory
 
@@ -382,7 +418,7 @@ extension Document {
                 info.newCount == newCount, let writer = journal.writer
             else {
                 throw RawEditError.journal(
-                    "an earlier save left the file half-written; open the file again to finish that save")
+                    CodedText(.journalHalfWritten))
             }
             slots = SaveSlots(journal: writer, info: info)
             resuming = true

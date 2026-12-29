@@ -175,15 +175,17 @@ struct JournalHeader: Equatable {
     /// Size and modification time of the file the edits are relative to.
     var baseSize: Int
     var modified: Date?
+	/// For content that no file holds: a check of all of it, in the place of the time.
+	var contentCheck: UInt64? = nil
 
     func encoded() -> [UInt8] {
         var writer = ByteWriter()
         writer.bytes = JournalHeader.magic
-        writer.byte((identity != nil ? 1 : 0) | (modified != nil ? 2 : 0))
+        writer.byte((identity != nil ? 1 : 0) | (modified != nil ? 2 : 0) | (contentCheck != nil ? 4 : 0))
         writer.fixed64(identity?.device ?? 0)
         writer.fixed64(identity?.inode ?? 0)
         writer.fixed64(UInt64(baseSize))
-        writer.fixed64((modified?.timeIntervalSinceReferenceDate ?? 0).bitPattern)
+        writer.fixed64(contentCheck ?? (modified?.timeIntervalSinceReferenceDate ?? 0).bitPattern)
         let name = Array(path.utf8)
         writer.fixed32(UInt32(name.count))
         writer.bytes.append(contentsOf: name)
@@ -225,7 +227,8 @@ struct JournalHeader: Equatable {
             path: String(decoding: name, as: UTF8.self),
             identity: flags & 1 != 0 ? FileIdentity(device: device, inode: inode) : nil,
             baseSize: Int(baseSize),
-            modified: flags & 2 != 0 ? Date(timeIntervalSinceReferenceDate: Double(bitPattern: time)) : nil)
+            modified: flags & 2 != 0 ? Date(timeIntervalSinceReferenceDate: Double(bitPattern: time)) : nil,
+			contentCheck: flags & 4 != 0 ? time : nil)
         return .header(header, end: fixed + Int(nameLength) + 8, chain: check)
     }
 }

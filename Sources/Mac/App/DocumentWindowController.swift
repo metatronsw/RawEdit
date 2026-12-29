@@ -2,21 +2,17 @@ import AppKit
 import RawEditCore
 import RawEditEditor
 import RawEditSession
+import RawEditViews
 
-/// One window showing one document: connects the session (what happens) with the
-/// grid view, the scroll bar, the status bar and the system's dialogs.
+/// One window showing one document: the editor panel with a status bar under it, the
+/// menu commands, and the session's questions as sheets.
 @MainActor
-final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelegate, NSMenuItemValidation {
+final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDelegate, NSMenuItemValidation {
     let session: Session
     let window: NSWindow
-    let gridView: GridView
-    private var renderer: FrameRenderer
-    private let scroller = NSScroller(frame: NSRect(x: 0, y: 0, width: 16, height: 200))
+	let panel: EditorPanel
+	var gridView: GridView { panel.gridView }
     let statusBar = StatusBarView()
-    private var tickTimer: Timer?
-    private var blinkTimer: Timer?
-    /// The question that a sheet has been put up for.
-    private var presentedInteraction = 0
     private var closeRequested = false
     private var isClosed = false
 
@@ -30,15 +26,13 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
     var onMemoryChanged: ((DocumentWindowController) -> Void)?
     var onShowHelp: (() -> Void)?
 
-    /// Bytes copied here are kept on the pasteboard exactly, besides their text.
-    private static let rawType = NSPasteboard.PasteboardType("org.rawedit.bytes")
-
     private var editor: Editor { session.editor }
 
     init(session: Session, fontSize: CGFloat) {
         self.session = session
-        renderer = CoreTextRenderer(fontSize: fontSize)
-        gridView = GridView(renderer: renderer)
+		// The save panel asks about replacing a file itself.
+		session.confirmsOverwrite = false
+		panel = EditorPanel(session: session, fontSize: fontSize)
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 920, height: 640),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
@@ -52,10 +46,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
 
         let content = NSView()
         window.contentView = content
-        scroller.scrollerStyle = .legacy
-        scroller.target = self
-        scroller.action = #selector(scrolled(_:))
-        for view in [gridView, scroller, statusBar] as [NSView] {
+        for view in [panel, statusBar] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
@@ -64,17 +55,12 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
             statusBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             statusBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             statusBar.heightAnchor.constraint(equalToConstant: StatusBarView.height),
-            scroller.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            scroller.topAnchor.constraint(equalTo: content.topAnchor),
-            scroller.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
-            scroller.widthAnchor.constraint(
-                equalToConstant: NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)),
-            gridView.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 4),
-            gridView.topAnchor.constraint(equalTo: content.topAnchor, constant: 2),
-            gridView.trailingAnchor.constraint(equalTo: scroller.leadingAnchor),
-            gridView.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+			panel.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+			panel.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+			panel.topAnchor.constraint(equalTo: content.topAnchor),
+			panel.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
         ])
-        gridView.delegate = self
+		panel.delegate = self
         statusBar.onClick = { [weak self] field in
             switch field {
             case .line: self?.perform(.goToLine)
@@ -84,26 +70,6 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
             }
         }
 
-        // The save panel asks about replacing a file itself.
-        session.confirmsOverwrite = false
-        session.wake = { [weak self] in
-            Task { @MainActor [weak self] in self?.backgroundWorkArrived() }
-        }
-        session.copyToSystemClipboard = { [weak self] bytes in self?.copyToPasteboard(bytes) }
-        session.showProgress = { [weak self] text in self?.showProgress(text) }
-        session.start()
-
-        let tick = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            onMainThread { self?.tick() }
-        }
-        RunLoop.main.add(tick, forMode: .common)
-        tickTimer = tick
-        let blink = Timer(timeInterval: 0.55, repeats: true) { [weak self] _ in
-            onMainThread { self?.blink() }
-        }
-        RunLoop.main.add(blink, forMode: .common)
-        blinkTimer = blink
-
         window.layoutIfNeeded()
         window.makeFirstResponder(gridView)
         refresh()
@@ -111,109 +77,50 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
 
     // MARK: Showing the document
 
-    /// Brings everything on screen in line with the session.
-    func refresh(syncScroller: Bool = true) {
-        guard !isClosed else { return }
-        noteMemoryOptions()
-        let size = gridView.gridSize
-        editor.resize(columns: size.columns, rows: size.rows)
-        // The status first: counting the line's characters can settle an estimate that
-        // the view is positioned by.
-        let status = session.statusInfo()
-        let isActive = window.isKeyWindow && window.firstResponder === gridView
-        do {
-            let frame = try editor.render()
-            renderer.isCursorVisible = true
-            renderer.show(frame, cursor: editor.overwrite ? .block : .bar, isActive: isActive)
-        } catch {
-            session.message = "Error: \(error)"
-        }
-        var text = session.message
-        if case .busy(_, let busy) = session.interaction { text = busy }
-        statusBar.update(status, text: text)
-        if syncScroller { updateScroller() }
+	/// Brings everything on screen in line with the session.
+	func refresh() {
+		guard !isClosed else { return }
+		noteMemoryOptions()
+		panel.refresh()
+	}
 
-        window.title = status.fileName ?? "Untitled"
-        window.subtitle = session.document.path.map { ($0 as NSString).deletingLastPathComponent } ?? ""
-        window.representedURL = session.document.path.map { URL(fileURLWithPath: $0) }
-        window.isDocumentEdited = status.isModified
+	func editorPanel(_ panel: EditorPanel, didRefresh status: Session.StatusInfo, text: String) {
+		guard !isClosed else { return }
+		noteMemoryOptions()
+		statusBar.update(status, text: text)
+		window.title = status.fileName ?? "Untitled"
+		window.subtitle = session.document.path.map { ($0 as NSString).deletingLastPathComponent } ?? ""
+		window.representedURL = session.document.path.map { URL(fileURLWithPath: $0) }
+		window.isDocumentEdited = status.isModified
 
-        presentInteraction()
-        session.scheduleBackgroundWork()
+		if session.isFinished {
+			close()
+		} else if closeRequested, case .none = session.interaction {
+			// The question about unsaved changes was cancelled, or saving did not work.
+			closeRequested = false
+			onCloseRequestEnded?(false)
+		}
+	}
 
-        if session.isFinished {
-            close()
-        } else if closeRequested, case .none = session.interaction {
-            // The question about unsaved changes was cancelled, or saving did not work.
-            closeRequested = false
-            onCloseRequestEnded?(false)
-        }
-    }
+	func setFontSize(_ size: CGFloat) { panel.fontSize = size }
 
-    private func updateScroller() {
-        let count = session.document.count
-        let top = editor.topOffset
-        let visible = max(editor.visibleEnd - top, 1)
-        guard count > 0, !(top == 0 && editor.visibleEnd >= count) else {
-            scroller.isEnabled = false
-            scroller.knobProportion = 1
-            scroller.doubleValue = 0
-            return
-        }
-        scroller.isEnabled = true
-        scroller.knobProportion = CGFloat(min(max(Double(visible) / Double(count), 0.02), 1))
-        scroller.doubleValue = count > visible ? min(Double(top) / Double(count - visible), 1) : 0
-    }
-
-    @objc private func scrolled(_ sender: NSScroller) {
-        let rows = max(gridView.gridSize.rows - 1, 1)
-        switch sender.hitPart {
-        case .knob, .knobSlot:
-            let count = session.document.count
-            let visible = max(editor.visibleEnd - editor.topOffset, 1)
-            session.perform(.scrollTo(offset: Int(sender.doubleValue * Double(max(count - visible, 0)))))
-            // The knob stays where the user holds it.
-            refresh(syncScroller: false)
-        case .decrementPage: perform(.scrollRows(-rows))
-        case .incrementPage: perform(.scrollRows(rows))
-        case .decrementLine: perform(.scrollRows(-1))
-        case .incrementLine: perform(.scrollRows(1))
-        default: break
-        }
-    }
-
-    func setFontSize(_ size: CGFloat) {
-        renderer.fontSize = size
-        refresh()
-    }
-
-    /// Exchanges what draws the grid (for another `FrameRenderer`, such as a Metal one).
-    func setRenderer(_ new: FrameRenderer) {
-        renderer = new
-        gridView.renderer = new
-        refresh()
-    }
-
-    private func showProgress(_ text: String) {
-        statusBar.update(session.statusInfo(), text: text)
-        window.displayIfNeeded()
-    }
+	func editorPanel(_ panel: EditorPanel, showProgress text: String) {
+		statusBar.update(session.statusInfo(), text: text)
+		window.displayIfNeeded()
+	}
 
     // MARK: Events
 
-    func perform(_ command: Command) {
-        if case .toggleLineNumbers = command, case .none = session.interaction, let onToggleLineNumbers {
-            onToggleLineNumbers()
-            return
-        }
-        if case .busy = session.interaction {
-            // Only Esc gets through while something slow is running.
-            if case .escape = command { session.cancelBusy() }
-        } else {
-            session.perform(command)
-        }
-        refresh()
-    }
+	func perform(_ command: Command) { panel.perform(command) }
+
+	/// Line numbers are the app's choice, for every window at once.
+	func editorPanel(_ panel: EditorPanel, handles command: Command) -> Bool {
+		guard case .toggleLineNumbers = command, case .none = session.interaction, let onToggleLineNumbers else {
+			return false
+		}
+		onToggleLineNumbers()
+		return true
+	}
 
     /// The memory options as they were last seen: a change (a menu item, or the
     /// answer to the question about the limit) is passed on to the app.
@@ -235,54 +142,19 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
         memoryOptions = currentMemoryOptions
     }
 
-    private func backgroundWorkArrived() {
-        guard !isClosed else { return }
-        if session.drain() {
-            refresh()
-        } else {
-            session.scheduleBackgroundWork()
-        }
-    }
-
-    private func tick() {
-        guard !isClosed else { return }
-        if session.tick() { refresh() }
-    }
-
-    private func blink() {
-        guard !isClosed, window.isKeyWindow, window.firstResponder === gridView else { return }
-        renderer.isCursorVisible.toggle()
-    }
-
-    func gridView(_ view: GridView, perform command: Command) { perform(command) }
-    func gridViewDidResize(_ view: GridView) { refresh() }
-    func gridViewFocusChanged(_ view: GridView) {
-        // Asked while the first responder is changing: look again when it has.
-        Task { @MainActor in self.refresh() }
-    }
-    func gridView(_ view: GridView, openFiles paths: [String]) { onOpenFiles?(paths) }
-    func gridViewShowHelp(_ view: GridView) { onShowHelp?() }
-    func gridViewPaste(_ view: GridView) { pasteFromPasteboard() }
-
-    func windowDidBecomeKey(_ notification: Notification) { refresh() }
-    func windowDidResignKey(_ notification: Notification) { refresh() }
+	func editorPanel(_ panel: EditorPanel, droppedFiles paths: [String]) { onOpenFiles?(paths) }
+	func editorPanelShowHelp(_ panel: EditorPanel) { onShowHelp?() }
 
     // MARK: Questions
 
-    private func presentInteraction() {
-        switch session.interaction {
-        case .none, .busy:
-            return
-        case .prompt(let prompt):
-            guard prompt.id != presentedInteraction else { return }
-            presentedInteraction = prompt.id
-            if prompt.kind == .savePath { askForSavePath() } else { askForText(prompt) }
-        case .choice(let choice):
-            guard choice.id != presentedInteraction else { return }
-            presentedInteraction = choice.id
-            askToChoose(choice)
-        }
-    }
+	func editorPanel(_ panel: EditorPanel, interactionChanged interaction: Session.Interaction) {
+		guard !isClosed else { return }
+		switch interaction {
+		case .none, .busy: break
+		case .prompt(let prompt): if prompt.kind == .savePath { askForSavePath() } else { askForText(prompt) }
+		case .choice(let choice): askToChoose(choice)
+		}
+	}
 
     /// After an answer: the next question, if there is one, once this sheet is gone.
     private func afterAnswer() {
@@ -321,9 +193,11 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
         let alert = NSAlert()
         alert.messageText = choice.text
         // The words a Mac user expects, where the session's own are those of a terminal.
-        let usual = ["save and quit": "Save", "discard": "Don't Save", "go": "Continue"]
+        let usual: [TextCode: String] = [
+			.answerSaveAndQuit: "Save", .answerDiscard: "Don't Save", .answerGo: "Continue",
+		]
         for (index, option) in choice.options.enumerated() {
-            let title = usual[option.title] ?? option.title.prefix(1).uppercased() + option.title.dropFirst()
+            let title = usual[option.text.code] ?? option.title.prefix(1).uppercased() + option.title.dropFirst()
             let button = alert.addButton(withTitle: title)
             // The last answer is always the one that changes nothing: Esc picks it.
             if index == choice.options.count - 1 { button.keyEquivalent = "\u{1B}" }
@@ -347,37 +221,6 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
                 guard let self else { return }
                 self.session.answer(prompt: response == .OK ? panel.url?.path : nil)
                 self.afterAnswer()
-            }
-        }
-    }
-
-    // MARK: Pasteboard
-
-    private func copyToPasteboard(_ bytes: [UInt8]) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(editor.encoding.string(from: bytes), forType: .string)
-        pasteboard.setData(Data(bytes), forType: DocumentWindowController.rawType)
-    }
-
-    private func pasteFromPasteboard() {
-        let pasteboard = NSPasteboard.general
-        let text = pasteboard.string(forType: .string)
-        if let raw = pasteboard.data(forType: DocumentWindowController.rawType) {
-            // Copied in this app: the bytes themselves, whatever the encoding makes of them.
-            // (Except into the hex column, where text is read as hex digits.)
-            if editor.mode == .hex, editor.hexPane == .hex, let text, editor.pattern(from: text) != nil,
-                text.unicodeScalars.allSatisfy({ $0 == " " || $0.properties.isASCIIHexDigit })
-            {
-                perform(.paste(bytes: Array(text.utf8)))
-            } else {
-                perform(.pasteRaw(bytes: [UInt8](raw)))
-            }
-        } else if let text {
-            if editor.mode == .hex, editor.hexPane == .hex {
-                perform(.paste(bytes: Array(text.utf8)))
-            } else {
-                perform(.paste(bytes: editor.encoding.encode(text)))
             }
         }
     }
@@ -406,8 +249,10 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
     @objc func redo(_ sender: Any?) { perform(.redo) }
     @objc func cut(_ sender: Any?) { perform(.cut) }
     @objc func copy(_ sender: Any?) { perform(.copy) }
-    @objc func paste(_ sender: Any?) { pasteFromPasteboard() }
+    @objc func paste(_ sender: Any?) { panel.pasteFromPasteboard() }
     @objc func selectAll(_ sender: Any?) { perform(.selectAll) }
+	@objc func selectLine(_ sender: Any?) { perform(.selectLine) }
+	@objc func delete(_ sender: Any?) { perform(.deleteSelection) }
     @objc func toggleOverwrite(_ sender: Any?) { perform(.toggleOverwrite) }
 
     @objc func findText(_ sender: Any?) { perform(.find) }
@@ -453,7 +298,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
         switch item.action {
         case #selector(undo(_:)): return session.document.canUndo
         case #selector(redo(_:)): return session.document.canRedo
-        case #selector(cut(_:)), #selector(copy(_:)): return editor.selection != nil
+		case #selector(cut(_:)), #selector(copy(_:)), #selector(delete(_:)): return editor.selection != nil
         case #selector(toggleOverwrite(_:)): item.state = editor.overwrite ? .on : .off
         case #selector(toggleHex(_:)): item.state = editor.mode == .hex ? .on : .off
         case #selector(switchHexColumn(_:)): return editor.mode == .hex
@@ -509,9 +354,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, GridViewDelega
     private func close() {
         guard !isClosed else { return }
         isClosed = true
-        tickTimer?.invalidate()
-        blinkTimer?.invalidate()
-        session.wake = {}
+		panel.stop()
         window.delegate = nil
         window.close()
         let requested = closeRequested

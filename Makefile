@@ -39,7 +39,7 @@ APP         = RawEdit.app
 # What `make app` builds: release, or debug (as `make debug-app` asks for).
 CONFIG     ?= release
 
-.PHONY: all release debug static run app debug-app run-app icon test test-kit install uninstall clean help
+.PHONY: all release debug static run app debug-app run-app icon test test-kit test-views install uninstall clean help
 
 all: release
 
@@ -89,12 +89,17 @@ icon:
 run-app: app
 	open "$(APP)" $(if $(FILE),--args $(ARGS) "$(abspath $(FILE))",)
 
-test: test-kit
+test: test-kit test-views
 	$(SWIFT) test $(SWIFTFLAGS)
 
-# The shared core is a package of its own, with its own tests.
+# The shared core and the views are packages of their own, with their own tests.
 test-kit:
 	$(SWIFT) test --package-path RawEditKit --scratch-path "$(abspath $(BUILD))/kit"
+
+# AppKit views: only on macOS.
+test-views:
+	if [ "$$(uname)" = Darwin ]; then \
+		$(SWIFT) test --package-path RawEditViews --scratch-path "$(abspath $(BUILD))/views"; fi
 
 install: release
 	install -d "$(BINDIR)"

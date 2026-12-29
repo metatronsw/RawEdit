@@ -21,13 +21,9 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
-		5EED17000000000000000002 /* CoreTextRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000001 /* CoreTextRenderer.swift */; };
-		5EED17000000000000000004 /* FrameRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000003 /* FrameRenderer.swift */; };
-		5EED17000000000000000006 /* GridView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000005 /* GridView.swift */; };
 		5EED17000000000000000008 /* StatusBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000007 /* StatusBarView.swift */; };
 		5EED1700000000000000000B /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED1700000000000000000A /* AppDelegate.swift */; };
 		5EED1700000000000000000D /* DocumentWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED1700000000000000000C /* DocumentWindowController.swift */; };
-		5EED1700000000000000000F /* MainThread.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED1700000000000000000E /* MainThread.swift */; };
 		5EED17000000000000000011 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000010 /* main.swift */; };
 		5EED1700000000000000001B /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED1700000000000000001A /* App.swift */; };
 		5EED1700000000000000001D /* Input.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED1700000000000000001C /* Input.swift */; };
@@ -40,21 +36,19 @@
 		5EED17000000000000000042 /* RawEditCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED1700000000000000003F /* RawEditCore */; };
 		5EED17000000000000000043 /* RawEditEditor in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000040 /* RawEditEditor */; };
 		5EED17000000000000000044 /* RawEditSession in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000041 /* RawEditSession */; };
+		5EED17000000000000000104 /* RawEditViews in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000103 /* RawEditViews */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		5EED17000000000000000001 /* CoreTextRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CoreTextRenderer.swift; path = Sources/Mac/Views/CoreTextRenderer.swift; sourceTree = SOURCE_ROOT; };
-		5EED17000000000000000003 /* FrameRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FrameRenderer.swift; path = Sources/Mac/Views/FrameRenderer.swift; sourceTree = SOURCE_ROOT; };
-		5EED17000000000000000005 /* GridView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = GridView.swift; path = Sources/Mac/Views/GridView.swift; sourceTree = SOURCE_ROOT; };
-		5EED17000000000000000007 /* StatusBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StatusBarView.swift; path = Sources/Mac/Views/StatusBarView.swift; sourceTree = SOURCE_ROOT; };
+		5EED17000000000000000007 /* StatusBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StatusBarView.swift; path = Sources/Mac/App/StatusBarView.swift; sourceTree = SOURCE_ROOT; };
 		5EED1700000000000000000A /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = Sources/Mac/App/AppDelegate.swift; sourceTree = SOURCE_ROOT; };
 		5EED1700000000000000000C /* DocumentWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DocumentWindowController.swift; path = Sources/Mac/App/DocumentWindowController.swift; sourceTree = SOURCE_ROOT; };
-		5EED1700000000000000000E /* MainThread.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MainThread.swift; path = Sources/Mac/App/MainThread.swift; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000010 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = main.swift; path = Sources/Mac/App/main.swift; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000013 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; name = AppIcon.icns; path = Support/macOS/AppIcon.icns; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000014 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = Support/macOS/Info.plist; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000015 /* AppIcon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = AppIcon.png; path = Support/macOS/AppIcon.png; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000017 /* RawEditKit – shared core */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = "RawEditKit – shared core"; path = RawEditKit; sourceTree = SOURCE_ROOT; };
+		5EED17000000000000000101 /* RawEditViews – editor view */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = "RawEditViews – editor view"; path = RawEditViews; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000018 /* Tests */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Tests; path = Tests/MacTests; sourceTree = SOURCE_ROOT; };
 		5EED1700000000000000001A /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = App.swift; path = Sources/Terminal/App.swift; sourceTree = SOURCE_ROOT; };
 		5EED1700000000000000001C /* Input.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Input.swift; path = Sources/Terminal/Input.swift; sourceTree = SOURCE_ROOT; };
@@ -77,6 +71,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				5EED17000000000000000034 /* RawEditCore in Frameworks */,
+				5EED17000000000000000104 /* RawEditViews in Frameworks */,
 				5EED17000000000000000035 /* RawEditEditor in Frameworks */,
 				5EED17000000000000000036 /* RawEditSession in Frameworks */,
 			);
@@ -95,24 +90,13 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		5EED17000000000000000009 /* Views – drawing and input */ = {
-			isa = PBXGroup;
-			children = (
-				5EED17000000000000000001 /* CoreTextRenderer.swift */,
-				5EED17000000000000000003 /* FrameRenderer.swift */,
-				5EED17000000000000000005 /* GridView.swift */,
-				5EED17000000000000000007 /* StatusBarView.swift */,
-			);
-			name = "Views – drawing and input";
-			sourceTree = "<group>";
-		};
 		5EED17000000000000000012 /* App – windows, menus, start */ = {
 			isa = PBXGroup;
 			children = (
 				5EED17000000000000000010 /* main.swift */,
 				5EED1700000000000000000A /* AppDelegate.swift */,
 				5EED1700000000000000000C /* DocumentWindowController.swift */,
-				5EED1700000000000000000E /* MainThread.swift */,
+				5EED17000000000000000007 /* StatusBarView.swift */,
 			);
 			name = "App – windows, menus, start";
 			sourceTree = "<group>";
@@ -130,7 +114,6 @@
 		5EED17000000000000000019 /* macOS app */ = {
 			isa = PBXGroup;
 			children = (
-				5EED17000000000000000009 /* Views – drawing and input */,
 				5EED17000000000000000012 /* App – windows, menus, start */,
 				5EED17000000000000000016 /* Resources */,
 				5EED17000000000000000018 /* Tests */,
@@ -184,6 +167,7 @@
 			isa = PBXGroup;
 			children = (
 				5EED17000000000000000017 /* RawEditKit – shared core */,
+				5EED17000000000000000101 /* RawEditViews – editor view */,
 				5EED17000000000000000019 /* macOS app */,
 				5EED17000000000000000024 /* Terminal version */,
 				5EED1700000000000000002B /* Project */,
@@ -209,6 +193,7 @@
 			name = RawEdit;
 			packageProductDependencies = (
 				5EED17000000000000000031 /* RawEditCore */,
+				5EED17000000000000000103 /* RawEditViews */,
 				5EED17000000000000000032 /* RawEditEditor */,
 				5EED17000000000000000033 /* RawEditSession */,
 			);
@@ -256,6 +241,7 @@
 			mainGroup = 5EED1700000000000000002F;
 			packageReferences = (
 				5EED17000000000000000030 /* XCLocalSwiftPackageReference "RawEditKit" */,
+				5EED17000000000000000102 /* XCLocalSwiftPackageReference "RawEditViews" */,
 			);
 			productRefGroup = 5EED1700000000000000002E /* Products */;
 			projectDirPath = "";
@@ -303,13 +289,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				5EED17000000000000000002 /* CoreTextRenderer.swift in Sources */,
-				5EED17000000000000000004 /* FrameRenderer.swift in Sources */,
-				5EED17000000000000000006 /* GridView.swift in Sources */,
 				5EED17000000000000000008 /* StatusBarView.swift in Sources */,
 				5EED1700000000000000000B /* AppDelegate.swift in Sources */,
 				5EED1700000000000000000D /* DocumentWindowController.swift in Sources */,
-				5EED1700000000000000000F /* MainThread.swift in Sources */,
 				5EED17000000000000000011 /* main.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -471,6 +453,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = RawEditKit;
 		};
+		5EED17000000000000000102 /* XCLocalSwiftPackageReference "RawEditViews" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = RawEditViews;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -497,6 +483,10 @@
 		5EED17000000000000000041 /* RawEditSession */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RawEditSession;
+		};
+		5EED17000000000000000103 /* RawEditViews */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RawEditViews;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

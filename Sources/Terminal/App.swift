@@ -201,7 +201,7 @@ final class App {
             return .move(.pageDown, extend: extend)
         case .text(let text): return key.alt ? nil : .insert(text: text)
         case .enter: return .newline
-        case .tab: return .tab
+        case .tab: return key.shift ? .backTab : .tab
         case .backspace: return .deleteBackward
         case .delete: return .deleteForward
         case .insert: return .toggleOverwrite
