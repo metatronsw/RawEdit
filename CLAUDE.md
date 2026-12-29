@@ -448,7 +448,7 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 144 teszt (Swift Testing) hét tesztcélban (2026-12-29, macOS). Az
+- `make test`: 146 teszt (Swift Testing) hét tesztcélban (2026-12-29, macOS). Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az

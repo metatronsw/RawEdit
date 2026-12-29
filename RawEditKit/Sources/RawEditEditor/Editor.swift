@@ -1335,6 +1335,7 @@ public final class Editor {
 	public func select(_ unit: SelectionUnit, column: Int, row: Int, extend: Bool = false) throws {
 		guard mode == .text else { return try click(column: column, row: row, extend: extend) }
 		let base = extend ? selectedUnit : nil
+		if !extend { selectedUnit = nil }
 		try click(column: column, row: row)
 		let range: Range<Int>
 		switch unit {

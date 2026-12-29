@@ -151,6 +151,22 @@ import Testing
 	#expect(empty.text.isEmpty)
 }
 
+@Test func typingAfterUndoneIndentKeepsCharactersWhole() throws {
+	for (text, command, place) in [
+		("a\nérik", Command.indent, 2), ("érik", .indent, 0), ("\ta\n  érik", .outdent, 5), ("\ta\nérik", .outdent, 3),
+	] {
+		let host = Host(text)
+		host.session.selectAll()
+		host.session.perform(command)
+		host.session.perform(.undo)
+		#expect(host.text == text && host.editor.cursor == place, "\(text.debugDescription)")
+		host.session.perform(.insert(text: "X"))
+		var expected = Array(text.utf8)
+		expected.insert(0x58, at: place)
+		#expect(try host.session.document.bytes(in: 0..<host.session.document.count) == expected)
+	}
+}
+
 @Test func indentingFuzz() throws {
 	var seed: UInt64 = 77
 	func random(_ n: Int) -> Int {
@@ -202,7 +218,11 @@ import Testing
 		_ = try host.editor.status()
 		_ = try fresh.status()
 		#expect(try host.editor.render().cells.map(\.scalar) == fresh.render().cells.map(\.scalar), "round \(round)")
-		if host.session.document.canUndo { host.session.perform(.undo) }
+		if host.session.document.canUndo {
+			host.session.perform(.undo)
+			let bytes = Array(text.utf8), cursor = host.editor.cursor
+			#expect(cursor == bytes.count || bytes[cursor] & 0xC0 != 0x80, "round \(round): inside a character")
+		}
 		#expect(host.text == text)
 	}
 }
@@ -245,4 +265,17 @@ import Testing
 	host.session.perform(.toggleHex)
 	host.session.perform(.select(.word, column: 12, row: 0))
 	#expect(editor.selection == nil)
+}
+
+@Test func draggingAfterALineThatIsNotIndexed() throws {
+	let dir = TempDir()
+	let path = try dir.file("long", "one two\n" + String(repeating: "x", count: 3 << 20))
+	let editor = Editor(document: try Document(path: path, options: .init(memory: .never)), columns: 60, rows: 10)
+	let gutter = editor.gutterWidth
+	try editor.select(.word, column: gutter, row: 0)
+	#expect(editor.selection == 0..<3)
+	try editor.select(.line, column: gutter, row: 1)
+	#expect(editor.notice?.code == .thisLineNotIndexed && editor.selection == nil)
+	try editor.select(.word, column: gutter + 5, row: 0, extend: true)
+	#expect(editor.selection == 4..<7, "not from the word picked before")
 }

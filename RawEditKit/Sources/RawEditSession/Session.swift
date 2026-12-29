@@ -1173,7 +1173,7 @@ public final class Session {
 		guard let request else { return }
 		self.request = nil
 		request.cancel.set()
-		request.done(.failure(CancellationError()), document.version)
+		request.done(.failure(CancellationError()), document.snapshotVersion)
 	}
 
 	private func remember(_ text: String, _ pattern: [UInt8]) {

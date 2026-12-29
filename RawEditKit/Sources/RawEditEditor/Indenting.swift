@@ -28,11 +28,15 @@ extension Editor {
 
 		let unit = encoding.encode(indentText)
 		let spaces = !unit.isEmpty && unit.allSatisfy { $0 == 0x20 } ? unit.count : max(tabWidth, 1)
+		// Reads on into the last line, to see what it begins with.
 		let end = min(starts[starts.count - 1] + (outwards ? spaces : 1), snapshot.count)
 		guard end - first <= indentLimit else { return tooLarge(end - first) }
 		let bytes = try snapshot.bytes(in: first..<end)
 		var new: [UInt8] = []
 		new.reserveCapacity(bytes.count + starts.count * unit.count)
+		// What is replaced ends here: undoing puts the cursor there, so it must not be
+		// inside a character that was only looked at.
+		var used = 0
 		var changes: [(at: Int, removed: Int, inserted: Int)] = []
 		for (index, start) in starts.enumerated() {
 			let from = start - first
@@ -50,9 +54,10 @@ extension Editor {
 				changes.append((start, 0, unit.count))
 			}
 			if removed > 0 { changes.append((start, removed, 0)) }
-			new += bytes[from + removed..<next]
+			used = index + 1 < starts.count ? next : from + removed
+			new += bytes[from + removed..<used]
 		}
-		guard new != bytes else { return false }
+		guard new[...] != bytes[..<used] else { return false }
 
 		/// Where a position goes. A selection that begins at a line's start keeps the
 		/// line whole, with what was put in front.
@@ -67,7 +72,7 @@ extension Editor {
 		let upper = moved(old.upperBound, isSelectionStart: false)
 		let backwards = cursor == old.lowerBound
 		replaceLines(
-			first..<end, with: new, anchor: old.isEmpty ? nil : backwards ? upper : lower,
+			first..<first + used, with: new, anchor: old.isEmpty ? nil : backwards ? upper : lower,
 			cursor: old.isEmpty || !backwards ? upper : lower)
 		try reveal()
 		return true

@@ -39,7 +39,9 @@ panel.palette = { isDark in EditorPalette(paper: …, ink: …) }
 - **Indenting**: `.indent` and `.outdent` for the lines of the selection,
   `session.editor.indentText` for what one level is. Shift-Tab outdents. Tab replaces the
   selection; to have it indent, answer `.tab` in `editorPanel(_:handles:)` with
-  `panel.perform(.indent)` when `session.editor.selection` is not nil.
+  `panel.perform(.indent)` when the selection holds a line end
+  (`session.document.snapshot().firstRange(of: [0x0A], in: selection)` is not nil);
+  otherwise a selected word would be indented instead of replaced.
 - **Mouse**: double click selects a word, triple click a line; dragging on extends by these.
 - **Read-only**: `session.isReadOnly`.
 - **Crashes**: `Document(bytes:journalPath:name:)` writes every edit to a journal; see
