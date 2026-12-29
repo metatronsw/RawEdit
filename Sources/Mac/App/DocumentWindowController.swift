@@ -276,6 +276,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 	@objc func indentLines(_ sender: Any?) { perform(.indent) }
 	@objc func outdentLines(_ sender: Any?) { perform(.outdent) }
 	@objc func toggleIgnoreCase(_ sender: Any?) { perform(.toggleIgnoreCase) }
+	@objc func toggleRegex(_ sender: Any?) { perform(.toggleRegex) }
 	@objc func selectLine(_ sender: Any?) { perform(.selectLine) }
 	@objc func delete(_ sender: Any?) { perform(.deleteSelection) }
     @objc func toggleOverwrite(_ sender: Any?) { perform(.toggleOverwrite) }
@@ -357,6 +358,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
         case #selector(toggleSyntaxColours(_:)): item.state = editor.usesSyntaxColours ? .on : .off
         case #selector(toggleJournal(_:)): item.state = session.document.isJournaling ? .on : .off
 		case #selector(toggleIgnoreCase(_:)): item.state = session.ignoresCase ? .on : .off
+		case #selector(toggleRegex(_:)): item.state = session.searchSyntax == .regularExpression ? .on : .off
         case #selector(goToLine(_:)), #selector(goToColumn(_:)), #selector(indentLines(_:)), #selector(outdentLines(_:)): return editor.mode == .text
         default: break
         }

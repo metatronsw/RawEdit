@@ -76,6 +76,8 @@ public final class Editor {
     /// Set when a command could not be carried out; the front end shows and clears it.
     public var notice: CodedText?
 
+	/// Where the last replacement of a hit ended, and the content it left.
+	private var replacedEnd: (offset: Int, version: Int)?
 	/// The word or line that a double or triple click selected, for dragging on from it.
 	private var selectedUnit: Range<Int>?
     private var hexLowNibble = false
@@ -1864,13 +1866,14 @@ public final class Editor {
 		return stride(from: 0, to: digits.count, by: 2).map { digits[$0]! << 4 | digits[$0 + 1]! }
 	}
 
-	/// How what is typed into a search is read. Regular expressions are to be the second one.
+	/// How what is typed into a search is read.
 	public enum SearchSyntax: Sendable, CaseIterable {
 		case plain
+		case regularExpression
 	}
 
 	/// What to search for when `text` is typed (in the hex column of the hex view: hex
-	/// digits). Nil if there is nothing to search for; throws if the syntax does not
+	/// digits, or an expression for single bytes). Nil if there is nothing to search for; throws if the syntax does not
 	/// allow it, with an error to show to the user.
 	public func searchPattern(
 		for text: String, syntax: SearchSyntax = .plain, ignoresCase: Bool = false
@@ -1879,7 +1882,31 @@ public final class Editor {
 		case .plain:
 			if ignoresCase, let folded = foldedPattern(from: text) { return .folded(folded) }
 			return pattern(from: text).map { .exact($0) }
+		case .regularExpression:
+			return text.isEmpty ? nil : .regex(try RegexPattern(text, ignoresCase: ignoresCase, encoding: regexEncoding))
 		}
+	}
+
+	private var regexEncoding: RegexEncoding {
+		// In the hex column every byte is a character of its own: \xFF is the byte FF.
+		if mode == .hex, hexPane == .hex { return .singleByte((0...255).map { Unicode.Scalar(UInt8($0)) }) }
+		guard encoding.isSingleByte else { return .utf8 }
+		return .singleByte((0...255).map { encoding.decode([$0], at: 0).scalar })
+	}
+
+	/// What takes the place of matches.
+	public enum Replacement: Sendable {
+		case bytes([UInt8])
+		/// Different for each match: with what its groups matched.
+		case template(RegexTemplate, RegexPattern)
+	}
+
+	/// What `text` stands for when it is to replace matches of `pattern`: as typed, or
+	/// for a regular expression with $1 and the like in it (see `RegexTemplate`).
+	public func replacement(for text: String, of pattern: SearchPattern) throws -> Replacement {
+		guard case .regex(let regex) = pattern else { return .bytes(text.isEmpty ? [] : self.pattern(from: text) ?? []) }
+		let template = try RegexTemplate(text, for: regex)
+		return template.constant.map { .bytes($0) } ?? .template(template, regex)
 	}
 
     /// A search that can run on any thread. Wraps around the ends of the document.
@@ -1887,26 +1914,25 @@ public final class Editor {
         let snapshot: DocumentSnapshot
         public let pattern: SearchPattern
         let origin: Int
+		/// An empty match here is the one that is shown already.
+		let skipped: Int?
         let backward: Bool
         let wraps: Bool
 		/// The document's `snapshotVersion` when the search began.
         public let version: Int
 
         public func run(isCancelled: () -> Bool = { false }) throws -> Range<Int>? {
-            let count = snapshot.count
-            let overlap = pattern.longestMatch - 1
-            if backward {
-                if let found = try snapshot.lastRange(of: pattern, in: 0..<min(count, origin + overlap), isCancelled: isCancelled) {
-                    return found
-                }
-                if isCancelled() || !wraps { return nil }
-                return try snapshot.lastRange(of: pattern, in: min(origin, count)..<count, isCancelled: isCancelled)
-            }
-            if let found = try snapshot.firstRange(of: pattern, in: min(origin, count)..<count, isCancelled: isCancelled) {
-                return found
-            }
-            if isCancelled() || !wraps { return nil }
-            return try snapshot.firstRange(of: pattern, in: 0..<min(count, origin + overlap), isCancelled: isCancelled)
+			let end = snapshot.count + 1
+			if backward {
+				if let found = try snapshot.lastMatch(of: pattern, startingIn: 0..<origin, isCancelled: isCancelled) { return found }
+				if isCancelled() || !wraps { return nil }
+				return try snapshot.lastMatch(of: pattern, startingIn: origin..<end, isCancelled: isCancelled)
+			}
+			if let found = try snapshot.firstMatch(
+				of: pattern, startingIn: origin..<end, skippingEmptyAt: skipped, isCancelled: isCancelled) { return found }
+			if isCancelled() || !wraps { return nil }
+			return try snapshot.firstMatch(
+				of: pattern, startingIn: 0..<(skipped == nil ? origin : origin + 1), isCancelled: isCancelled)
         }
     }
 
@@ -1915,18 +1941,32 @@ public final class Editor {
 		pattern: SearchPattern, backward: Bool = false, wraps: Bool = true
 	) -> SearchJob {
         sync()
-        let origin: Int
-        if backward {
-            origin = selection?.lowerBound ?? cursor
-        } else if let selected = selection, selected == match {
-            origin = selected.lowerBound + 1
-        } else {
-            origin = selection?.lowerBound ?? cursor
-        }
+        var origin = selection?.lowerBound ?? cursor
+		var skipped: Int?
+		if !backward, isMatchSelected, let match {
+			// After this one: the next may begin inside it, except for a regular
+			// expression, where the rest of the same match would be found.
+			if case .regex = pattern {
+				origin = match.upperBound
+				skipped = origin
+			} else {
+				origin = match.lowerBound + 1
+			}
+		} else if selection == nil, let replacedEnd,
+			replacedEnd == (cursor, document.contentVersion) {
+			// Right after a replacement the place that it was made at does not match again.
+			skipped = cursor
+		}
         return SearchJob(
-			snapshot: document.snapshot(), pattern: pattern, origin: origin, backward: backward, wraps: wraps,
+			snapshot: document.snapshot(), pattern: pattern, origin: origin, skipped: skipped, backward: backward, wraps: wraps,
 			version: document.snapshotVersion)
     }
+
+	/// The search hit is what is selected (or, if it is empty, where the cursor is).
+	public var isMatchSelected: Bool {
+		guard let match else { return false }
+		return match.isEmpty ? selection == nil && cursor == match.lowerBound : selection == match
+	}
 
     /// Selects and highlights a search hit. False if the document changed since the search started.
     @discardableResult
@@ -1934,7 +1974,7 @@ public final class Editor {
         sync()
 		guard version == document.snapshotVersion, found.upperBound <= document.count else { return false }
         typingRun = nil
-        anchor = found.lowerBound
+        anchor = found.isEmpty ? nil : found.lowerBound
         cursor = found.upperBound
         match = found
         hexLowNibble = false
@@ -1960,7 +2000,26 @@ public final class Editor {
         public func run(limit: Int = 20_000_000, isCancelled: () -> Bool = { false }) throws -> [Range<Int>] {
 			return try snapshot.ranges(of: pattern, limit: limit, isCancelled: isCancelled)
         }
+
+		/// The occurrences with what is to take their places. Nil if cancelled.
+		public func run(replacingWith replacement: Replacement, isCancelled: () -> Bool = { false }) throws -> Replacements? {
+			let ranges = try run(isCancelled: isCancelled)
+			switch replacement {
+			case .bytes(let bytes): return isCancelled() ? nil : Replacements(ranges: ranges, bytes: bytes, ends: nil)
+			case .template(let template, let regex):
+				guard let made = try snapshot.replacements(for: ranges, with: template, of: regex, isCancelled: isCancelled)
+				else { return nil }
+				return Replacements(ranges: ranges, bytes: made.bytes, ends: made.ends)
+			}
+		}
     }
+
+	public struct Replacements: Sendable {
+		public let ranges: [Range<Int>]
+		let bytes: [UInt8]
+		/// Where the bytes of each range end; nil if all of them are for every range.
+		let ends: [Int]?
+	}
 
 	public func findAllJob(pattern: SearchPattern) -> FindAllJob {
 		FindAllJob(snapshot: document.snapshot(), pattern: pattern, version: document.snapshotVersion)
@@ -1969,7 +2028,7 @@ public final class Editor {
     /// Replaces the current selection (normally the search hit) and leaves the cursor after it.
     public func replaceSelection(with bytes: [UInt8]) throws {
         sync()
-        guard let selected = selection else { return }
+        guard let selected = selection ?? (isMatchSelected ? match : nil) else { return }
         if mode == .hex, overwrite, selected.count != bytes.count {
             notice = CodedText(.editOverwriteKeepsLength)
             return
@@ -1979,8 +2038,21 @@ public final class Editor {
         cursor = selected.lowerBound + bytes.count
         anchor = nil
         typingRun = nil
+		replacedEnd = (cursor, document.contentVersion)
         try reveal()
     }
+
+	/// The same for a search hit, with what `replacement` is for it.
+	public func replaceMatch(with replacement: Replacement) throws {
+		sync()
+		guard isMatchSelected, let match else { return }
+		switch replacement {
+		case .bytes(let bytes): try replaceSelection(with: bytes)
+		case .template(let template, let regex):
+			guard let made = try document.snapshot().replacements(for: [match], with: template, of: regex) else { return }
+			try replaceSelection(with: made.bytes)
+		}
+	}
 
 	/// For `shiftLines`: one replacement, and where the cursor and the anchor are then.
 	func replaceLines(_ range: Range<Int>, with bytes: [UInt8], anchor: Int?, cursor: Int) {
@@ -2084,14 +2156,18 @@ public final class Editor {
 		return true
 	}
 
-    /// Replaces all `matches` in one undo step. False if the document changed since they were found.
+    /// Replaces all matches in one undo step. False if the document changed since they were found.
     @discardableResult
-    public func replaceAll(_ matches: [Range<Int>], with bytes: [UInt8], version: Int) throws -> Bool {
+    public func replaceAll(_ found: Replacements, version: Int) throws -> Bool {
         sync()
-		guard version == document.snapshotVersion, let first = matches.first else { return false }
-        document.replace(ranges: matches, with: bytes)
+		guard version == document.snapshotVersion, let first = found.ranges.first else { return false }
+		if let ends = found.ends {
+			document.replace(ranges: found.ranges, with: found.bytes, ends: ends)
+		} else {
+			document.replace(ranges: found.ranges, with: found.bytes)
+		}
         didEdit(at: first.lowerBound)
-        cursor = first.lowerBound + bytes.count
+        cursor = first.lowerBound + (found.ends?.first ?? found.bytes.count)
         anchor = nil
         typingRun = nil
         try reveal(center: true)

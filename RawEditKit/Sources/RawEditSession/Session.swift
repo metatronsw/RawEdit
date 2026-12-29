@@ -75,6 +75,8 @@ public enum Command {
     case findPrevious
 	/// Whether finding tells upper from lower case.
 	case toggleIgnoreCase
+	/// Whether what is searched for is read as a regular expression.
+	case toggleRegex
 
     // Go to
     case goTo
@@ -247,7 +249,7 @@ public final class Session {
 	/// The document's `contentVersion` that `contentChanged` was last called for.
 	private var reportedContent: Int
 	/// The search a program started with `find` or `replaceAll`, and who waits for it.
-	private var request: (id: Int, cancel: CancelFlag, done: (Result<[Range<Int>], Error>, Int) -> Void)?
+	private var request: (id: Int, cancel: CancelFlag, done: (Result<RequestResult, Error>, Int) -> Void)?
 	private var requestID = 0
 	/// The count that is running, and who waits for it.
 	private var counting: (id: Int, cancel: CancelFlag, done: (CountResult) -> Void)?
@@ -256,9 +258,15 @@ public final class Session {
     private var lastFindText = ""
 	/// The same text as a pattern that tells upper from lower case, and one that does not.
 	private var lastPatterns: (exact: SearchPattern, anyCase: SearchPattern)?
+	/// How `lastPatterns` were read from the text.
+	private var lastSyntax = Editor.SearchSyntax.plain
 	private var lastPattern: SearchPattern? { lastPatterns.map { ignoresCase ? $0.anyCase : $0.exact } }
+	/// What the hit that is shown was found with.
+	private var foundWith: SearchPattern?
     /// Set while an interactive replace is going on.
-    private var replacement: [UInt8]?
+    private var replacement: Editor.Replacement?
+	/// The question for what to find, while it is open.
+	private var findPrompt: (id: Int, thenReplace: Bool)?
     private var jobID = 0
     private var busyCancel: CancelFlag?
     private var interactionID = 0
@@ -492,10 +500,21 @@ public final class Session {
     }
 
     private func startSearch(backward: Bool, wraps: Bool = true) {
+		// After a change of the syntax the same text means something else.
+		if lastSyntax != searchSyntax, !lastFindText.isEmpty {
+			do {
+				_ = try remember(lastFindText)
+			} catch {
+				replacement = nil
+				say(.error, ["error": .error(error)])
+				return
+			}
+		}
         guard let pattern = lastPattern else {
             say(.nothingToSearch)
             return
         }
+		foundWith = pattern
 		let job = editor.searchJob(pattern: pattern, backward: backward, wraps: wraps)
         let (id, cancel) = beginBusy(.searching)
         background { post in
@@ -509,13 +528,13 @@ public final class Session {
     }
 
     private func startReplaceAll() {
-        guard let pattern = lastPattern else { return }
+        guard let pattern = lastPattern, let replacement else { return }
 		let job = editor.findAllJob(pattern: pattern)
         let (id, cancel) = beginBusy(.findingAll)
         background { post in
             do {
-                let ranges = try job.run(isCancelled: { cancel.isSet })
-                post(.foundAll(id: id, ranges: ranges, version: job.version))
+				guard let found = try job.run(replacingWith: replacement, isCancelled: { cancel.isSet }) else { return }
+                post(.foundAll(id: id, found: found, version: job.version))
             } catch {
                 post(.failed(id: id, text: "\(error)"))
             }
@@ -596,16 +615,15 @@ public final class Session {
                 say(.error, ["error": .error(error)])
             }
             return true
-        case .foundAll(let id, let ranges, let version):
+        case .foundAll(let id, let found, let version):
             guard id == jobID, isBusy else { return false }
             interaction = .none
-            let bytes = replacement ?? []
             replacement = nil
             do {
-                if ranges.isEmpty {
+                if found.ranges.isEmpty {
                     say(.notFound)
-                } else if try editor.replaceAll(ranges, with: bytes, version: version) {
-                    say(.replaced, ["count": .number(ranges.count)])
+                } else if try editor.replaceAll(found, version: version) {
+                    say(.replaced, ["count": .number(found.ranges.count)])
                 } else {
                     say(.changedMeanwhile)
                 }
@@ -836,6 +854,9 @@ public final class Session {
 		case .toggleIgnoreCase:
 			ignoresCase.toggle()
 			say(ignoresCase ? .ignoreCaseOn : .ignoreCaseOff)
+		case .toggleRegex:
+			searchSyntax = searchSyntax == .plain ? .regularExpression : .plain
+			say(searchSyntax == .plain ? .regexOff : .regexOn)
 
         case .goTo: promptGoTo()
         case .goToByte: promptGoToByte()
@@ -981,12 +1002,26 @@ public final class Session {
 
     // MARK: Search and go to
 
-    private func promptFind(thenReplace: Bool) {
-        let hex = editor.mode == .hex && editor.hexPane == .hex
-        ask(hex ? .askFindHex : .askFind, suggestion: lastFindText) { [self] answer in
+	/// While the question for what to find is open: asks it anew with the other syntax
+	/// and `typed` as the answer so far. False if it is not open.
+	@discardableResult
+	public func togglePromptSyntax(typed: String) -> Bool {
+		guard let findPrompt, findPrompt.id == interaction.id else { return false }
+		searchSyntax = searchSyntax == .plain ? .regularExpression : .plain
+		promptFind(thenReplace: findPrompt.thenReplace, suggestion: typed)
+		return true
+	}
+
+    private func promptFind(thenReplace: Bool, suggestion: String? = nil) {
+		let isRegex = searchSyntax == .regularExpression
+        let hex = editor.mode == .hex && editor.hexPane == .hex && !isRegex
+		defer { findPrompt = interaction.id.map { ($0, thenReplace) } }
+        ask(isRegex ? .askFindRegex : hex ? .askFindHex : .askFind, suggestion: suggestion ?? lastFindText) { [self] answer in
 			guard let answer, !answer.isEmpty else { return }
+			let pattern: SearchPattern
 			do {
-				guard try remember(answer) != nil else { return }
+				guard let made = try remember(answer) else { return }
+				pattern = made
 			} catch {
 				say(.error, ["error": .error(error)])
 				return
@@ -997,7 +1032,12 @@ public final class Session {
             }
             ask(hex ? .askReplaceWithHex : .askReplaceWith) { [self] answer in
                 guard let answer else { return }
-                replacement = editor.pattern(from: answer) ?? []
+				do {
+					replacement = try editor.replacement(for: answer, of: pattern)
+				} catch {
+					say(.error, ["error": .error(error)])
+					return
+				}
                 startSearch(backward: false, wraps: false)
             }
         }
@@ -1014,7 +1054,7 @@ public final class Session {
             do {
                 switch answer {
                 case "y":
-                    try editor.replaceSelection(with: replacement ?? [])
+					if let replacement { try editor.replaceMatch(with: replacement) }
                     startSearch(backward: false, wraps: false)
                 case "n":
                     startSearch(backward: false, wraps: false)
@@ -1147,9 +1187,10 @@ public final class Session {
 			return done(.failed("\(error)"))
 		}
 		let job = editor.searchJob(pattern: pattern, backward: backward, wraps: wraps)
-		start({ try job.run(isCancelled: $0).map { [$0] } ?? [] }, version: job.version) { [self] result, version in
+		foundWith = pattern
+		start({ .one(try job.run(isCancelled: $0)) }, version: job.version) { [self] result, version in
 			do {
-				guard let range = try result.get().first else {
+				guard case .one(let range?) = try result.get() else {
 					return done(version == document.snapshotVersion ? .notFound : .cancelled)
 				}
 				done(try editor.show(match: range, version: version) ? .found(range) : .cancelled)
@@ -1162,12 +1203,13 @@ public final class Session {
 	}
 
 	/// Replaces the hit that `find` selected. False if there is none, if the document is
-	/// read-only, or if it was refused (`message` tells why).
+	/// read-only, or if it was refused (`message` tells why). For a regular expression
+	/// `text` can have groups in it ($1); throws if it has one that is not there.
 	@discardableResult
 	public func replaceFound(with text: String) throws -> Bool {
-		guard !isReadOnly, let match = editor.match, match == editor.selection else { return false }
+		guard !isReadOnly, editor.isMatchSelected, let foundWith else { return false }
 		defer { reportChange() }
-		try editor.replaceSelection(with: text.isEmpty ? [] : editor.pattern(from: text) ?? [])
+		try editor.replaceMatch(with: try editor.replacement(for: text, of: foundWith))
 		if let notice = editor.notice {
 			// Refused: another length while overwriting in the hex view.
 			say(notice)
@@ -1182,21 +1224,25 @@ public final class Session {
 		cancelRequest()
 		guard !isReadOnly else { return done(.refused) }
 		let pattern: SearchPattern
+		let made: Editor.Replacement
 		do {
-			guard let made = try remember(text) else { return done(.notFound) }
-			pattern = made
+			guard let known = try remember(text) else { return done(.notFound) }
+			pattern = known
+			made = try editor.replacement(for: replacement, of: pattern)
 		} catch {
 			return done(.failed("\(error)"))
 		}
-		let bytes = replacement.isEmpty ? [] : editor.pattern(from: replacement) ?? []
 		let job = editor.findAllJob(pattern: pattern)
-		start({ try job.run(isCancelled: $0) }, version: job.version) { [self] result, version in
+		start({
+			guard let all = try job.run(replacingWith: made, isCancelled: $0) else { throw CancellationError() }
+			return .all(all)
+		}, version: job.version) { [self] result, version in
 			do {
-				let ranges = try result.get()
+				guard case .all(let found) = try result.get() else { return done(.notFound) }
 				guard version == document.snapshotVersion else { return done(.cancelled) }
-				if ranges.isEmpty { return done(.notFound) }
+				if found.ranges.isEmpty { return done(.notFound) }
 				guard !isReadOnly else { return done(.refused) }
-				done(try editor.replaceAll(ranges, with: bytes, version: version) ? .replaced(count: ranges.count) : .cancelled)
+				done(try editor.replaceAll(found, version: version) ? .replaced(count: found.ranges.count) : .cancelled)
 			} catch is CancellationError {
 				done(.cancelled)
 			} catch {
@@ -1220,6 +1266,7 @@ public final class Session {
 		else { return nil }
 		lastFindText = text
 		lastPatterns = (exact, anyCase)
+		lastSyntax = searchSyntax
 		return lastPattern
 	}
 
@@ -1270,8 +1317,8 @@ public final class Session {
 	}
 
 	private func start(
-		_ work: @escaping @Sendable (_ isCancelled: () -> Bool) throws -> [Range<Int>], version: Int,
-		done: @escaping (Result<[Range<Int>], Error>, Int) -> Void
+		_ work: @escaping @Sendable (_ isCancelled: () -> Bool) throws -> RequestResult, version: Int,
+		done: @escaping (Result<RequestResult, Error>, Int) -> Void
 	) {
 		requestID += 1
 		let id = requestID
@@ -1489,12 +1536,18 @@ enum Note: Sendable {
     case prefetched(Editor.PrefetchResult?)
     case measured(Editor.ColumnResult?)
     case found(id: Int, range: Range<Int>?, version: Int)
-    case foundAll(id: Int, ranges: [Range<Int>], version: Int)
+    case foundAll(id: Int, found: Editor.Replacements, version: Int)
     case failed(id: Int, text: String)
     case indexProgress
 	/// The result of a `find` or `replaceAll` that a program asked for.
-	case requested(id: Int, result: Result<[Range<Int>], Error>, version: Int)
+	case requested(id: Int, result: Result<RequestResult, Error>, version: Int)
 	case counted(id: Int, result: Result<Int?, Error>)
+}
+
+/// What a `find` or `replaceAll` came to.
+enum RequestResult: Sendable {
+	case one(Range<Int>?)
+	case all(Editor.Replacements)
 }
 
 /// Results posted by worker threads for the session's thread.

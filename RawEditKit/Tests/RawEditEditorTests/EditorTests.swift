@@ -262,11 +262,11 @@ func checkRender(_ editor: Editor, _ note: String) throws {
     let job = editor.findAllJob(pattern: .exact(foo))
     let matches = try job.run()
     #expect(matches.count == 399)
-    #expect(try editor.replaceAll(matches, with: Array("quux".utf8), version: job.version))
+    #expect(try editor.replaceAll(#require(try job.run(replacingWith: .bytes(Array("quux".utf8)))), version: job.version))
     #expect(try editor.document.bytes(in: 0..<25) == Array("line 1 quux bar quux\nline".utf8))
     #expect(try editor.status().lineCount == 200)
     // A stale result is refused.
-    #expect(try !editor.replaceAll(matches, with: [], version: job.version))
+    #expect(try !editor.replaceAll(#require(try job.run(replacingWith: .bytes([]))), version: job.version))
     try editor.undo()
     #expect(try editor.findAllJob(pattern: .exact(foo)).run().count == 399)
 }

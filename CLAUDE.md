@@ -13,11 +13,12 @@ jelenleg a terminálos és a macOS-es (AppKit) felület létezik.
 - **Az új kódot tabulátorral húzd be** (2026-12-29-i kérés); a meglévő szóközös
   sorokat ne alakítsd át.
 - **Commit és push csak kérésre.** A távoli tár az `origin`, az ág a `main`.
-- **Ami a terminálban `--kapcsolóval` elérhető, annak a macOS appban az Options
-  menüben is ott kell lennie** (2026-12-28-i kérés). Új kapcsolónál: a
+- **Ami a terminálban `--kapcsolóval` elérhető, annak a macOS appban a
+  menüben is ott kell lennie** (2026-12-28-i kérés): ami a megjelenésé, az a View-ban, a
+  többi az Options-ben (2026-12-29-i kérés). Új kapcsolónál: a
   `LaunchOptions.usage`-be és a feldolgozásba, a `Session`-be parancsként (hogy
   futás közben is állítható legyen, minden felületen), és az `AppDelegate`
-  Options menüjébe olyan menüpontként, amelynek `representedObject`-je a kapcsoló
+  View vagy Options menüjébe olyan menüpontként, amelynek `representedObject`-je a kapcsoló
   neve. Az `everyMenuCommandHasAReceiverAndItsOwnKey` teszt elbukik, ha a két lista
   eltér.
 - **A macOS appot érintő minden változtatás után** építs új debug buildet és indítsd
@@ -190,11 +191,26 @@ Rétegek, lefelé függnek:
 - **Kis- és nagybetűtől független keresés** (`FoldedPattern`, `Session.ignoresCase`,
   `--ignore-case`): külön keresőciklus, a pontos keresésé változatlan. Csak azok a betűk
   párosulnak, amelyek két alakja ugyanannyi bájt az adott kódolásban.
-- **Minta** (`SearchPattern`: `.exact`, `.folded`): minden keresés, csere és számlálás ezen
-  megy át. **A regex ide jön** új esetként, a szövegből mintát az `Editor.searchPattern`
-  készít (`SearchSyntax`, hibát dobhat, a felület kiírja), a `Session.searchSyntax` állítja.
-  Hiányzik még hozzá: a motor, a találatonként eltérő csereszöveg (`$1`), jelölőnégyzet a
-  panelen, `--kapcsoló`.
+- **Minta** (`SearchPattern`: `.exact`, `.folded`, `.regex`): minden keresés, csere és
+  számlálás ezen megy át. A szövegből mintát az `Editor.searchPattern`, cserét az
+  `Editor.replacement` készít; hibát dobhatnak, a felület kiírja.
+- **Regex** (`RawEditCore/Regex`, saját motor, függőség nélkül): `Session.searchSyntax`,
+  `.toggleRegex`, `--regex`, a terminálban Alt-R (a keresőkérdés közben is:
+  `togglePromptSyntax`), a Macen jelölőnégyzet. Bájtokon dolgozik, blokkonként olvas, soha nem
+  lép vissza, ezért az idő csak a fájlmérettel nő; **emiatt nincs `\1` a mintában és nincs
+  előre- vagy hátranézés**. A `RegexScanner` két gépe: a menet közben kitöltött táblázat
+  (`glance`: van-e találat, hol a vége, honnan kezdődhet) és a pontos gép (`exact`: `\b`
+  mellett, és a csoportokhoz). A találat elejét a táblázat lehorgonyzott próbái adják
+  (`placed`), a pontos gép csak végső eset. Állapotkorlát: 4096, utána üríti a táblázatot.
+  - `^` és `$` soronként értendő (CRLF-fel is), a `.` nem sorvég; érvénytelen UTF-8 bájtra
+    semmi nem illik. A hex oszlopban egy bájt egy karakter.
+  - Üres találat is van (`^` → sorok elé írás): `Editor.isMatchSelected` mondja meg, hogy a
+    találat van-e kijelölve, ne a `selection`-nel hasonlíts.
+  - Visszafelé (`lastMatch`) sorkezdettől indulva, növekvő darabokban keres előre: több soron
+    átnyúló találatnál a visszafelé talált más lehet, mint az előre talált.
+  - Találatonként eltérő csere: `Document.replace(ranges:with:ends:)`, egy visszavonási
+    lépés, a naplóban egy sima `edit` rekord (a formátum nem változott).
+  - Mérés: `RAWEDIT_REGEX_BENCH=fájl swift test … -c release --filter measureRegular`.
 - **Számlálás**: `Session.count` háttérszálon, a kereséstől függetlenül; kérés nélkül csak a
   `memoryLimit` méretéig (`countsUnasked`).
 - **Be- és kihúzás** (`Indenting.swift`): az érintett sorok egyetlen cserével, egy
@@ -445,7 +461,7 @@ ami a kódból nem látszik azonnal.
   után**, valamint a színezés bekapcsolásakor fut; gépelés közben nem, tehát az
   új fájlba írt `#!/bin/sh` az első mentéstől színez.
 - Nyelv a névből vagy a shebangből (lásd fent); `--no-color`
-  kikapcsolja; futás közben a `.toggleSyntaxColours` parancs (a Macen Options >
+  kikapcsolja; futás közben a `.toggleSyntaxColours` parancs (a Macen View >
   Syntax Colours, ablakonként). Nyelvválasztó nincs.
 - **Mérés** (2026-12-28, macOS x86_64, release, a szál processzorideje, mert a gép
   terhelt volt; `RAWEDIT_MEASURE=12 swift test --package-path RawEditKit -c release -Xswiftc -enable-testing
@@ -466,7 +482,7 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 154 teszt (Swift Testing) hét tesztcélban (2026-12-29, macOS). Az
+- `make test`: 163 teszt (Swift Testing) hét tesztcélban (2026-12-29, macOS). Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az

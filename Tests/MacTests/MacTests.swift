@@ -192,14 +192,14 @@ let sample = """
     #expect(bar.items.map { $0.title } == ["RawEdit", "File", "Edit", "Options", "View", "Go", "Window", "Help"])
 
     // The rule: whatever a command-line option of the terminal version sets is in
-    // the Options menu. Each item there names the option it stands for.
+    // the Options menu, or in View if it is about looks. Each item there names the option it stands for.
     var words = LaunchOptions.usage.components(separatedBy: CharacterSet(charactersIn: " \n[]"))
     words = words.filter { $0.hasPrefix("--") }
     let switches = Set(words).subtracting(["--help"])
-    let optionsMenu = try #require(bar.items.first { $0.title == "Options" }?.submenu)
-    let offered = Set(optionsMenu.items.compactMap { $0.representedObject as? String })
+	let menus = bar.items.filter { ["Options", "View"].contains($0.title) }.compactMap(\.submenu)
+	let offered = Set(menus.flatMap(\.items).compactMap { $0.representedObject as? String })
     #expect(switches.count >= 9)
-    #expect(offered == switches, "command-line options and the Options menu differ")
+    #expect(offered == switches, "command-line options and the menus differ")
 
     var keys: [String: String] = [:]
     var count = 0
@@ -545,6 +545,54 @@ func questionsAreAskedInSheets() async throws {
 
 	try await press("Cancel")
 	#expect(!panel.isVisible)
+}
+
+@MainActor
+@Test func theReplacePanelTakesRegularExpressions() async throws {
+	let controller = try makeWindow("a=1\nbb=22\nccc\n")
+	let panel = controller.findPanel
+	panel.window.appearance = NSAppearance(named: .aqua)
+	func settle() async throws {
+		for _ in 0..<50 {
+			try await pause(200)
+			if !panel.isWaiting { return }
+		}
+	}
+	func press(_ title: String) async throws {
+		try #require(findButton(title, in: panel.window.contentView), "no button \(title)").performClick(nil)
+		try await settle()
+	}
+	func type(_ text: String) async throws {
+		panel.findField.stringValue = text
+		panel.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+		try await settle()
+	}
+	controller.replaceText(nil)
+	try await type("(\\w+)=(\\d+)")
+	#expect(panel.info.stringValue == "0 matches")
+	panel.regex.performClick(nil)
+	try await settle()
+	#expect(controller.session.searchSyntax == .regularExpression && panel.info.stringValue == "2 matches")
+	_ = snapshot(panel.window.contentView!, "17-regex-panel")
+	panel.replaceField.stringValue = "$2:$3"
+	try await press("Replace All")
+	#expect(panel.info.stringValue.contains("no group $3") && documentText(controller).hasPrefix("a=1"))
+	panel.replaceField.stringValue = "$2:$1"
+	try await press("Replace All")
+	#expect(documentText(controller) == "1:a\n22:bb\nccc\n")
+	// Matches of nothing: the start of each line.
+	try await type("^")
+	panel.replaceField.stringValue = "> "
+	try await press("Next")
+	#expect(try #require(findButton("Replace", in: panel.window.contentView)).isEnabled)
+	try await press("Replace")
+	#expect(!panel.isVisible && documentText(controller).components(separatedBy: "> ").count == 2)
+	controller.replaceText(nil)
+	try await type("(")
+	#expect(panel.info.stringValue.contains("is not closed"))
+	controller.toggleRegex(nil)
+	try await settle()
+	#expect(panel.regex.state == .off && panel.info.stringValue == "0 matches")
 }
 
 @MainActor

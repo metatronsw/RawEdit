@@ -28,6 +28,8 @@ public struct LaunchOptions {
 
 	/// Finding does not tell upper from lower case.
 	public var ignoreCase = false
+	/// What is searched for is read as a regular expression.
+	public var regex = false
 
     public init() {}
 
@@ -66,6 +68,8 @@ public struct LaunchOptions {
           --buffer N         keep N screens of text ready before and after the
                              visible part (default 3)
           --ignore-case      find text in upper or lower case alike
+          --regex            find by regular expressions; when replacing, $1 is what
+                             the first ( ) matched (Alt-R switches)
           --no-color         no syntax colours (otherwise by file extension, name
                              or #! line: JSON, XML, HTML, CSS, shell scripts,
                              configuration files; JavaScript, Swift, Markdown up
@@ -116,6 +120,7 @@ public struct LaunchOptions {
                 options.memory = size == 0 ? .never : .automatic
                 if size > 0 { options.memoryLimit = size }
 			case "--ignore-case": options.ignoreCase = true
+			case "--regex": options.regex = true
             case "--no-color": options.syntaxColors = false
             case "--no-journal": options.journal = false
             case "--encoding":
@@ -211,6 +216,7 @@ public struct LaunchOptions {
         }
 		let session = Session(document: document, editor: editor, saveMode: saveMode, startLine: startLine)
 		session.ignoresCase = ignoreCase
+		if regex { session.searchSyntax = .regularExpression }
 		return session
     }
 }

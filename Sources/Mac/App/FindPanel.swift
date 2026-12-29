@@ -19,6 +19,7 @@ final class FindPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 	let findField = NSTextField()
 	let replaceField = NSTextField()
 	let ignoreCase = NSButton()
+	let regex = NSButton()
 	/// How many hits there are, and what the last button did.
 	let info = NSTextField(labelWithString: "")
 	/// Only there for a document too big to be counted unasked.
@@ -29,6 +30,7 @@ final class FindPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 	private struct Subject: Equatable {
 		var text: String
 		var ignoresCase: Bool
+		var isRegex: Bool
 		var encoding: TextEncoding
 		var isHex: Bool
 	}
@@ -68,6 +70,9 @@ final class FindPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 		ignoreCase.setButtonType(.switch)
 		ignoreCase.title = "Ignore Case"
 		set(ignoreCase, #selector(ignoreCaseChanged(_:)))
+		regex.setButtonType(.switch)
+		regex.title = "Regular Expression"
+		set(regex, #selector(regexChanged(_:)))
 		countButton.bezelStyle = .rounded
 		countButton.title = "Count"
 		set(countButton, #selector(countPressed(_:)))
@@ -146,7 +151,9 @@ final class FindPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 		}
 		var rows: [[NSView]] = [[label("Find:"), findField]]
 		if kind == .replace { rows.append([label("Replace with:"), replaceField]) }
-		rows.append([NSView(), ignoreCase])
+		let choices = NSStackView(views: [ignoreCase, regex])
+		choices.spacing = 16
+		rows.append([NSView(), choices])
 		let grid = NSGridView(views: rows)
 		grid.rowSpacing = 8
 		grid.columnSpacing = 8
@@ -194,20 +201,28 @@ final class FindPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
 	private var subject: Subject {
 		Subject(
-			text: findField.stringValue, ignoresCase: session.ignoresCase, encoding: session.editor.encoding,
+			text: findField.stringValue, ignoresCase: session.ignoresCase,
+			isRegex: session.searchSyntax == .regularExpression, encoding: session.editor.encoding,
 			isHex: session.editor.mode == .hex && session.editor.hexPane == .hex)
 	}
 
 	/// The hit found with what is typed now is still selected.
 	private var hasHit: Bool {
-		found == subject && session.editor.match != nil && session.editor.match == session.editor.selection
+		found == subject && session.editor.isMatchSelected
 	}
 
 	/// Called whenever the document was drawn anew, and after every change in here.
 	func update() {
 		guard window.isVisible else { return }
 		ignoreCase.state = session.ignoresCase ? .on : .off
-		findField.placeholderString = subject.isHex ? "Hex bytes, or text" : ""
+		regex.state = session.searchSyntax == .regularExpression ? .on : .off
+		if subject.isRegex {
+			findField.placeholderString = subject.isHex ? "\\xFF is a byte" : "(\\w+)=(\\d+)"
+			replaceField.placeholderString = "$1 is what the first ( ) matched"
+		} else {
+			findField.placeholderString = subject.isHex ? "Hex bytes, or text" : ""
+			replaceField.placeholderString = ""
+		}
 		replaceButton.isEnabled = hasHit && !session.isReadOnly
 
 		let now = Counted(subject: subject, version: session.document.contentVersion)
@@ -353,6 +368,12 @@ final class FindPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
 	@objc private func ignoreCaseChanged(_ sender: Any?) {
 		session.ignoresCase = ignoreCase.state == .on
+		note = ""
+		update()
+	}
+
+	@objc private func regexChanged(_ sender: Any?) {
+		session.searchSyntax = regex.state == .on ? .regularExpression : .plain
 		note = ""
 		update()
 	}

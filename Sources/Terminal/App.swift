@@ -117,6 +117,12 @@ final class App {
                 promptFresh = false
             case .key(let key):
                 switch key.key {
+				case .text("r") where key.alt:
+					// (Only in the question for what to find.)
+					if session.togglePromptSyntax(typed: promptText), case .prompt(let again) = session.interaction {
+						adopt(again)
+						promptFresh = false
+					}
                 case .text(let typed):
                     if promptFresh { promptText = "" }
                     promptText += typed
@@ -199,6 +205,7 @@ final class App {
         case .pageDown:
             if key.control || (key.alt && !key.shift) { return .jump(byFraction: 0.10, extend: extend) }
             return .move(.pageDown, extend: extend)
+		case .text("r") where key.alt: return .toggleRegex
         case .text(let text): return key.alt ? nil : .insert(text: text)
         case .enter: return .newline
         case .tab: return key.shift ? .backTab : .tab
@@ -427,6 +434,8 @@ final class App {
         "  Ctrl-F  find                      Ctrl-N / F3  next     Ctrl-P / Shift-F3  previous",
         "  Ctrl-R  find and replace          Ctrl-G  go to line / offset / percent",
         "  Ctrl-B  go to byte (decimal or hex)         Start with --ignore-case to find a in A too",
+		"  Alt-R  find by regular expressions / as typed (also while typing what to find; when replacing,",
+		"         $1 is what the first group matched). Start with --regex to have it on",
 		"  Start with --no-tildes to leave out the ~ past the end of the file",
         "  Ctrl-H / F4  text <-> hex view    Tab (hex view)  switch between hex and text column",
         "  Ctrl-K  hex view: line feed, carriage return, tab and other control characters as signs / dots",

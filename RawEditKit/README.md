@@ -59,7 +59,8 @@ A ready-made view for AppKit is in the package `RawEditViews` next to this one.
 `content()`, `markSaved(version:)`, `replaceContent(with:)`, `contentChanged`, `find`,
 `replaceAll`, `count(_:done:)`, `goTo(line:)`, `scrollTo(line:)`, `select(_:)`, `selectLine(_:)`, `selectAll()`
 and `deleteSelection()` (see `Embedding.swift`). `session.ignoresCase` makes every search
-find upper and lower case alike; `.indent` and `.outdent` shift whole lines by
+find upper and lower case alike, `session.searchSyntax = .regularExpression` makes it read
+regular expressions (`RegexPattern`), with `$1` in the replacement; `.indent` and `.outdent` shift whole lines by
 `editor.indentText` (a tab, or spaces). The view stops scrolling when the last line is in
 its middle, so `scrollTo(line:)` cannot put a line near the end at the top;
 `editor.scrollExtent()` tells a scroll bar how far it goes.

@@ -52,6 +52,81 @@ import Testing
 	#expect(try options.makeSession(path: nil).ignoresCase)
 }
 
+@Test func findingAndReplacingByRegularExpressions() throws {
+	let host = Host("a=1\nbb=22\nccc=x\n")
+	let session = host.session
+	func settle() { host.wait { if case .busy = session.interaction { return false } else { return true } } }
+	#expect(host.find("\\w+=\\d+") == .notFound)
+	session.perform(.toggleRegex)
+	#expect(session.messageTexts.first?.code == .regexOn)
+	#expect(host.find("(\\w+)=(\\d+)") == .found(0..<3))
+	#expect(host.find("(\\w+)=(\\d+)") == .found(4..<9), "not the rest of the same one")
+	#expect(host.find("(\\w+)=(\\d+)", backward: true) == .found(0..<3))
+	#expect(try session.replaceFound(with: "$2=$1"))
+	#expect(host.text == "1=a\nbb=22\nccc=x\n")
+	#expect(throws: RawEditError.self) { _ = host.find("(\\w+)=(\\d+)"); try session.replaceFound(with: "$3") }
+	#expect(host.replaceAll("(\\w+)=(\\d+)", with: "$2=$1") == .replaced(count: 1))
+	#expect(host.text == "1=a\n22=bb\nccc=x\n")
+	session.perform(.undo)
+	#expect(host.text == "1=a\nbb=22\nccc=x\n")
+	guard case .failed(let why) = host.find("(") else {
+		Issue.record("accepted")
+		return
+	}
+	#expect(why.contains("not closed"))
+
+	// Matches of nothing, one after the other and around the end.
+	session.perform(.move(.documentStart))
+	var places: [Range<Int>] = []
+	for _ in 0..<5 { if case .found(let range) = host.find("$") { places.append(range) } }
+	#expect(places == [3..<3, 9..<9, 15..<15, 16..<16, 3..<3])
+	#expect(host.find("$", backward: true) == .found(16..<16))
+	#expect(host.find("$", backward: true) == .found(15..<15))
+
+	// The user's questions: yes, skip, then all the rest, with groups.
+	session.perform(.move(.documentStart))
+	session.perform(.replace)
+	#expect(session.togglePromptSyntax(typed: "x") && session.searchSyntax == .plain)
+	guard case .prompt(let again) = session.interaction else {
+		Issue.record("no question")
+		return
+	}
+	#expect(again.suggestion == "x" && again.text.code == .askFind)
+	#expect(session.togglePromptSyntax(typed: "x"))
+	session.answer(prompt: "^(\\w)")
+	#expect(!session.togglePromptSyntax(typed: "x"), "only in the question for what to find")
+	session.answer(prompt: "<$1>")
+	settle()
+	session.answer(choice: "y")
+	settle()
+	#expect(host.text.hasPrefix("<1>=a\nbb"))
+	session.answer(choice: "n")
+	settle()
+	session.answer(choice: "a")
+	settle()
+	#expect(host.text == "<1>=a\n<b>b=22\n<c>cc=x\n")
+
+	// The same text read the other way after switching.
+	#expect(host.replaceAll("nothing.", with: "") == .notFound)
+	session.perform(.toggleRegex)
+	session.perform(.findNext)
+	settle()
+	#expect(session.messageTexts.first?.code == .notFound && session.searchSyntax == .plain)
+
+	// In the hex column an expression is about bytes.
+	let bytes = Host("")
+	try bytes.session.replaceContent(with: [0, 0xFF, 0xFE, 0x41])
+	try bytes.editor.setMode(.hex)
+	bytes.session.searchSyntax = .regularExpression
+	#expect(bytes.find("[\\x80-\\xFF]+") == .found(1..<3))
+
+	guard case .run(let options) = LaunchOptions.parse(["--regex"]) else {
+		Issue.record("not understood")
+		return
+	}
+	#expect(try options.makeSession(path: nil).searchSyntax == .regularExpression)
+}
+
 @Test func findingInAnyCaseFuzz() throws {
 	var seed: UInt64 = 5
 	func random(_ n: Int) -> Int {

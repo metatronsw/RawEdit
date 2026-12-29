@@ -15,6 +15,16 @@ public enum TextCode: String, CaseIterable, Sendable {
 	case errorChangedOnDisk = "error.changedOnDisk"
 	case errorLocked = "error.locked"
 	case errorNotProtected = "error.notProtected"
+	case regexOpenGroup = "regex.openGroup"
+	case regexStrayClose = "regex.strayClose"
+	case regexOpenClass = "regex.openClass"
+	case regexNothingToRepeat = "regex.nothingToRepeat"
+	case regexBadEscape = "regex.badEscape"
+	case regexBadRange = "regex.badRange"
+	case regexUnsupported = "regex.unsupported"
+	case regexTooComplex = "regex.tooComplex"
+	case regexNoGroup = "regex.noGroup"
+	case regexReplacementTooLong = "regex.replacementTooLong"
 
 	// The edit journal: why it cannot be written, or cannot be used
 	case journalTaken = "journal.taken"
@@ -80,6 +90,7 @@ public enum TextCode: String, CaseIterable, Sendable {
 	// Labels where a line of text is asked for
 	case askFind = "ask.find"
 	case askFindHex = "ask.findHex"
+	case askFindRegex = "ask.findRegex"
 	case askReplaceWith = "ask.replaceWith"
 	case askReplaceWithHex = "ask.replaceWithHex"
 	case askGoTo = "ask.goTo"
@@ -144,6 +155,8 @@ public enum TextCode: String, CaseIterable, Sendable {
 	case endMarksOff = "setting.endMarksOff"
 	case ignoreCaseOn = "setting.ignoreCaseOn"
 	case ignoreCaseOff = "setting.ignoreCaseOff"
+	case regexOn = "setting.regexOn"
+	case regexOff = "setting.regexOff"
 	case coloursOn = "setting.coloursOn"
 	case coloursOff = "setting.coloursOff"
 	case wrapMode = "setting.wrapMode"
@@ -173,6 +186,18 @@ public enum TextCode: String, CaseIterable, Sendable {
 		case .errorChangedOnDisk: return "the file was changed by another program: {path}"
 		case .errorLocked: return "the file is locked by another program (or locking is not supported here): {path}"
 		case .errorNotProtected: return "this save is not protected against being interrupted: {reason}"
+
+		// What is wrong with a regular expression
+		case .regexOpenGroup: return "the ( at character {position} is not closed"
+		case .regexStrayClose: return "the ) at character {position} closes nothing"
+		case .regexOpenClass: return "the [ at character {position} is not closed"
+		case .regexNothingToRepeat: return "there is nothing to repeat for {text} at character {position}"
+		case .regexBadEscape: return "{text} at character {position} has no meaning"
+		case .regexBadRange: return "{text} at character {position} is not a range"
+		case .regexUnsupported: return "{text} at character {position} is not supported"
+		case .regexTooComplex: return "the expression is too long"
+		case .regexNoGroup: return "the expression has no group {text}"
+		case .regexReplacementTooLong: return "the replacements are too long to be held in memory"
 
 		// The edit journal: why it cannot be written, or cannot be used
 		case .journalTaken: return "a journal of this file exists already ({path}): is the file open in another RawEdit?"
@@ -238,6 +263,7 @@ public enum TextCode: String, CaseIterable, Sendable {
 		// Labels where a line of text is asked for
 		case .askFind: return "Find: "
 		case .askFindHex: return "Find (hex bytes): "
+		case .askFindRegex: return "Find (regular expression): "
 		case .askReplaceWith: return "Replace with: "
 		case .askReplaceWithHex: return "Replace with (hex bytes): "
 		case .askGoTo: return "Go to (line, 0xOFFSET, @offset, 50%, $ = end): "
@@ -302,6 +328,8 @@ public enum TextCode: String, CaseIterable, Sendable {
 		case .endMarksOff: return "Tildes past the end: off"
 		case .ignoreCaseOn: return "Finding ignores upper and lower case"
 		case .ignoreCaseOff: return "Finding tells upper from lower case"
+		case .regexOn: return "Finding reads regular expressions"
+		case .regexOff: return "Finding looks for the text as typed"
 		case .coloursOn: return "Syntax colours: on"
 		case .coloursOff: return "Syntax colours: off"
 		case .wrapMode: return "Wrap: {mode}"

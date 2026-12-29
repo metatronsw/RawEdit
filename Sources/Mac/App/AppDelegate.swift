@@ -234,6 +234,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           The panel stays open for Next and Prev; OK finds and closes it, Replace changes the hit that is
           selected and closes it. Matches are counted at once in files up to the size that is read into
           memory (Options), in bigger ones with the Count button. Esc stops a search that is running.
+          Regular Expression:  .  any character    \\d \\w \\s  digit, letter, space    [a-z] [^,]  one of, none of
+            * + ? {2,5}  how often (with ? after it: as few as possible)    a|b  or    ( )  group    ^ $  line start, end
+            \\b  word edge    \\n \\t \\xFF  characters. In the replacement $1 is what the first group matched,
+            $0 the whole match, \\n a new line.
 
         Moving
           ⌥← ⌥→  by word            ⌘← ⌘→ (Home, End)  start / end of line
@@ -251,11 +255,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           files; JavaScript, Swift, Markdown up to 256 KB.
 
         Options
-          Everything a command-line option of the terminal version sets is in the Options
-          menu: hex view, control characters, line numbers, tildes past the end, wrap mode and column, encoding,
-          locking the file, safe save (saves that have to move data write a new copy
-          instead of shifting it inside the file), the screens of text kept ready,
-          which files are read into memory, finding in any case, and syntax colours.
+          Everything a command-line option of the terminal version sets is in a menu. In View: hex view,
+          control characters, line numbers, tildes past the end, syntax colours, wrap mode and column.
+          In Options: encoding, locking the file, safe save (saves that have to move data write a new copy
+          instead of shifting it inside the file), the screens of text kept ready, which files are read
+          into memory, finding in any case and by regular expressions, and the edit journal.
           The memory choices are for every window, and count from the next file that is
           opened or reloaded: a file that is open stays as it is.
 
@@ -368,26 +372,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 		add(edit, "Outdent Lines", #selector(Window.outdentLines(_:)), "[")
         add(edit, "Overwrite Mode", #selector(Window.toggleOverwrite(_:)), "o", [.command, .option])
 
-        // Everything a command-line option sets is here too, so that nothing needs a
-        // terminal. Each item names its option; a test holds the two lists together.
+        // Everything a command-line option sets is here or, if it is about how the
+        // document looks, in the View menu, so that nothing needs a terminal. Each
+        // item names its option; a test holds the two lists together.
         let options = menu("Options")
         func option(_ item: NSMenuItem, _ name: String) { item.representedObject = name }
-        option(add(options, "Hex View", #selector(Window.toggleHex(_:)), "h", [.command, .shift]), "--hex")
-        option(
-            add(options, "Control Characters as Signs", #selector(Window.toggleInvisibles(_:)), "k", [.command, .shift]),
-            "--hide-invisibles")
-        option(add(options, "Line Numbers", #selector(Window.toggleLineNumbers(_:)), "l", [.command, .shift]), "--no-line-numbers")
-		option(add(options, "Tildes Past the End", #selector(Window.toggleEndMarks(_:))), "--no-tildes")
-        options.addItem(.separator())
-        let wrap = NSMenu(title: "Wrap")
-        let wrapItem = add(options, "Wrap", nil)
-        wrapItem.submenu = wrap
-        option(wrapItem, "--wrap")
-        let wrapNames: [WrapMode: String] = [.word: "At Words", .character: "At Any Character", .none: "Off"]
-        for (index, mode) in WrapMode.allCases.enumerated() {
-            add(wrap, wrapNames[mode] ?? mode.rawValue, #selector(Window.chooseWrap(_:)), tag: index)
-        }
-        option(add(options, "Wrap at Column…", #selector(Window.chooseWrapColumn(_:))), "--wrap-column")
         let encoding = NSMenu(title: "Encoding")
         let encodingItem = add(options, "Encoding", nil)
         encodingItem.submenu = encoding
@@ -406,12 +395,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         option(add(options, "Largest File Read into Memory…", #selector(Window.chooseMemoryLimit(_:))), "--memory-limit")
         options.addItem(.separator())
 		option(add(options, "Ignore Case When Finding", #selector(Window.toggleIgnoreCase(_:))), "--ignore-case")
-        option(add(options, "Syntax Colours", #selector(Window.toggleSyntaxColours(_:))), "--no-color")
+		option(add(options, "Find by Regular Expressions", #selector(Window.toggleRegex(_:))), "--regex")
         options.addItem(.separator())
         option(add(options, "Edit Journal (Recover After a Crash)", #selector(Window.toggleJournal(_:))), "--no-journal")
 
         let view = menu("View")
+        option(add(view, "Hex View", #selector(Window.toggleHex(_:)), "h", [.command, .shift]), "--hex")
         add(view, "Switch Between Hex and Text Column", #selector(Window.switchHexColumn(_:)))
+        option(
+            add(view, "Control Characters as Signs", #selector(Window.toggleInvisibles(_:)), "k", [.command, .shift]),
+            "--hide-invisibles")
+        option(add(view, "Line Numbers", #selector(Window.toggleLineNumbers(_:)), "l", [.command, .shift]), "--no-line-numbers")
+		option(add(view, "Tildes Past the End", #selector(Window.toggleEndMarks(_:))), "--no-tildes")
+		option(add(view, "Syntax Colours", #selector(Window.toggleSyntaxColours(_:))), "--no-color")
+        view.addItem(.separator())
+        let wrap = NSMenu(title: "Wrap")
+        let wrapItem = add(view, "Wrap", nil)
+        wrapItem.submenu = wrap
+        option(wrapItem, "--wrap")
+        let wrapNames: [WrapMode: String] = [.word: "At Words", .character: "At Any Character", .none: "Off"]
+        for (index, mode) in WrapMode.allCases.enumerated() {
+            add(wrap, wrapNames[mode] ?? mode.rawValue, #selector(Window.chooseWrap(_:)), tag: index)
+        }
+        option(add(view, "Wrap at Column…", #selector(Window.chooseWrapColumn(_:))), "--wrap-column")
         view.addItem(.separator())
         add(view, "Bigger", #selector(biggerText(_:)), "+")
         add(view, "Smaller", #selector(smallerText(_:)), "-")

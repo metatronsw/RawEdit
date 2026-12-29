@@ -20,6 +20,8 @@ public enum RawEditError: Error, CustomStringConvertible {
     case journal(CodedText)
     /// A save in place would run without the journal that lets an interrupted save be finished.
     case saveNotProtected(reason: CodedText)
+	/// Something is wrong with a regular expression, or with what is to replace its matches.
+	case regex(CodedText)
 
 	/// In English; `text` has the code for other languages.
 	public var description: String { text.description }
@@ -34,7 +36,7 @@ public enum RawEditError: Error, CustomStringConvertible {
 		case .hasFile: return CodedText(.errorHasFile)
 		case .fileChangedOnDisk(let path): return CodedText(.errorChangedOnDisk, ["path": .plain(path)])
 		case .fileLocked(let path): return CodedText(.errorLocked, ["path": .plain(path)])
-		case .journal(let text): return text
+		case .journal(let text), .regex(let text): return text
 		case .saveNotProtected(let reason): return CodedText(.errorNotProtected, ["reason": .text(reason)])
 		}
 	}

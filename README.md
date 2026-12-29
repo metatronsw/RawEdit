@@ -91,6 +91,7 @@ rawedit [options] FILE [+LINE]
   --no-tildes         no ~ in front of the empty rows past the end
   --buffer N          screens of text kept ready before and after the view (default 3)
   --ignore-case       find text in upper or lower case alike
+  --regex             find by regular expressions (see Finding and replacing)
   --no-color          no syntax colours (see below)
   --no-journal        no edit journal (see Saving)
   +LINE               open at the given line
@@ -106,6 +107,7 @@ rawedit [options] FILE [+LINE]
 | Ctrl-F | Find |
 | Ctrl-N or F3 / Ctrl-P or Shift-F3 | Next / previous match |
 | Ctrl-R | Replace |
+| Alt-R | Find by regular expressions / as typed; also while typing what to find |
 | Ctrl-G | Go to: line, `0x` offset, `@` offset, `50%`, `$` for the end |
 | Ctrl-B | Go to an exact byte, typed in decimal (`123`) or hex (`0x7B`, `7Bh`) |
 | Ctrl-H or F4 | Switch between text and hex view |
@@ -134,6 +136,29 @@ line too long to count at once the numbers are filled in by a background pass:
 until then the total reads `?` and a position that is only estimated is marked
 `~`. Edits keep what has been counted.
 
+### Finding and replacing
+
+With `--regex`, Alt-R in the terminal or **Regular Expression** in the Mac app's
+panels, what is searched for is a regular expression:
+
+| | |
+|---|---|
+| `.` `[a-z]` `[^,]` | any character but a line end, one of these, none of these |
+| `\d` `\w` `\s`, `\D` `\W` `\S` | digit, letter (of any script, also digits and `_`), space, and their opposites |
+| `*` `+` `?` `{2,5}` | how often; with a `?` after it as few as possible |
+| `a\|b`, `( )`, `(?: )`, `(?<name> )` | alternatives and groups |
+| `^` `$`, `\A` `\z`, `\b` `\B` | start and end of a line, of the file, word edge or not |
+| `\n` `\r` `\t` `\R` `\xFF` `\u00E9` | characters; `\R` is a line end of any kind |
+| `(?i)` `(?s)` | from here on: any case, `.` matches line ends too |
+
+When replacing, `$1` stands for what the first group matched, `${name}` for a named
+one, `$0` for the whole match, `$$` for a dollar sign; `\n` and `\t` work too.
+
+The time a search takes grows with the size of the file only, whatever the
+expression is; for that reason there are no back references (`\1` in the expression)
+and no lookahead or lookbehind. In the hex column every byte is a character:
+`\x00[\x80-\xFF]+`.
+
 ### Syntax colours
 
 The text view colours JSON, XML (also SVG, plist, XSD, XSLT, RSS, Atom, XHTML),
@@ -153,10 +178,11 @@ version, in a window per file, with the usual Mac menus and keys: ⌘O, ⌘S, �
 ⌘F and ⌘G to find, ⌘R to replace, ⌘] and ⌘[ to indent and outdent lines,
 ⌘L to go to a line, offset or percentage,
 ⇧⌘H (or F4) for the hex view, ⇧⌘L for line numbers (for every window, and
-remembered). Everything a command-line option sets is in the **Options** menu
-(hex view, line numbers, tildes past the end, wrap mode and column, encoding, file lock, safe save,
-the screens kept ready, which files are read into memory, syntax colours; the
-memory choices count from the next file that is opened or reloaded), text size is in the View menu, and **Help > RawEdit Keys** lists everything. The keys of the terminal
+remembered). Everything a command-line option sets is in a menu: how the document looks in **View**
+(hex view, control characters, line numbers, tildes past the end, syntax colours, wrap mode
+and column; also the text size), the rest in **Options** (encoding, file lock, safe save,
+the screens kept ready, which files are read into memory, how text is found, the edit
+journal; the memory choices count from the next file that is opened or reloaded), and **Help > RawEdit Keys** lists everything. The keys of the terminal
 version (Ctrl-S, Ctrl-F, Ctrl-G, Ctrl-H and the rest of the table above) work in
 the window as well. Files can be opened from
 the Finder, dropped on a window, or given on the command line with the options

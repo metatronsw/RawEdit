@@ -362,6 +362,29 @@ public final class Document {
         journalFlush()
     }
 
+	/// The same with other bytes for each range: `bytes` holds them all, one after the
+	/// other, and `ends` tells where each of them ends in there.
+	public func replace(ranges: [Range<Int>], with bytes: [UInt8], ends: [Int]) {
+		precondition(ranges.count == ends.count && (ends.last ?? 0) == bytes.count)
+		guard let first = ranges.first, let last = ranges.last else { return }
+		_ = journalWriter()
+		let all = bytes.isEmpty ? nil : addPiece(bytes)
+		var new: [Piece] = []
+		var position = first.lowerBound
+		var used = 0
+		for (range, end) in zip(ranges, ends) {
+			precondition(range.lowerBound >= position && range.upperBound <= count, "ranges must be sorted and disjoint")
+			if range.lowerBound > position { new.append(contentsOf: table.slices(in: position..<range.lowerBound)) }
+			if let all, end > used { new.append(Piece(source: all.source, offset: all.offset + used, length: end - used)) }
+			used = end
+			position = range.upperBound
+		}
+		let whole = first.lowerBound..<last.upperBound
+		journalEdit(offset: whole.lowerBound, removed: whole.count, pieces: new, coalesce: false)
+		record(apply(whole, new))
+		journalFlush()
+	}
+
     func replaceRanges(_ ranges: [Range<Int>], replacement: Piece?) {
         guard let first = ranges.first, let last = ranges.last else { return }
         var new: [Piece] = []
