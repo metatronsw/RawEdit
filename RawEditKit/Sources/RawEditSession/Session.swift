@@ -26,6 +26,8 @@ public enum Command {
     case scrollTo(offset: Int)
     /// A click (or, with `extend`, a drag or shift-click) at a cell of the editor's frame.
     case click(column: Int, row: Int, extend: Bool = false)
+	/// A double or triple click there: the whole word or line. `extend` drags on by such.
+	case select(Editor.SelectionUnit, column: Int, row: Int, extend: Bool = false)
 
     // Editing
     case insert(text: String)
@@ -36,8 +38,12 @@ public enum Command {
     case pasteRaw(bytes: [UInt8])
     case newline
     case tab
-	/// Shift-Tab: the other column of the hex view, as Tab; nothing in the text view.
+	/// Shift-Tab: `outdent` in the text view, the other column in the hex view.
 	case backTab
+	/// The lines that the selection (or the cursor) touches, one level in or out (text
+	/// view only); see `Editor.indentText`.
+	case indent
+	case outdent
     case deleteBackward
     case deleteForward
 	/// Deletes what is selected; does nothing if nothing is.
@@ -67,6 +73,8 @@ public enum Command {
     case replace
     case findNext
     case findPrevious
+	/// Whether finding tells upper from lower case.
+	case toggleIgnoreCase
 
     // Go to
     case goTo
@@ -227,6 +235,10 @@ public final class Session {
 	/// works: it is for the program that provides the content.
 	public var isReadOnly = false
 
+	/// Finding and replacing do not tell upper from lower case, for the user's searches
+	/// and the program's alike.
+	public var ignoresCase = false
+
 	/// The document's `contentVersion` that `contentChanged` was last called for.
 	private var reportedContent: Int
 	/// The search a program started with `find` or `replaceAll`, and who waits for it.
@@ -236,6 +248,8 @@ public final class Session {
     private let mailbox = Mailbox<Note>()
     private var lastFindText = ""
     private var lastPattern: [UInt8]?
+	/// The same for a search that ignores case, where that makes a difference.
+	private var lastFolded: FoldedPattern?
     /// Set while an interactive replace is going on.
     private var replacement: [UInt8]?
     private var jobID = 0
@@ -475,7 +489,8 @@ public final class Session {
             say(.nothingToSearch)
             return
         }
-        let job = editor.searchJob(pattern: pattern, backward: backward, wraps: wraps)
+		let job = editor.searchJob(
+			pattern: pattern, folded: ignoresCase ? lastFolded : nil, backward: backward, wraps: wraps)
         let (id, cancel) = beginBusy(.searching)
         background { post in
             do {
@@ -489,7 +504,7 @@ public final class Session {
 
     private func startReplaceAll() {
         guard let pattern = lastPattern else { return }
-        let job = editor.findAllJob(pattern: pattern)
+		let job = editor.findAllJob(pattern: pattern, folded: ignoresCase ? lastFolded : nil)
         let (id, cancel) = beginBusy(.findingAll)
         background { post in
             do {
@@ -703,7 +718,7 @@ public final class Session {
 			.pasteClipboard, .replace, .toggleOverwrite:
 			return true
 		// In the hex view these two only move.
-		case .newline, .tab: return editor.mode == .text
+		case .newline, .tab, .backTab, .indent, .outdent: return editor.mode == .text
 		default: return false
 		}
 	}
@@ -729,6 +744,8 @@ public final class Session {
             try editor.scroll(toFraction: count == 0 ? 0 : Double(offset) / Double(count))
         case .click(let column, let row, let extend):
             try editor.click(column: column, row: row, extend: extend)
+		case .select(let unit, let column, let row, let extend):
+			try editor.select(unit, column: column, row: row, extend: extend)
 
         case .insert(let text):
             isSelecting = false
@@ -751,7 +768,13 @@ public final class Session {
                 try editor.insert(text: "\t")
             }
 		case .backTab:
-			if editor.mode == .hex { editor.hexPane = editor.hexPane == .hex ? .ascii : .hex }
+			if editor.mode == .hex {
+				editor.hexPane = editor.hexPane == .hex ? .ascii : .hex
+			} else {
+				try editor.shiftLines(outwards: true)
+			}
+		case .indent: try editor.shiftLines(outwards: false)
+		case .outdent: try editor.shiftLines(outwards: true)
         case .deleteBackward:
             isSelecting = false
             try editor.deleteBackward()
@@ -797,6 +820,9 @@ public final class Session {
         case .replace: promptFind(thenReplace: true)
         case .findNext: startSearch(backward: false)
         case .findPrevious: startSearch(backward: true)
+		case .toggleIgnoreCase:
+			ignoresCase.toggle()
+			say(ignoresCase ? .ignoreCaseOn : .ignoreCaseOff)
 
         case .goTo: promptGoTo()
         case .goToByte: promptGoToByte()
@@ -943,8 +969,7 @@ public final class Session {
         let hex = editor.mode == .hex && editor.hexPane == .hex
         ask(hex ? .askFindHex : .askFind, suggestion: lastFindText) { [self] answer in
             guard let answer, !answer.isEmpty, let pattern = editor.pattern(from: answer) else { return }
-            lastFindText = answer
-            lastPattern = pattern
+			remember(answer, pattern)
             guard thenReplace else {
                 startSearch(backward: false)
                 return
@@ -1095,7 +1120,8 @@ public final class Session {
 		cancelRequest()
 		guard !text.isEmpty, let pattern = editor.pattern(from: text) else { return done(.notFound) }
 		remember(text, pattern)
-		let job = editor.searchJob(pattern: pattern, backward: backward, wraps: wraps)
+		let job = editor.searchJob(
+			pattern: pattern, folded: ignoresCase ? lastFolded : nil, backward: backward, wraps: wraps)
 		start({ try job.run(isCancelled: $0).map { [$0] } ?? [] }, version: job.version) { [self] result, version in
 			do {
 				guard let range = try result.get().first else {
@@ -1126,7 +1152,7 @@ public final class Session {
 		guard !text.isEmpty, let pattern = editor.pattern(from: text) else { return done(.notFound) }
 		remember(text, pattern)
 		let bytes = replacement.isEmpty ? [] : editor.pattern(from: replacement) ?? []
-		let job = editor.findAllJob(pattern: pattern)
+		let job = editor.findAllJob(pattern: pattern, folded: ignoresCase ? lastFolded : nil)
 		start({ try job.run(isCancelled: $0) }, version: job.version) { [self] result, version in
 			do {
 				let ranges = try result.get()
@@ -1153,6 +1179,7 @@ public final class Session {
 	private func remember(_ text: String, _ pattern: [UInt8]) {
 		lastFindText = text
 		lastPattern = pattern
+		lastFolded = editor.foldedPattern(from: text)
 	}
 
 	private func start(

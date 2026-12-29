@@ -41,6 +41,7 @@ public enum TextCode: String, CaseIterable, Sendable {
 	case editOverwriteKeepsLength = "edit.overwriteKeepsLength"
 	case editTooLargeToCopy = "edit.tooLargeToCopy"
 	case editReadOnly = "edit.readOnly"
+	case editTooLargeToIndent = "edit.tooLargeToIndent"
 
 	// Questions about an edit journal that was found
 	case askRestoreOne = "ask.restoreOne"
@@ -139,6 +140,8 @@ public enum TextCode: String, CaseIterable, Sendable {
 	case dotsShown = "setting.dotsShown"
 	case lineNumbersOn = "setting.lineNumbersOn"
 	case lineNumbersOff = "setting.lineNumbersOff"
+	case ignoreCaseOn = "setting.ignoreCaseOn"
+	case ignoreCaseOff = "setting.ignoreCaseOff"
 	case coloursOn = "setting.coloursOn"
 	case coloursOff = "setting.coloursOff"
 	case wrapMode = "setting.wrapMode"
@@ -194,6 +197,7 @@ public enum TextCode: String, CaseIterable, Sendable {
 		case .editOverwriteKeepsLength: return "Overwrite mode cannot change the length (Insert key switches mode)"
 		case .editTooLargeToCopy: return "Selection is too large to copy ({bytes} bytes)"
 		case .editReadOnly: return "This document is read-only"
+		case .editTooLargeToIndent: return "Selection is too large to indent ({bytes} bytes)"
 
 		// Questions about an edit journal that was found
 		case .askRestoreOne: return "Not closed properly last time: 1 unsaved edit."
@@ -292,6 +296,8 @@ public enum TextCode: String, CaseIterable, Sendable {
 		case .dotsShown: return "Hex view: control characters shown as dots"
 		case .lineNumbersOn: return "Line numbers: on"
 		case .lineNumbersOff: return "Line numbers: off"
+		case .ignoreCaseOn: return "Finding ignores upper and lower case"
+		case .ignoreCaseOff: return "Finding tells upper from lower case"
 		case .coloursOn: return "Syntax colours: on"
 		case .coloursOff: return "Syntax colours: off"
 		case .wrapMode: return "Wrap: {mode}"

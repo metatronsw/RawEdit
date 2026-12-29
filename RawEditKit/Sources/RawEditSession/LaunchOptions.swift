@@ -24,6 +24,9 @@ public struct LaunchOptions {
     /// Every edit is written at once to a journal beside the file.
     public var journal = true
 
+	/// Finding does not tell upper from lower case.
+	public var ignoreCase = false
+
     public init() {}
 
     public enum Outcome {
@@ -59,6 +62,7 @@ public struct LaunchOptions {
           --wrap-column N    wrap at column N instead of the window edge
           --buffer N         keep N screens of text ready before and after the
                              visible part (default 3)
+          --ignore-case      find text in upper or lower case alike
           --no-color         no syntax colours (otherwise by file extension, name
                              or #! line: JSON, XML, HTML, CSS, shell scripts,
                              configuration files; JavaScript, Swift, Markdown up
@@ -107,6 +111,7 @@ public struct LaunchOptions {
                 }
                 options.memory = size == 0 ? .never : .automatic
                 if size > 0 { options.memoryLimit = size }
+			case "--ignore-case": options.ignoreCase = true
             case "--no-color": options.syntaxColors = false
             case "--no-journal": options.journal = false
             case "--encoding":
@@ -199,6 +204,8 @@ public struct LaunchOptions {
             try editor.setMode(.hex)
             editor.overwrite = true
         }
-        return Session(document: document, editor: editor, saveMode: saveMode, startLine: startLine)
+		let session = Session(document: document, editor: editor, saveMode: saveMode, startLine: startLine)
+		session.ignoresCase = ignoreCase
+		return session
     }
 }

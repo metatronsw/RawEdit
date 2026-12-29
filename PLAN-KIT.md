@@ -275,7 +275,13 @@ A felhasználó kérésére megállás nélkül készült; ezek a döntések vis
     egy korábbi pillanatkép már nem jó); a Shift-Tab nem szúr be tabot; hívható a sor
     és a minden kijelölése, a kijelölt törlése és tetszőleges tartomány kijelölése.
 
-Ellenőrizve: 136 teszt (Swift 6.0.3), fordítás Xcode 15.2-vel (Swift 5.9), a nézetcsomag
+12. **Szövegműveletek** (2026-12-29, a ThinkNodes véleményéből, a felhasználó
+    engedélyével): keresés kis- és nagybetűtől függetlenül (`--ignore-case`, alapból ki;
+    a pontos keresés kódja nem változott), sorok be- és kihúzása, dupla és tripla
+    kattintás. A RawEditben a Tab változatlanul lecseréli a kijelölést; a Shift-Tab
+    kihúz. **Nem készült el**: a felső sor törtrésze (Markdown együtt görgetése).
+
+Ellenőrizve (az első változatnál): 136 teszt (Swift 6.0.3), fordítás Xcode 15.2-vel (Swift 5.9), a nézetcsomag
 fordítása iOS-re, valódi ablakos próba, a terminál összeomlás-próbája. A régi és az új
 rajzoló képe bitre azonos, a mérés nem mutat lassulást.
 **Nem futott**: Linuxon és Swift 6.3-mal semmi, WebAssembly-fordítás, igazi befogadó app.

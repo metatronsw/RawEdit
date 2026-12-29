@@ -184,6 +184,12 @@ Rétegek, lefelé függnek:
   `Embedding.swift`-ben és a `Session.swift` „Searching for a program" részében. A
   `contentVersion` csak tartalomváltozáskor nő (a `version` mentéskor is). A keresés a
   `snapshotVersion`-t nézi: az akkor nő, ha egy korábbi pillanatkép már nem használható.
+- **Kis- és nagybetűtől független keresés** (`FoldedPattern`, `Session.ignoresCase`,
+  `--ignore-case`): külön keresőciklus, a pontos keresésé változatlan. Csak azok a betűk
+  párosulnak, amelyek két alakja ugyanannyi bájt az adott kódolásban.
+- **Be- és kihúzás** (`Indenting.swift`): az érintett sorok egyetlen cserével, egy
+  visszavonási lépésben; 16 MB (`indentLimit`) kijelölés fölött nem fut. A terminálban
+  behúzásra nincs billentyű (a Shift-Tab kihúz), és dupla kattintás sincs.
 - **`replaceContent`** csak az eltérő középső részt cseréli, ezért a kurzor, a nézet, a
   színek és a visszavonás megmarad.
 - **Napló a befogadó szövegéhez** (`HostedContent`): a fejlécben az idő helyén a
@@ -442,7 +448,7 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 136 teszt (Swift Testing) hét tesztcélban (2026-12-29, macOS). Az
+- `make test`: 144 teszt (Swift Testing) hét tesztcélban (2026-12-29, macOS). Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az
@@ -499,8 +505,7 @@ Még nem készült el (korábban szóba került, de nincs megrendelve):
 - a felhasználó saját Metal rácskonzolja mint megjelenítő (`FrameRenderer`
   megvalósításaként; a képernyőn kívüli pufferelés maradjon);
 - Linux grafikus felület (a `RawEditSession`-re épülhet, mint a másik kettő);
-- Mac: „Open Recent" menü, dupla kattintásos szókijelölés, vízszintes
-  görgetősáv, a beviteli módszer szerkesztés alatti szövegének megjelenítése; a
+- Mac: „Open Recent" menü, vízszintes görgetősáv, a beviteli módszer szerkesztés alatti szövegének megjelenítése; a
   mentés a főszálon fut (nagy mentés alatt az ablak nem válaszol, csak a
   folyamatot írja ki);
 - Windows terminál és zárolás, UTF-16;

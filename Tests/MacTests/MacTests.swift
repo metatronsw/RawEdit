@@ -151,6 +151,24 @@ let sample = """
     view.mouseDown(with: click(column: gutter, row: 0, flags: .shift))
     #expect(editor.selection?.lowerBound == 0)
 
+	// Double click: a word, and dragging on goes by words. Triple click: a line.
+	func clicks(_ count: Int, column: Int, row: Int, type: NSEvent.EventType = .leftMouseDown) -> NSEvent {
+		let one = click(column: column, row: row)
+		return NSEvent.mouseEvent(
+			with: type, location: one.locationInWindow, modifierFlags: [], timestamp: 0,
+			windowNumber: one.windowNumber, context: nil, eventNumber: 0, clickCount: count, pressure: 1)!
+	}
+	view.mouseDown(with: clicks(1, column: gutter + 6, row: 0))
+	view.mouseDown(with: clicks(2, column: gutter + 6, row: 0))
+	#expect(editor.selection == 5..<11)
+	view.mouseDragged(with: clicks(2, column: gutter + 1, row: 1, type: .leftMouseDragged))
+	#expect(editor.selection == 5..<18)
+	view.mouseDown(with: clicks(3, column: gutter + 6, row: 1))
+	#expect(editor.selection == 14..<28)
+	view.mouseDown(with: click(column: gutter, row: 0))
+	view.mouseDragged(with: click(column: gutter + 3, row: 0, type: .leftMouseDragged))
+	#expect(editor.selection == 0..<3, "by characters again")
+
     // The scroll bar is in bytes: the middle of it is the middle of the file.
     #expect(editor.topOffset == 0)
     controller.perform(.scrollTo(offset: text.utf8.count / 2))

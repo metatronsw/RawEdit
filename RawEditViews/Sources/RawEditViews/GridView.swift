@@ -52,6 +52,8 @@ public final class GridView: NSView {
     /// Text an input method is still composing (not shown; it arrives when finished).
     private var markedText = ""
     private var lastSize = CGSize.zero
+	/// What the mouse selects by since its button went down; nil for characters.
+	private var dragUnit: Editor.SelectionUnit?
 
     public init(renderer: FrameRenderer) {
         self.renderer = renderer
@@ -273,7 +275,13 @@ public final class GridView: NSView {
     public override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let (column, row) = cell(at: event)
-        send(.click(column: max(column, 0), row: max(row, 0), extend: event.modifierFlags.contains(.shift)))
+		let shift = event.modifierFlags.contains(.shift)
+		dragUnit = shift || event.clickCount < 2 ? nil : event.clickCount == 2 ? .word : .line
+		if let dragUnit {
+			send(.select(dragUnit, column: max(column, 0), row: max(row, 0)))
+		} else {
+			send(.click(column: max(column, 0), row: max(row, 0), extend: shift))
+		}
     }
 
     public override func mouseDragged(with event: NSEvent) {
@@ -281,7 +289,12 @@ public final class GridView: NSView {
         // Dragging past the top or bottom edge scrolls on.
         if row < 0 { send(.scrollRows(-1)) }
         if row >= gridSize.rows { send(.scrollRows(1)) }
-        send(.click(column: max(column, 0), row: min(max(row, 0), gridSize.rows - 1), extend: true))
+		let inside = min(max(row, 0), gridSize.rows - 1)
+		if let dragUnit {
+			send(.select(dragUnit, column: max(column, 0), row: inside, extend: true))
+		} else {
+			send(.click(column: max(column, 0), row: inside, extend: true))
+		}
     }
 
     public override func scrollWheel(with event: NSEvent) {

@@ -210,10 +210,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Editing
           ⌘Z  undo         ⇧⌘Z  redo         ⌘X ⌘C ⌘V  cut, copy, paste      ⌘A  select all
           ⌥⌘O  insert <-> overwrite          Shift with any movement selects; so does dragging
+          ⌘]  indent lines     ⌘[ / ⇧Tab  outdent lines     Double click  a word     Triple click  a line
 
         Finding
           ⌘F  find         ⌥⌘F  find and replace         ⌘G / F3  next        ⇧⌘G / ⇧F3  previous
-          Esc stops a search that is running.
+          Esc stops a search that is running. Options > Ignore Case When Finding: a finds A too.
 
         Moving
           ⌥← ⌥→  by word            ⌘← ⌘→ (Home, End)  start / end of line
@@ -235,7 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           menu: hex view, control characters, line numbers, wrap mode and column, encoding,
           locking the file, safe save (saves that have to move data write a new copy
           instead of shifting it inside the file), the screens of text kept ready,
-          which files are read into memory, and syntax colours.
+          which files are read into memory, finding in any case, and syntax colours.
           The memory choices are for every window, and count from the next file that is
           opened or reloaded: a file that is open stays as it is.
 
@@ -344,6 +345,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(edit, "Find Next", #selector(Window.findNext(_:)), "g")
         add(edit, "Find Previous", #selector(Window.findPrevious(_:)), "g", [.command, .shift])
         edit.addItem(.separator())
+		add(edit, "Indent Lines", #selector(Window.indentLines(_:)), "]")
+		add(edit, "Outdent Lines", #selector(Window.outdentLines(_:)), "[")
         add(edit, "Overwrite Mode", #selector(Window.toggleOverwrite(_:)), "o", [.command, .option])
 
         // Everything a command-line option sets is here too, so that nothing needs a
@@ -382,6 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         option(add(options, "Read No File into Memory", #selector(Window.toggleMemoryNever(_:))), "--no-memory")
         option(add(options, "Largest File Read into Memory…", #selector(Window.chooseMemoryLimit(_:))), "--memory-limit")
         options.addItem(.separator())
+		option(add(options, "Ignore Case When Finding", #selector(Window.toggleIgnoreCase(_:))), "--ignore-case")
         option(add(options, "Syntax Colours", #selector(Window.toggleSyntaxColours(_:))), "--no-color")
         options.addItem(.separator())
         option(add(options, "Edit Journal (Recover After a Crash)", #selector(Window.toggleJournal(_:))), "--no-journal")

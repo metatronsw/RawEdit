@@ -251,6 +251,9 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
     @objc func copy(_ sender: Any?) { perform(.copy) }
     @objc func paste(_ sender: Any?) { panel.pasteFromPasteboard() }
     @objc func selectAll(_ sender: Any?) { perform(.selectAll) }
+	@objc func indentLines(_ sender: Any?) { perform(.indent) }
+	@objc func outdentLines(_ sender: Any?) { perform(.outdent) }
+	@objc func toggleIgnoreCase(_ sender: Any?) { perform(.toggleIgnoreCase) }
 	@objc func selectLine(_ sender: Any?) { perform(.selectLine) }
 	@objc func delete(_ sender: Any?) { perform(.deleteSelection) }
     @objc func toggleOverwrite(_ sender: Any?) { perform(.toggleOverwrite) }
@@ -322,7 +325,8 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
             item.title = "Largest File Read into Memory (\(LaunchOptions.sizeText(session.document.options.memoryLimit)))…"
         case #selector(toggleSyntaxColours(_:)): item.state = editor.usesSyntaxColours ? .on : .off
         case #selector(toggleJournal(_:)): item.state = session.document.isJournaling ? .on : .off
-        case #selector(goToLine(_:)), #selector(goToColumn(_:)): return editor.mode == .text
+		case #selector(toggleIgnoreCase(_:)): item.state = session.ignoresCase ? .on : .off
+        case #selector(goToLine(_:)), #selector(goToColumn(_:)), #selector(indentLines(_:)), #selector(outdentLines(_:)): return editor.mode == .text
         default: break
         }
         return true

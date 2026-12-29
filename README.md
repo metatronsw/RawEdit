@@ -89,6 +89,7 @@ rawedit [options] FILE [+LINE]
   --hide-invisibles   hex view: control characters as dots instead of signs
   --no-line-numbers   text view without the column of line numbers
   --buffer N          screens of text kept ready before and after the view (default 3)
+  --ignore-case       find text in upper or lower case alike
   --no-color          no syntax colours (see below)
   --no-journal        no edit journal (see Saving)
   +LINE               open at the given line
@@ -109,6 +110,7 @@ rawedit [options] FILE [+LINE]
 | Ctrl-H or F4 | Switch between text and hex view |
 | Ctrl-K | Hex view: show control characters as signs (↵ line feed, ← carriage return, → tab, ␛ and the like for the rest) or as dots |
 | Tab (hex view) | Switch between the hex and ASCII pane |
+| Shift-Tab | Text view: take one level of indentation from the selected lines; hex view: as Tab |
 | Insert or Ctrl-O | Toggle overwrite mode |
 | Ctrl-T | Line numbers on / off |
 | Ctrl-W | Cycle wrap mode |
@@ -147,7 +149,8 @@ Markdown are coloured in files up to 256 KB.
 
 `RawEdit.app` shows the same document, text and hex views as the terminal
 version, in a window per file, with the usual Mac menus and keys: ⌘O, ⌘S, ⌘Z,
-⌘F and ⌘G to find, ⌥⌘F to replace, ⌘L to go to a line, offset or percentage,
+⌘F and ⌘G to find, ⌥⌘F to replace, ⌘] and ⌘[ to indent and outdent lines,
+⌘L to go to a line, offset or percentage,
 ⇧⌘H (or F4) for the hex view, ⇧⌘L for line numbers (for every window, and
 remembered). Everything a command-line option sets is in the **Options** menu
 (hex view, line numbers, wrap mode and column, encoding, file lock, safe save,

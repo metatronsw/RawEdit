@@ -31,10 +31,16 @@ panel.palette = { isDark in EditorPalette(paper: …, ink: …) }
 - **New text from outside**: `session.replaceContent(with:)`, one undo step. Cursor and
   view stay with the text they are at.
 - **Finding**: `session.find`, `replaceFound`, `replaceAll`: results come as data.
+  `session.ignoresCase` for upper and lower case alike.
 - **Lines**: `session.goTo(line:column:)`, `session.scrollTo(line:)`, `panel.topLine`,
   and `editorPanelDidScroll`.
 - **Selecting**: `session.selectLine(_:)`, `selectAll()`, `select(_:)` (bytes),
   `deleteSelection()`; as commands `.selectLine`, `.selectAll`, `.deleteSelection`.
+- **Indenting**: `.indent` and `.outdent` for the lines of the selection,
+  `session.editor.indentText` for what one level is. Shift-Tab outdents. Tab replaces the
+  selection; to have it indent, answer `.tab` in `editorPanel(_:handles:)` with
+  `panel.perform(.indent)` when `session.editor.selection` is not nil.
+- **Mouse**: double click selects a word, triple click a line; dragging on extends by these.
 - **Read-only**: `session.isReadOnly`.
 - **Crashes**: `Document(bytes:journalPath:name:)` writes every edit to a journal; see
   the README of `RawEditKit`.

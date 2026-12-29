@@ -26,6 +26,10 @@ public final class Editor {
     /// Wrap at this column instead of the window edge.
     public var wrapColumn: Int?
     public var tabWidth = 4
+	/// What `shiftLines` puts in front of a line: a tab, or some spaces.
+	public var indentText = "\t"
+	/// The most text whose lines are indented at once. Tunable for tests.
+	var indentLimit = 16 << 20
     /// Typing replaces instead of inserting.
     public var overwrite = false
     public var hexPane: HexPane = .hex
@@ -70,6 +74,8 @@ public final class Editor {
     /// Set when a command could not be carried out; the front end shows and clears it.
     public var notice: CodedText?
 
+	/// The word or line that a double or triple click selected, for dragging on from it.
+	private var selectedUnit: Range<Int>?
     private var hexLowNibble = false
     /// The byte as the first hex digit left it, while the second one is awaited.
     private var hexPendingByte: UInt8 = 0
@@ -180,7 +186,7 @@ public final class Editor {
     // MARK: Row cache
 
     /// Brings cached state in line with the document and the layout settings.
-    private func sync() {
+    func sync() {
         let current = params
         let count = document.count
         // The document changed by something other than an edit made here (a reload, a
@@ -1312,13 +1318,83 @@ public final class Editor {
 		try reveal(center: true)
 	}
 
-	private func setSelection(anchor: Int, cursor: Int) {
+	private func setSelection(anchor: Int?, cursor: Int) {
 		typingRun = nil
 		match = nil
 		hexLowNibble = false
 		preferredColumn = nil
 		self.anchor = anchor
 		self.cursor = cursor
+	}
+
+	public enum SelectionUnit: Sendable { case word, line }
+
+	/// Selects the word or line at a frame position (double and triple click). With
+	/// `extend` (dragging on) the selection grows by whole words or lines from there.
+	/// In the hex view the same as `click`.
+	public func select(_ unit: SelectionUnit, column: Int, row: Int, extend: Bool = false) throws {
+		guard mode == .text else { return try click(column: column, row: row, extend: extend) }
+		let base = extend ? selectedUnit : nil
+		try click(column: column, row: row)
+		let range: Range<Int>
+		switch unit {
+		case .word: range = try wordRange(at: cursor)
+		case .line:
+			guard let line = try lineBounds(cursor..<cursor, snapshot: document.snapshot()) else {
+				notice = CodedText(.thisLineNotIndexed)
+				return
+			}
+			range = line
+		}
+		guard let base, base.upperBound <= document.count else {
+			selectedUnit = range
+			return setSelection(anchor: range.lowerBound, cursor: range.upperBound)
+		}
+		if range.lowerBound < base.lowerBound {
+			setSelection(anchor: base.upperBound, cursor: range.lowerBound)
+		} else {
+			setSelection(anchor: base.lowerBound, cursor: max(range.upperBound, base.upperBound))
+		}
+	}
+
+	/// The word at `offset`; between words the run of blanks, or the one character. At
+	/// the end of a line the word before it. Looks at most 4 KiB far each way.
+	private func wordRange(at offset: Int) throws -> Range<Int> {
+		func isWord(_ scalar: Unicode.Scalar?) -> Bool {
+			guard let scalar else { return false }
+			if scalar.isASCII { return Editor.isWordByte(UInt8(scalar.value)) }
+			let properties = scalar.properties
+			return properties.isAlphabetic || properties.numericType != nil || properties.generalCategory == .nonspacingMark
+		}
+		func isBlank(_ scalar: Unicode.Scalar?) -> Bool { scalar == " " || scalar == "\t" }
+		let span = 4096
+		let after = try document.bytes(in: offset..<min(offset + span + 4, document.count))
+		let before = try document.bytes(in: max(offset - span, 0)..<offset)
+		func end(_ belongs: (Unicode.Scalar?) -> Bool) -> Int {
+			var i = 0
+			while i < after.count, i < span {
+				let next = encoding.decode(after, at: i)
+				guard belongs(next.scalar) else { break }
+				i += next.length
+			}
+			return offset + i
+		}
+		func start(_ belongs: (Unicode.Scalar?) -> Bool) -> Int {
+			var i = before.count
+			while i > 0 {
+				var j = i - 1
+				if encoding == .utf8 { while j > 0, before[j] & 0xC0 == 0x80, i - j < 4 { j -= 1 } }
+				let previous = encoding.decode(before, at: j)
+				guard previous.length == i - j, belongs(previous.scalar) else { break }
+				i = j
+			}
+			return offset - before.count + i
+		}
+		guard let first = after.first, first != 0x0A, first != 0x0D else { return start(isWord)..<offset }
+		let here = encoding.decode(after, at: 0)
+		if isWord(here.scalar) { return start(isWord)..<end(isWord) }
+		if isBlank(here.scalar) { return start(isBlank)..<end(isBlank) }
+		return offset..<offset + here.length
 	}
 
 	/// Selects the whole lines that the selection (or the cursor) touches, each with its
@@ -1649,22 +1725,49 @@ public final class Editor {
 
     // MARK: Search and replace
 
+	/// `input` with every letter in upper and lower case, for a search that does not
+	/// tell them apart. Nil if that makes no difference: no letters in it, or hex
+	/// digits in the hex column. A letter whose two cases differ in length in this
+	/// encoding (rare: none in European languages except Turkish) matches as typed only.
+	public func foldedPattern(from input: String) -> FoldedPattern? {
+		guard hexDigits(in: input) == nil else { return nil }
+		var differs = false
+		let characters = input.unicodeScalars.map { scalar -> (first: [UInt8], second: [UInt8]) in
+			let typed = encoding.encode(String(scalar))
+			for other in [scalar.properties.lowercaseMapping, scalar.properties.uppercaseMapping]
+			where other != String(scalar) && other.unicodeScalars.count == 1 {
+				let bytes = encoding.encode(other)
+				if bytes.count == typed.count, encoding.string(from: bytes) == other {
+					differs = true
+					return (typed, bytes)
+				}
+			}
+			return (typed, typed)
+		}
+		return differs ? FoldedPattern(characters: characters) : nil
+	}
+
     /// Bytes to search for: hex digits in the hex column of the hex view, otherwise the text in the current encoding.
     public func pattern(from input: String) -> [UInt8]? {
-        if mode == .hex, hexPane == .hex {
-            let digits = input.unicodeScalars.filter { $0 != " " }.map(Editor.hexValue)
-            if !digits.isEmpty, digits.count % 2 == 0, !digits.contains(where: { $0 == nil }) {
-                return stride(from: 0, to: digits.count, by: 2).map { digits[$0]! << 4 | digits[$0 + 1]! }
-            }
-        }
+		if let bytes = hexDigits(in: input) { return bytes }
         let bytes = encoding.encode(input)
         return bytes.isEmpty ? nil : bytes
     }
+
+	/// The bytes that `input` spells in hex, if this is the hex column and it does.
+	private func hexDigits(in input: String) -> [UInt8]? {
+		guard mode == .hex, hexPane == .hex else { return nil }
+		let digits = input.unicodeScalars.filter { $0 != " " }.map(Editor.hexValue)
+		guard !digits.isEmpty, digits.count % 2 == 0, !digits.contains(where: { $0 == nil }) else { return nil }
+		return stride(from: 0, to: digits.count, by: 2).map { digits[$0]! << 4 | digits[$0 + 1]! }
+	}
 
     /// A search that can run on any thread. Wraps around the ends of the document.
     public struct SearchJob: Sendable {
         let snapshot: DocumentSnapshot
         public let pattern: [UInt8]
+		/// Searched for instead of `pattern` if there is one.
+		let folded: FoldedPattern?
         let origin: Int
         let backward: Bool
         let wraps: Bool
@@ -1674,6 +1777,18 @@ public final class Editor {
         public func run(isCancelled: () -> Bool = { false }) throws -> Range<Int>? {
             let count = snapshot.count
             let overlap = pattern.count - 1
+			if let folded {
+				if backward {
+					if let found = try snapshot.lastRange(
+						of: folded, in: 0..<min(count, origin + overlap), isCancelled: isCancelled) { return found }
+					if isCancelled() || !wraps { return nil }
+					return try snapshot.lastRange(of: folded, in: min(origin, count)..<count, isCancelled: isCancelled)
+				}
+				if let found = try snapshot.firstRange(
+					of: folded, in: min(origin, count)..<count, isCancelled: isCancelled) { return found }
+				if isCancelled() || !wraps { return nil }
+				return try snapshot.firstRange(of: folded, in: 0..<min(count, origin + overlap), isCancelled: isCancelled)
+			}
             if backward {
                 if let found = try snapshot.lastRange(of: pattern, in: 0..<min(count, origin + overlap), isCancelled: isCancelled) {
                     return found
@@ -1690,7 +1805,10 @@ public final class Editor {
     }
 
     /// Search from the cursor. With `wraps` it continues from the other end of the document.
-    public func searchJob(pattern: [UInt8], backward: Bool = false, wraps: Bool = true) -> SearchJob {
+	/// `folded` (see `foldedPattern`) is the same text for a search that ignores case.
+	public func searchJob(
+		pattern: [UInt8], folded: FoldedPattern? = nil, backward: Bool = false, wraps: Bool = true
+	) -> SearchJob {
         sync()
         let origin: Int
         if backward {
@@ -1701,7 +1819,7 @@ public final class Editor {
             origin = selection?.lowerBound ?? cursor
         }
         return SearchJob(
-            snapshot: document.snapshot(), pattern: pattern, origin: origin, backward: backward, wraps: wraps,
+			snapshot: document.snapshot(), pattern: pattern, folded: folded, origin: origin, backward: backward, wraps: wraps,
 			version: document.snapshotVersion)
     }
 
@@ -1732,15 +1850,17 @@ public final class Editor {
     public struct FindAllJob: Sendable {
         let snapshot: DocumentSnapshot
         public let pattern: [UInt8]
+		let folded: FoldedPattern?
         public let version: Int
 
         public func run(limit: Int = 20_000_000, isCancelled: () -> Bool = { false }) throws -> [Range<Int>] {
-            try snapshot.ranges(of: pattern, limit: limit, isCancelled: isCancelled)
+			if let folded { return try snapshot.ranges(of: folded, limit: limit, isCancelled: isCancelled) }
+			return try snapshot.ranges(of: pattern, limit: limit, isCancelled: isCancelled)
         }
     }
 
-    public func findAllJob(pattern: [UInt8]) -> FindAllJob {
-		FindAllJob(snapshot: document.snapshot(), pattern: pattern, version: document.snapshotVersion)
+	public func findAllJob(pattern: [UInt8], folded: FoldedPattern? = nil) -> FindAllJob {
+		FindAllJob(snapshot: document.snapshot(), pattern: pattern, folded: folded, version: document.snapshotVersion)
     }
 
     /// Replaces the current selection (normally the search hit) and leaves the cursor after it.
@@ -1758,6 +1878,14 @@ public final class Editor {
         typingRun = nil
         try reveal()
     }
+
+	/// For `shiftLines`: one replacement, and where the cursor and the anchor are then.
+	func replaceLines(_ range: Range<Int>, with bytes: [UInt8], anchor: Int?, cursor: Int) {
+		sync()
+		document.replace(range, with: bytes)
+		didEdit(at: range.lowerBound, removed: range.count, inserted: bytes.count)
+		setSelection(anchor: anchor, cursor: cursor)
+	}
 
 	/// The next thing typed starts an undo step of its own.
 	public func endTypingRun() { typingRun = nil }
