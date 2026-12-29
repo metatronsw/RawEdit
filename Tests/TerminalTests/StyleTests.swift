@@ -21,4 +21,19 @@ import RawEditEditor
     #expect(code(CellStyle(token: .punctuation)) == plain)
     #expect(App.sgr.count == 1 << CellStyle.usedBits)
 }
+
+@Test func everyAnswerOfAQuestionIsSeen() {
+	let text = "Not closed properly last time: 3 unsaved edits from 2026-12-29 11:53."
+	let options: [(key: Character, title: String)] = [("r", "restore"), ("d", "discard"), ("c", "close")]
+	let answers = "r = restore   d = discard   c = close"
+	#expect(App.choiceLine(text, options, 200) == text + "  " + answers)
+	#expect(App.choiceLine(text, options, 80) == "Not closed properly last time: 3 unsaved…  " + answers)
+	#expect(App.choiceLine(text, options, 40) == answers)
+	#expect(App.choiceLine(text, options, 31) == "r = rest…  d = disc…  c = close")
+	for width in 5...130 {
+		let line = App.choiceLine(text, options, width)
+		#expect(line.unicodeScalars.count <= width, "\(width)")
+		#expect(options.allSatisfy { line.contains($0.key) }, "\(width)")
+	}
+}
 #endif

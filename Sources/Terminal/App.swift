@@ -372,6 +372,33 @@ final class App {
         return text + String(repeating: " ", count: width - scalars.count)
     }
 
+	/// `text` in at most `width` characters, with … where something was left out.
+	private static func shortened(_ text: String, _ width: Int) -> String {
+		let scalars = text.unicodeScalars
+		if scalars.count <= width { return text }
+		guard width > 0 else { return "" }
+		return String(String.UnicodeScalarView(scalars.prefix(width - 1))) + "…"
+	}
+
+	/// A question and its answers in one row. Where they do not fit, the question is cut
+	/// first, as every answer has to be seen; then the longest answers.
+	static func choiceLine(_ text: String, _ options: [(key: Character, title: String)], _ width: Int) -> String {
+		func answers(_ titleWidth: Int, _ gap: String) -> String {
+			options.map { "\($0.key) = " + shortened($0.title, titleWidth) }.joined(separator: gap)
+		}
+		let longest = options.map { $0.title.unicodeScalars.count }.max() ?? 0
+		let whole = answers(longest, "   ")
+		let room = width - whole.unicodeScalars.count - 2
+		// (A few letters of the question say nothing.)
+		if room >= min(text.unicodeScalars.count, 12) { return shortened(text, room) + "  " + whole }
+		if room >= -2 { return whole }
+		for titleWidth in stride(from: longest, to: 0, by: -1) {
+			let line = answers(titleWidth, "  ")
+			if line.unicodeScalars.count <= width { return line }
+		}
+		return options.map { String($0.key) }.joined(separator: " ")
+	}
+
     private func statusLine(_ width: Int) -> String {
         let info = session.statusInfo()
         var left = " " + (info.fileName ?? "[new file]")
@@ -505,7 +532,7 @@ final class App {
             bottom = prompt.label + promptText
             cursor = (min(bottom.unicodeScalars.count, size.columns - 1), lines.count)
         case .choice(let choice):
-            bottom = choice.text + "  " + choice.options.map { "\($0.key) = \($0.title)" }.joined(separator: "   ")
+			bottom = App.choiceLine(choice.text, choice.options.map { ($0.key, $0.title) }, size.columns)
             cursor = nil
         case .busy(_, let text):
             bottom = text

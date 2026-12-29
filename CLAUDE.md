@@ -250,6 +250,11 @@ Rétegek, lefelé függnek:
   (`endIsProvisional`), amelyeket a `resolveProvisionalRows()` később kitölt.
 - **Százalékos ugrás** bájt alapú, mindig sor elejére áll; sortörés nélküli fájlban
   karakterhatárra.
+- **Betű és kombinálódó ékezete egy lépés** (2026-12-29): a nyilak, a Backspace és a Delete
+  egyben veszik (`Editor.nextBoundary`, `previousBoundary`), legfeljebb 64 jelig; sor elején
+  álló jel önálló. Hex nézetben továbbra is bájtonként megy.
+- **Kérdéssor a terminálban** (`App.choiceLine`): ha nem fér ki, előbb a kérdés szövege
+  rövidül, a válaszok mind látszanak.
 - **Hex nézet**:
   - a kurzor alatti bájt (vagy a kijelölés) párja alá van húzva a másik oszlopban;
   - vezérlőkarakterek jelei: `↵` újsor, `←` kocsivissza, `→` tab, a többi a Unicode

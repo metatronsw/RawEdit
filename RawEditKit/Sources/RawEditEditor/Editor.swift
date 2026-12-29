@@ -1228,7 +1228,7 @@ public final class Editor {
 
     // MARK: Cursor movement
 
-    private func previousBoundary(_ offset: Int) throws -> Int {
+    private func previousCharacter(_ offset: Int) throws -> Int {
         guard offset > 0 else { return 0 }
         let low = max(0, offset - 8)
         let bytes = try document.bytes(in: low..<offset)
@@ -1240,13 +1240,49 @@ public final class Editor {
         return low + i
     }
 
-    private func nextBoundary(_ offset: Int) throws -> Int {
+    private func nextCharacter(_ offset: Int) throws -> Int {
         let count = document.count
         guard offset < count else { return count }
         let bytes = try document.bytes(in: offset..<min(offset + 8, count))
         if bytes[0] == 0x0D, bytes.count > 1, bytes[1] == 0x0A { return offset + 2 }
         return offset + encoding.decode(bytes, at: 0).length
     }
+
+	/// How many combining marks are taken together with their letter at most (a file
+	/// may hold nothing but marks).
+	private static let marksReach = 64
+
+	/// Whether a combining mark stands at `offset` that is shown in the cell of what
+	/// comes before it: at the start of a line it has nothing to join.
+	private func joinsPrevious(_ offset: Int) throws -> Bool {
+		let count = document.count
+		guard offset > 0, offset < count else { return false }
+		let bytes = try document.bytes(in: offset - 1..<min(offset + 4, count))
+		guard bytes[0] != 0x0A, bytes[1] >= 0x80, let scalar = encoding.decode(bytes, at: 1).scalar else { return false }
+		return columnWidth(scalar) == 0
+	}
+
+	/// Where the character before `offset` begins: a letter with its combining marks is one.
+	private func previousBoundary(_ offset: Int) throws -> Int {
+		var start = try previousCharacter(offset)
+		var marks = 0
+		while marks < Editor.marksReach, try joinsPrevious(start) {
+			start = try previousCharacter(start)
+			marks += 1
+		}
+		return start
+	}
+
+	/// Where the character at `offset` ends, with its combining marks.
+	private func nextBoundary(_ offset: Int) throws -> Int {
+		var end = try nextCharacter(offset)
+		var marks = 0
+		while marks < Editor.marksReach, try joinsPrevious(end) {
+			end = try nextCharacter(end)
+			marks += 1
+		}
+		return end
+	}
 
     private static func isWordByte(_ byte: UInt8) -> Bool {
         byte >= 0x80 || byte == 0x5F || (0x30...0x39).contains(byte) || (0x41...0x5A).contains(byte)

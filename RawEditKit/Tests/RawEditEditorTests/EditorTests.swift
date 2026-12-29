@@ -301,6 +301,34 @@ func checkRender(_ editor: Editor, _ note: String) throws {
     #expect(try editor.render().cursor?.column == 5 + 3)
 }
 
+@Test func aLetterAndItsCombiningMarksAreOneStep() throws {
+	// Two marks on the e; the mark that begins the second line has no letter to join.
+	let text = "ae\u{301}\u{323}x\n\u{301}b"
+	let editor = makeEditor(text)
+	let stops = [0, 1, 6, 7, 8, 10, 11]
+	for stop in stops.dropFirst() {
+		try editor.move(.right)
+		#expect(editor.cursor == stop)
+	}
+	for stop in stops.dropLast().reversed() {
+		try editor.move(.left)
+		#expect(editor.cursor == stop)
+	}
+	func content() throws -> String { String(decoding: try editor.document.bytes(in: 0..<editor.document.count), as: UTF8.self) }
+	try editor.goTo(offset: 6)
+	try editor.deleteBackward()
+	#expect(try content() == "ax\n\u{301}b")
+	try editor.undo()
+	#expect(try content().utf8.elementsEqual(text.utf8))
+	try editor.goTo(offset: 1)
+	try editor.deleteForward()
+	#expect(try content().utf8.elementsEqual("ax\n\u{301}b".utf8))
+	// Nothing but marks: a step stays short.
+	let marks = makeEditor("a" + String(repeating: "\u{301}", count: 1000))
+	try marks.move(.right)
+	#expect(marks.cursor == 129)
+}
+
 @Test func giantLineWithoutLineFeedsStaysCheap() throws {
     let chunk = Array("0123456789 abcdefghij ".utf8)
     var bytes: [UInt8] = []
