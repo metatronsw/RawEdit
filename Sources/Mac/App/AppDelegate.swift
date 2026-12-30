@@ -261,7 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
           ⇧⌘L  line numbers on / off (for every window, and remembered)
           ⌘+  ⌘-  ⌘0  text size
           ⌥⌘1  ⌥⌘2  ⌥⌘3  Markdown files: the text, the text and its preview, only the preview. The preview
-          follows the text; Go to Heading (Go menu) moves both. Pictures come from the disk only, nothing is
+          follows the text; Go to Heading (Go menu) moves both. Pictures come from the disk or the text, nothing is
           loaded from the network, and raw HTML is left out.
           Syntax colours by file extension, name or #! line: JSON, XML, HTML, CSS, shell scripts, configuration
           files; JavaScript, Swift, Markdown up to 256 KB.

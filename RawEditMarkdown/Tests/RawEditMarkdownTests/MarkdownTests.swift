@@ -230,6 +230,34 @@ private func titleTop(_ number: Int) -> String { "document.querySelectorAll('h1'
 	}
 }
 
+@MainActor
+@Test func aPictureInTheTextItselfIsShown() async throws {
+	let gif = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+	let split = makeSplit("<img id=\"a\" src=\"\(gif)\">\n# After\n")
+	try await wait("headings") { split.headings.count == 1 }
+	try await wait("picture") { await number(split, "document.getElementById('a').naturalWidth") == 1 }
+	split.stop()
+}
+
+@MainActor
+@Test func aTextThatStopsWebKitIsNotTriedForEver() async throws {
+	let split = makeSplit("# One\n")
+	try await wait("headings") { split.headings.count == 1 }
+	let preview = try #require(split.preview)
+	// Once can be anything: the page comes back.
+	preview.webViewWebContentProcessDidTerminate(preview.web)
+	#expect(!preview.hasFailed)
+	try await wait("back") { await number(split, "document.querySelectorAll('h1').length") == 1 }
+	preview.webViewWebContentProcessDidTerminate(preview.web)
+	#expect(preview.hasFailed && preview.isHidden)
+	// Another text gets its chance.
+	split.editor.session.replaceForTest("# Two\n")
+	split.editor.refresh()
+	try await wait("two") { split.headings.map(\.title) == ["Two"] }
+	#expect(!preview.hasFailed && !preview.isHidden)
+	split.stop()
+}
+
 /// In a window that is really seen the page glides; only with RAWEDIT_UI_TESTS=1.
 @MainActor
 @Test(.enabled(if: ProcessInfo.processInfo.environment["RAWEDIT_UI_TESTS"] != nil))

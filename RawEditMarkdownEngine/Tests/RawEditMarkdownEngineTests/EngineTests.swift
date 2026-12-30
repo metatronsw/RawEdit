@@ -67,6 +67,8 @@ private func examples(_ file: String) throws -> [(markdown: String, html: String
 	#expect(!html.contains("onclick"))
 	#expect(!html.contains("javascript:"))
 	#expect(!html.contains("data:text"))
+	// A picture that stands in the text itself stays.
+	#expect(MarkdownHTML.render("![i](data:image/png;base64,AAAA)").contains("src=\"data:image/png;base64,AAAA\""))
 }
 
 @Test func blocksTellTheirLinesAndCodeIsColoured() {

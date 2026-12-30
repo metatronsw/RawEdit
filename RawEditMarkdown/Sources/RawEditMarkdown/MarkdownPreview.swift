@@ -3,8 +3,8 @@ import RawEditViews
 import WebKit
 
 /// The formatted page of a Markdown text. No script of the page runs, and nothing is
-/// loaded from the network: pictures come from the program around it, and web addresses
-/// open in the browser.
+/// loaded from the network: pictures come from the program around it or stand in the text
+/// itself (`data:`), and web addresses open in the browser.
 public final class MarkdownPreview: NSView {
 	/// What the program around it provides.
 	public struct Source {
@@ -50,6 +50,11 @@ public final class MarkdownPreview: NSView {
 	/// The headings of the text that is shown, in order.
 	public private(set) var headings: [Heading] = []
 	public var onHeadingsChanged: (() -> Void)?
+
+	/// WebKit stopped twice in a row over this text: nothing is shown until another one comes.
+	public private(set) var hasFailed = false { didSet { if hasFailed != oldValue { onFailureChanged?() } } }
+	public var onFailureChanged: (() -> Void)?
+	private var lastStop: Date?
 
 	/// 1 is the size the style sheet gives.
 	public var zoom: CGFloat {
@@ -104,7 +109,13 @@ public final class MarkdownPreview: NSView {
 			let html = await Task.detached(priority: .userInitiated) { make(text) }.value
 			guard let self, mine == self.latest, html != self.html else { return }
 			self.html = html
-			self.fill()
+			self.lastStop = nil
+			if self.hasFailed {
+				self.hasFailed = false
+				self.loadFrame()
+			} else {
+				self.fill()
+			}
 		}
 	}
 
@@ -166,7 +177,15 @@ public final class MarkdownPreview: NSView {
 		}
 	}
 
-	public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { loadFrame() }
+	/// The system may stop the page's process at any time, and then it is made again. If that
+	/// happens again soon with the same text, the text is the likely cause.
+	public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+		isLoaded = false
+		isFilling = false
+		let isRepeated = lastStop.map { Date().timeIntervalSince($0) < 60 } ?? false
+		lastStop = Date()
+		if isRepeated { hasFailed = true } else { loadFrame() }
+	}
 
 	// Named for the system explicitly: the type of the handler differs between SDKs.
 	@objc(webView:decidePolicyForNavigationAction:decisionHandler:)
@@ -206,7 +225,7 @@ public final class MarkdownPreview: NSView {
 			.map { ($0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "") + "/" }.joined()
 		return """
 			<!DOCTYPE html><html><head><meta charset="utf-8">
-			<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src \(scheme):">
+			<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src \(scheme): data:">
 			<base href="\(scheme)://local/\(path)"><style>\(styleSheet)</style></head>
 			<body><article id="doc"></article></body></html>
 			"""

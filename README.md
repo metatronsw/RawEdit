@@ -202,7 +202,7 @@ single undo step.
 **Markdown** files can have their formatted page beside the text, or in place of it
 (**View > Markdown**, ⌥⌘1, ⌥⌘2 and ⌥⌘3; the choice is remembered). The page is made by
 GitHub's rules, follows the text as it is scrolled and changes as it is edited;
-**Go > Go to Heading** moves both. Pictures come from the disk only, nothing is
+**Go > Go to Heading** moves both. Pictures come from the disk or the text itself, nothing is
 loaded from the network, and raw HTML is left out. Files over 2 MB have no page.
 
 Drawing goes through a small protocol (`FrameRenderer`), so the Core Text

@@ -26,7 +26,9 @@ public final class MarkdownSplitPanel: NSView, NSSplitViewDelegate, EditorPanelD
 
 	/// In bytes; a longer text has `tooLargeText` in place of its page.
 	public var limit = 2 << 20 { didSet { update(after: 0) } }
-	public var tooLargeText = "This text is too long for a preview." { didSet { note.stringValue = tooLargeText } }
+	public var tooLargeText = "This text is too long for a preview." { didSet { showNote() } }
+	/// Shown when WebKit cannot cope with the text.
+	public var failureText = "The preview of this text could not be shown." { didSet { showNote() } }
 
 	/// The page is also made while only the text is shown, for `headings`.
 	public var keepsHeadings = false { didSet { if keepsHeadings { update(after: 0) } } }
@@ -66,7 +68,6 @@ public final class MarkdownSplitPanel: NSView, NSSplitViewDelegate, EditorPanelD
 		split.autoresizingMask = [.width, .height]
 		addSubview(split)
 
-		note.stringValue = tooLargeText
 		note.alignment = .center
 		note.textColor = .secondaryLabelColor
 		note.isHidden = true
@@ -148,8 +149,7 @@ public final class MarkdownSplitPanel: NSView, NSSplitViewDelegate, EditorPanelD
 		let session = editor.session
 		let wasTooLarge = isTooLarge
 		isTooLarge = session.document.count > limit
-		note.isHidden = !isTooLarge
-		preview?.isHidden = isTooLarge
+		showNote()
 		if isTooLarge != wasTooLarge { onHeadingsChanged?() }
 		let version = session.document.contentVersion, encoding = session.editor.encoding
 		if isTooLarge || shown.map({ $0 == (version, encoding) }) ?? false { return }
@@ -159,12 +159,20 @@ public final class MarkdownSplitPanel: NSView, NSSplitViewDelegate, EditorPanelD
 		page.show(encoding.string(from: bytes))
 	}
 
+	private func showNote() {
+		let hasFailed = preview?.hasFailed ?? false
+		note.stringValue = isTooLarge ? tooLargeText : failureText
+		note.isHidden = !isTooLarge && !hasFailed
+		preview?.isHidden = isTooLarge || hasFailed
+	}
+
 	private func makePreview() -> MarkdownPreview {
 		let page = MarkdownPreview(source: source)
 		page.zoom = zoom
 		page.frame = pageSide.bounds
 		page.autoresizingMask = [.width, .height]
 		page.onHeadingsChanged = { [weak self] in self?.onHeadingsChanged?() }
+		page.onFailureChanged = { [weak self] in self?.showNote() }
 		pageSide.addSubview(page)
 		preview = page
 		if mode == .page, window?.firstResponder === pageSide { window?.makeFirstResponder(page) }
@@ -195,6 +203,7 @@ public final class MarkdownSplitPanel: NSView, NSSplitViewDelegate, EditorPanelD
 		pending?.cancel()
 		editor.companion = nil
 		preview?.onHeadingsChanged = nil
+		preview?.onFailureChanged = nil
 	}
 
 	// MARK: What the editor tells
