@@ -38,6 +38,48 @@ fájlnév) a listában nem szereplő fájlt nem színez. Kell egy kézi mód, am
 - [ ] Teszt: kényszerített nyelv minden kiterjesztésre, és visszaállás az
   automatikus módra.
 
+## Nagy Markdown-fájlok: előnézet és színezés részletekben
+
+Ma az előnézet 2 MB-ig, a Markdown színezése 256 KB-ig működik, mert mindkettő a
+fájl elejéről indul. Cél: bármekkora fájlnál legyen mindkettő, csak a látható rész
+környékére.
+
+**Két mód, egyetlen közös határral** (a felhasználó kérése, 2026-12-31): a színezés és az
+előnézet ugyanannál a méretnél vált. A határig mindkettő a teljes fájlból készül és
+pontos, fölötte mindkettő részleges. A váltás magától történik, akkor is, ha a fájl
+szerkesztés közben lépi át a határt; a felület jelzi, hogy a lap részleges.
+
+- [ ] **Közös határ**: egy helyen megadott érték a mostani kettő (színezés 256 KB,
+  `MarkdownSplitPanel.limit` 2 MB) helyett; a befogadó állíthatja, és mindkettőre hat.
+- [ ] **Színezés a határig pontosan**: ma minden leütés a fájl elejétől a képig elemez, ez
+  256 KB fölött már érezhető lehet; a határig is az utolsó biztonságos kezdőponttól
+  folytassa.
+
+- [ ] **Biztonságos kezdőpont**: üres sor utáni, nem behúzott sor, kódblokkon kívül. A
+  színezés és az előnézet ugyanezt használja.
+- [ ] **Kódblokkok határai**: a kerítések (` ``` `, `~~~`) helyét a háttérben gyűjteni, mint a
+  sorindexet, korlátos memóriával; szerkesztés után csak az érintett rész készüljön újra.
+  Amíg az index nem ért oda, becslés.
+- [ ] **Színezés a határ fölött**: a Markdown elemzője legyen újrakezdhető
+  (`isRestartable`), a kezdőponttól a kép végéig.
+- [ ] **Részleges előnézet**: a látható rész körüli néhány száz KB-ból készül, görgetéskor
+  új részre vált, ugrás és villanás nélkül. A forrássorokhoz a rész első sorának száma
+  hozzáadódik; a `html` függvény (és így a ThinkNodes csatlakozása) nem változik.
+- [ ] **Egyetlen óriási blokk vagy sor** (nincs biztonságos kezdőpont a közelben): korlátos
+  darab, becsült kezdéssel; soha nem olvas korlátlanul.
+- [ ] Mérés 10 és 100 GB-os fájlon: megnyitás, gépelés, görgetés, ugrás a végére.
+
+Ami a részleges módban becslés vagy hiány marad:
+
+- a részen kívüli `[név]: cím` linkek és lábjegyzetek feloldatlanok (később a háttérben
+  ezek is gyűjthetők);
+- a címsorok listája csak a betöltött részt mutatja;
+- az előnézet saját görgetősávja csak a részt jelenti; a követés a szöveg felől teljes.
+
+Még eldöntendő: a közös határ 1 vagy 2 MB legyen (első lap: 1 MB-nál kb. 0,3 s, 2 MB-nál
+kb. 1,9 s, debug build). A Markdown színezésének ideje ekkora fájlon még nincs megmérve;
+a döntés előtt kell.
+
 ## Szerkesztési napló (folyamatos mentés külön fájlba)
 
 Egyetlen mechanizmus két célra: összeomlás után visszahozza a nem mentett
