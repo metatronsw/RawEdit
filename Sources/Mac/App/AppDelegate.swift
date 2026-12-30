@@ -1,11 +1,12 @@
 import AppKit
 import RawEditCore
 import RawEditEditor
+import RawEditMarkdown
 import RawEditSession
 
 /// The application: the menu bar, the open windows, opening files and quitting.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var controllers: [DocumentWindowController] = []
     private var options = LaunchOptions()
     private var launchProblem: String?
@@ -36,6 +37,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 		UserDefaults.standard.set(endMarks, forKey: AppDelegate.endMarksKey)
 	}
 
+	/// How the next Markdown file is shown: as the last one was.
+	private static let markdownModeKey = "MarkdownMode"
+	private var markdownMode: MarkdownSplitPanel.Mode {
+		UserDefaults.standard.string(forKey: AppDelegate.markdownModeKey).flatMap(MarkdownSplitPanel.Mode.init) ?? .source
+	}
+
     /// The memory options are one choice for every window and for files opened later.
     private func memoryChanged(in changed: DocumentWindowController) {
         let chosen = changed.session.document.options
@@ -50,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lineNumbers.toggle()
         UserDefaults.standard.set(lineNumbers, forKey: AppDelegate.lineNumbersKey)
     }
-    private static let defaultFontSize: CGFloat = 13
+    static let defaultFontSize: CGFloat = 13
     private var fontSize: CGFloat {
         get {
             let stored = UserDefaults.standard.double(forKey: AppDelegate.fontSizeKey)
@@ -154,6 +161,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.onToggleLineNumbers = { [weak self] in self?.toggleLineNumbers() }
 		controller.onToggleEndMarks = { [weak self] in self?.toggleEndMarks() }
         controller.onMemoryChanged = { [weak self] changed in self?.memoryChanged(in: changed) }
+		controller.onMarkdownMode = { UserDefaults.standard.set($0.rawValue, forKey: AppDelegate.markdownModeKey) }
+		controller.setMarkdownMode(markdownMode)
         let window = controller.window
         window.setFrameAutosaveName("Document")
         if let front = controllers.last?.window {
@@ -251,6 +260,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           ⇧⌘K  hex view: line feed, carriage return, tab and other control characters as signs / dots
           ⇧⌘L  line numbers on / off (for every window, and remembered)
           ⌘+  ⌘-  ⌘0  text size
+          ⌥⌘1  ⌥⌘2  ⌥⌘3  Markdown files: the text, the text and its preview, only the preview. The preview
+          follows the text; Go to Heading (Go menu) moves both. Pictures come from the disk only, nothing is
+          loaded from the network, and raw HTML is left out.
           Syntax colours by file extension, name or #! line: JSON, XML, HTML, CSS, shell scripts, configuration
           files; JavaScript, Swift, Markdown up to 256 KB.
 
@@ -311,6 +323,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: Menus
+
+	private var headingMenu = NSMenu()
+
+	/// The headings of the front window's Markdown preview.
+	func menuNeedsUpdate(_ menu: NSMenu) {
+		guard menu === headingMenu else { return }
+		menu.removeAllItems()
+		let front = controllers.first { $0.window.isMainWindow }
+		for (index, heading) in (front?.split.headings ?? []).enumerated() {
+			let item = NSMenuItem(title: heading.title, action: #selector(DocumentWindowController.goToHeading(_:)), keyEquivalent: "")
+			item.tag = index
+			item.indentationLevel = heading.level - 1
+			menu.addItem(item)
+		}
+		if menu.items.isEmpty {
+			menu.addItem(NSMenuItem(title: "Shown with a Markdown Preview", action: nil, keyEquivalent: ""))
+		}
+	}
 
     func makeMenus() -> NSMenu {
         let bar = NSMenu()
@@ -419,6 +449,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         option(add(view, "Wrap at Column…", #selector(Window.chooseWrapColumn(_:))), "--wrap-column")
         view.addItem(.separator())
+		let markdown = NSMenu(title: "Markdown")
+		add(view, "Markdown", nil).submenu = markdown
+		add(markdown, "Text Only", #selector(Window.chooseMarkdownMode(_:)), "1", [.command, .option], tag: 0)
+		add(markdown, "Text and Preview", #selector(Window.chooseMarkdownMode(_:)), "2", [.command, .option], tag: 1)
+		add(markdown, "Preview Only", #selector(Window.chooseMarkdownMode(_:)), "3", [.command, .option], tag: 2)
+        view.addItem(.separator())
         add(view, "Bigger", #selector(biggerText(_:)), "+")
         add(view, "Smaller", #selector(smallerText(_:)), "-")
         add(view, "Actual Size", #selector(actualSizeText(_:)), "0")
@@ -429,6 +465,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(go, "Go to Line…", #selector(Window.goToLine(_:)))
         add(go, "Go to Column…", #selector(Window.goToColumn(_:)))
         add(go, "Go to Percent…", #selector(Window.goToPercent(_:)))
+		headingMenu = NSMenu(title: "Go to Heading")
+		headingMenu.delegate = self
+		add(go, "Go to Heading", nil).submenu = headingMenu
         go.addItem(.separator())
         let up = arrow(NSUpArrowFunctionKey)
         let down = arrow(NSDownArrowFunctionKey)

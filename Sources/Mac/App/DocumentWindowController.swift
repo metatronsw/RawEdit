@@ -1,6 +1,7 @@
 import AppKit
 import RawEditCore
 import RawEditEditor
+import RawEditMarkdown
 import RawEditSession
 import RawEditViews
 
@@ -11,6 +12,10 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
     let session: Session
     let window: NSWindow
 	let panel: EditorPanel
+	/// Holds the panel, and the formatted page of a Markdown file beside it.
+	let split: MarkdownSplitPanel
+	/// The file the page was last set up for.
+	private var pagePath: String?
 	var gridView: GridView { panel.gridView }
     let statusBar = StatusBarView()
     private var closeRequested = false
@@ -24,6 +29,8 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
     var onToggleLineNumbers: (() -> Void)?
 	/// So are the tildes past the end.
 	var onToggleEndMarks: (() -> Void)?
+	/// The user chose what is shown of a Markdown file.
+	var onMarkdownMode: ((MarkdownSplitPanel.Mode) -> Void)?
     /// The memory options of this window's document were changed (they are the app's).
     var onMemoryChanged: ((DocumentWindowController) -> Void)?
     var onShowHelp: (() -> Void)?
@@ -38,6 +45,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		// The save panel asks about replacing a file itself.
 		session.confirmsOverwrite = false
 		panel = EditorPanel(session: session, fontSize: fontSize)
+		split = MarkdownSplitPanel(editor: panel, source: .file(at: nil) { _ in })
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 920, height: 640),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
@@ -51,7 +59,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 
         let content = NSView()
         window.contentView = content
-        for view in [panel, statusBar] as [NSView] {
+        for view in [split, statusBar] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
@@ -60,12 +68,14 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
             statusBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             statusBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             statusBar.heightAnchor.constraint(equalToConstant: StatusBarView.height),
-			panel.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-			panel.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-			panel.topAnchor.constraint(equalTo: content.topAnchor),
-			panel.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+			split.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+			split.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+			split.topAnchor.constraint(equalTo: content.topAnchor),
+			split.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
         ])
 		panel.delegate = self
+		split.zoom = fontSize / AppDelegate.defaultFontSize
+		split.tooLargeText = "Files over \(LaunchOptions.sizeText(split.limit)) have no preview."
         statusBar.onClick = { [weak self] field in
             switch field {
             case .line: self?.perform(.goToLine)
@@ -98,6 +108,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		window.representedURL = session.document.path.map { URL(fileURLWithPath: $0) }
 		window.isDocumentEdited = status.isModified
 		if hasFindPanel { findPanel.update() }
+		if session.document.path != pagePath { pathChanged() }
 
 		if session.isFinished {
 			close()
@@ -108,7 +119,45 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		}
 	}
 
-	func setFontSize(_ size: CGFloat) { panel.fontSize = size }
+	func setFontSize(_ size: CGFloat) {
+		panel.fontSize = size
+		split.zoom = size / AppDelegate.defaultFontSize
+	}
+
+	// MARK: Markdown
+
+	var isMarkdown: Bool { session.document.path.map(MarkdownPreview.Source.isMarkdown) ?? false }
+
+	private func pathChanged() {
+		pagePath = session.document.path
+		split.source = .file(at: pagePath) { [weak self] path in self?.onOpenFiles?([path]) }
+		if !isMarkdown { split.mode = .source }
+	}
+
+	/// Shows a Markdown file this way; any other file has only its text.
+	func setMarkdownMode(_ mode: MarkdownSplitPanel.Mode) {
+		guard isMarkdown else { return }
+		split.mode = mode
+	}
+
+	@objc func chooseMarkdownMode(_ sender: NSMenuItem) {
+		let mode = MarkdownSplitPanel.Mode.allCases[sender.tag]
+		setMarkdownMode(mode)
+		onMarkdownMode?(mode)
+	}
+
+	/// The item's tag is the heading's place in the list.
+	@objc func goToHeading(_ sender: NSMenuItem) { split.scroll(toHeading: sender.tag) }
+
+	/// With only the page in view, what works on the text brings the text back first.
+	private func showText(for command: Command) {
+		guard split.mode == .page else { return }
+		switch command {
+		case .save, .saveAs, .quit, .copy, .toggleLock, .toggleSafeSave, .toggleJournal, .toggleMemoryAlways, .toggleMemoryNever,
+			.memoryLimit, .bufferScreens, .setEncoding, .toggleSyntaxColours, .toggleIgnoreCase, .toggleRegex, .undo, .redo: break
+		default: split.mode = .both
+		}
+	}
 
 	func editorPanel(_ panel: EditorPanel, showProgress text: String) {
 		statusBar.update(session.statusInfo(), text: text)
@@ -123,6 +172,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 	/// app's choice, for every window at once.
 	func editorPanel(_ panel: EditorPanel, handles command: Command) -> Bool {
 		guard case .none = session.interaction else { return false }
+		showText(for: command)
 		switch command {
 		case .find: showFindPanel(.find)
 		case .replace: showFindPanel(.replace)
@@ -271,7 +321,10 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
     @objc func redo(_ sender: Any?) { perform(.redo) }
     @objc func cut(_ sender: Any?) { perform(.cut) }
     @objc func copy(_ sender: Any?) { perform(.copy) }
-    @objc func paste(_ sender: Any?) { panel.pasteFromPasteboard() }
+    @objc func paste(_ sender: Any?) {
+		if split.mode == .page { split.mode = .both }
+		panel.pasteFromPasteboard()
+	}
     @objc func selectAll(_ sender: Any?) { perform(.selectAll) }
 	@objc func indentLines(_ sender: Any?) { perform(.indent) }
 	@objc func outdentLines(_ sender: Any?) { perform(.outdent) }
@@ -342,6 +395,9 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
         case #selector(chooseWrap(_:)): item.state = WrapMode.allCases[item.tag] == editor.wrap ? .on : .off
         case #selector(chooseEncoding(_:)):
             item.state = TextEncoding.allCases[item.tag] == editor.encoding ? .on : .off
+		case #selector(chooseMarkdownMode(_:)):
+			item.state = isMarkdown && MarkdownSplitPanel.Mode.allCases[item.tag] == split.mode ? .on : .off
+			return isMarkdown
         case #selector(toggleSafeSave(_:)): item.state = session.saveMode == .safeRewrite ? .on : .off
         case #selector(toggleLock(_:)): item.state = session.document.isLocked ? .on : .off
         case #selector(chooseWrapColumn(_:)):
@@ -392,6 +448,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
         guard !isClosed else { return }
         isClosed = true
 		if hasFindPanel { findPanel.close() }
+		split.stop()
 		panel.stop()
         window.delegate = nil
         window.close()

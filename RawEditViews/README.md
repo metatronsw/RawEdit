@@ -33,6 +33,7 @@ panel.palette = { isDark in EditorPalette(paper: …, ink: …) }
 - **Finding**: `session.find`, `replaceFound`, `replaceAll`: results come as data.
   `session.ignoresCase` for upper and lower case alike.
 - **Lines**: `session.goTo(line:column:)`, `session.scrollTo(line:)`, `panel.topLine`,
+  `panel.topLinePosition` (12.5: half of a wrapped line is above the view),
   and `editorPanelDidScroll`.
 - **Selecting**: `session.selectLine(_:)`, `selectAll()`, `select(_:)` (bytes),
   `deleteSelection()`; as commands `.selectLine`, `.selectAll`, `.deleteSelection`.
@@ -46,6 +47,9 @@ panel.palette = { isDark in EditorPalette(paper: …, ink: …) }
 - **Read-only**: `session.isReadOnly`.
 - **Crashes**: `Document(bytes:journalPath:name:)` writes every edit to a journal; see
   the README of `RawEditKit`.
+
+A view that goes along with the panel, such as the Markdown preview of `RawEditMarkdown`,
+is its `companion`: it is told of drawing, edits and scrolling besides the delegate.
 
 After using the session or its editor directly, call `panel.refresh()`. Call
 `panel.stop()` when the panel is closed. In SwiftUI, return the panel from an

@@ -1221,6 +1221,16 @@ public final class Editor {
 		(try? document.line(at: min(topOffset, document.count)))?.map { $0 + 1 }
 	}
 
+	/// The same with the part of that line that is above the view: 12.5 when half of line
+	/// 12, wrapped over several rows, has gone past the top. For what follows the scrolling.
+	public var topLinePosition: Double? {
+		let top = min(topOffset, document.count)
+		guard let line = try? document.line(at: top), let start = try? document.offset(ofLine: line) else { return nil }
+		let next = (try? document.offset(ofLine: line + 1)) ?? nil
+		let length = (next ?? document.count) - start
+		return Double(line + 1) + (length > 0 ? min(Double(top - start) / Double(length), 1) : 0)
+	}
+
     /// Position of the view in the document, 0...1.
     public var scrollFraction: Double {
         document.count == 0 ? 0 : Double(topOffset) / Double(document.count)

@@ -46,7 +46,7 @@ make                      # optimalizált build: .build/release/rawedit
 make run FILE=valami.txt  # ARGS="--hex" kapcsolókat ad át
 make test                 # minden teszt: előbb a közös mag (RawEditKit), aztán a felületek
 make test-kit             # csak a közös mag tesztjei
-make test-views           # csak a RawEditViews tesztjei (macOS)
+make test-views           # a RawEditViews és a két Markdown-csomag tesztjei (macOS)
 make app                  # macOS: RawEdit.app ebbe a mappába (ad hoc aláírással)
 make debug-app            # ugyanaz optimalizálás nélkül, ellenőrzésekkel
 make run-app FILE=...     # macOS: megépíti és megnyitja
@@ -70,13 +70,18 @@ make static               # Linux: --static-swift-stdlib (a fejlesztői gépen n
 
 ## Felépítés
 
-Három Swift-csomag van egy tárban:
+Öt Swift-csomag van egy tárban:
 
 - **`RawEditKit/`**: a közös mag, önálló csomag (macOS, iOS, Linux), függőség nélkül.
   Más projekt (ThinkNodes) helyi útvonalról húzza be; külön tárat a felhasználó most
   nem akar. Leírása: `RawEditKit/README.md`.
 - **`RawEditViews/`**: az AppKit-szerkesztőnézet külön csomagban (2026-12-29), hogy
   más Mac-program (ThinkNodes) is beágyazhassa. Leírása: `RawEditViews/README.md`.
+- **`RawEditMarkdown/`**: a Markdown formázott nézete a szerkesztőpanel mellett
+  (2026-12-30), WebKittel, motor nélkül; a ThinkNodesnak is szánva.
+- **`RawEditMarkdownEngine/`**: a bemásolt cmark-gfm (C) és a `MarkdownHTML.render`; csak a
+  RawEdit appé. **A ThinkNodes ezt nem húzhatja be**: ott a swift-cmark már benne van, a két
+  példány C-nevei ütköznének.
 - **a gyökér `Package.swift`**: a programok (`rawedit`, `RawEditMac`), a magra építve.
   A tesztjeik: `Tests/TerminalTests`, `Tests/MacTests`.
 
@@ -105,6 +110,7 @@ Rétegek, lefelé függnek:
 | `RawEditSession` | `RawEditKit/Sources/RawEditSession` | Felületfüggetlen vezérlés egy nyitott dokumentumhoz. Csak Foundation. |
 | `rawedit` | `Sources/Terminal` | Vékony terminálos felület saját ANSI réteggel. |
 | `RawEditViews` | `RawEditViews/Sources/RawEditViews` | Beágyazható AppKit-nézet: rajz, rács, `EditorPanel`. Ablak, menü, kérdéslap, `UserDefaults` nem lehet benne. |
+| `RawEditMarkdown` | `RawEditMarkdown/Sources/RawEditMarkdown` | `MarkdownPreview` (a lap), `MarkdownSplitPanel` (három mód). A HTML-t a befogadó függvénye adja. |
 | `RawEditMac` | `Sources/Mac/App` | macOS app: ablak, menük, állapotsor, kérdéslapok. A `Package.swift`-ben `#if os(macOS)` alatt. |
 
 ### RawEditCore
@@ -223,6 +229,27 @@ Rétegek, lefelé függnek:
 - **Minden szöveg a `RawEditCore/Texts.swift`-ben van**, kóddal. A `Session` `say(…)`,
   `ask(…)`, `choose(…)` kódot kap, soha nem kész mondatot. Új szövegnél a
   `RawEditKit/Texts/en.json`-t is frissíteni kell (teszt őrzi).
+
+## Markdown-nézet (2026-12-30)
+
+A terv a `PLAN-MARKDOWN.md`. View > Markdown (⌥⌘1–3), csak a Macen; a mód megmarad
+(`UserDefaults`, „MarkdownMode”), Go > Go to Heading. Ami a kódból nem látszik azonnal:
+
+- **A cmark forrása változatlan**; frissíteni a fájlok újramásolásával kell (a csomag
+  README-je írja, melyikeket). Saját fájl csak az `include/module.modulemap`.
+- **A lap szkriptje tiltva van**, a miénk (`MarkdownPreview.script`) elkülönített világban fut,
+  `callAsyncJavaScript`-tel. Képet csak a `rawedit-file:` séma ad, a befogadó függvényén át.
+- **Követés**: a `marks` tábla (forrássor ↔ hely a lapon) a `data-sourcepos`-ból készül, és a
+  lap méretváltozásakor újramér. Nem látható ablakban (tesztek) a lap simítás nélkül ugrik.
+- **`EditorPanel.companion`**: a delegate mellett hallgató második; ezen át követ a
+  `MarkdownSplitPanel`, a befogadónak semmit nem kell továbbítania.
+- **Csak a formázott lap látszik** (`.page`): a szövegen dolgozó parancs előbb visszahozza a
+  szöveget (`DocumentWindowController.showText`).
+- **Mérés** (macOS x86_64, debug build; `RAWEDIT_MARKDOWN_BENCH=1`, `measureMarkdownPages`):
+  az első lap 1 MB-nál kb. 0,3 s, 2 MB-nál 1,9 s, 8 MB-nál 6 s, a java a WebKité, külön
+  folyamatban. Ezért 2 MB a korlát; közben mindig csak a legújabb szöveg kerül sorra.
+- Nincs: a forrás követése a lapról, képpontos görgetés a szerkesztőben, HTML/PDF-kivitel,
+  Mermaid, képletek, iPad. Hálózati kép (pl. jelvény) szándékosan nem látszik.
 
 ## Fontos tervezési döntések
 
@@ -487,7 +514,7 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 163 teszt (Swift Testing) hét tesztcélban (2026-12-29, macOS). Az
+- `make test`: 184 teszt (Swift Testing) kilenc tesztcélban (2026-12-30, macOS). Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az

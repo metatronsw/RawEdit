@@ -199,6 +199,12 @@ the **Count** button in bigger ones. **OK** finds and closes the window, **Repla
 changes the selected hit and closes it, **Replace All** changes every one in a
 single undo step.
 
+**Markdown** files can have their formatted page beside the text, or in place of it
+(**View > Markdown**, ⌥⌘1, ⌥⌘2 and ⌥⌘3; the choice is remembered). The page is made by
+GitHub's rules, follows the text as it is scrolled and changes as it is edited;
+**Go > Go to Heading** moves both. Pictures come from the disk only, nothing is
+loaded from the network, and raw HTML is left out. Files over 2 MB have no page.
+
 Drawing goes through a small protocol (`FrameRenderer`), so the Core Text
 renderer can be exchanged for another one without touching the rest of the app.
 
@@ -247,6 +253,8 @@ RawEdit is a core with front ends attached:
 | `RawEditSession` | What happens to one open document, shared by all front ends: commands, questions to the user, background work, the steps of saving, changes made by other programs. |
 | `rawedit` | The terminal front end: draws the grid and turns keys and mouse events into commands. |
 | `RawEditViews` | The editor as an AppKit view for any Mac program: grid, renderer, scroll bar, keyboard, mouse and pasteboard. |
+| `RawEditMarkdown` | The formatted page of a Markdown text beside that view, for any Mac program. |
+| `RawEditMarkdownEngine` | Markdown to HTML: the sources of GitHub's cmark-gfm (see its `COPYING`) and a Swift function. |
 | `RawEditMac` | The macOS front end (AppKit): windows, menus, dialogs, a status bar. |
 
 A new front end only has to draw a cell grid, turn input into commands and show

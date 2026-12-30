@@ -46,6 +46,9 @@ public final class EditorPanel: NSView, GridViewDelegate, NSMenuItemValidation {
 	public let session: Session
 	public let gridView: GridView
 	public weak var delegate: EditorPanelDelegate?
+	/// Is told of drawing, edits and scrolling besides the delegate (and before it), but is
+	/// asked nothing: for a view that goes along with this one, such as a preview.
+	public weak var companion: EditorPanelDelegate?
 
 	/// Copying also puts the bytes themselves on the pasteboard, and pasting prefers
 	/// them to the text: right for a file that must keep every byte. Off, only text is
@@ -114,6 +117,7 @@ public final class EditorPanel: NSView, GridViewDelegate, NSMenuItemValidation {
 		}
 		session.contentChanged = { [weak self] in
 			guard let self else { return }
+			self.companion?.editorPanelDidEdit(self)
 			self.delegate?.editorPanelDidEdit(self)
 		}
 		session.start()
@@ -194,6 +198,9 @@ public final class EditorPanel: NSView, GridViewDelegate, NSMenuItemValidation {
 	/// a big file has not got there.
 	public var topLine: Int? { editor.topLine }
 
+	/// The same with the part of a wrapped line that has gone past the top (12.5).
+	public var topLinePosition: Double? { editor.topLinePosition }
+
 	/// The end of the text is in view.
 	public var isAtEnd: Bool { editor.visibleEnd >= session.document.count }
 
@@ -219,6 +226,7 @@ public final class EditorPanel: NSView, GridViewDelegate, NSMenuItemValidation {
 		if syncScroller { updateScroller() }
 		var text = session.message
 		if case .busy(_, let busy) = session.interaction { text = busy }
+		companion?.editorPanel(self, didRefresh: status, text: text)
 		delegate?.editorPanel(self, didRefresh: status, text: text)
 
 		let interaction = session.interaction
@@ -229,6 +237,7 @@ public final class EditorPanel: NSView, GridViewDelegate, NSMenuItemValidation {
 		}
 		if editor.topOffset != shownTop {
 			shownTop = editor.topOffset
+			companion?.editorPanelDidScroll(self)
 			delegate?.editorPanelDidScroll(self)
 		}
 		if !isStopped { session.scheduleBackgroundWork() }

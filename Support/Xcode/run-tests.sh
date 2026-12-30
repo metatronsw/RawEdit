@@ -24,4 +24,6 @@ run() {
 scratch="$PROJECT_TEMP_ROOT/SwiftPM"
 run "$swift" test --package-path RawEditKit --scratch-path "$scratch/kit"
 run "$swift" test --package-path RawEditViews --scratch-path "$scratch/views"
+run "$swift" test --package-path RawEditMarkdown --scratch-path "$scratch/markdown"
+run "$swift" test --package-path RawEditMarkdownEngine --scratch-path "$scratch/engine"
 run "$swift" test --scratch-path "$scratch"
