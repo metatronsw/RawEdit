@@ -278,7 +278,9 @@ func aVisiblePageGlides() async throws {
 		seen.insert(await number(split, "scrollY"))
 		return abs(await number(split, titleTop(2))) < 2
 	}
-	#expect(seen.count > 2, "steps: \(seen.sorted())")
+	let isHidden = await ask(split, "document.hidden")
+	let state = "window seen: \(window.occlusionState.contains(.visible)), page hidden: \(isHidden)"
+	#expect(seen.count > 2, "steps: \(seen.sorted()), \(state)")
 }
 
 @MainActor

@@ -342,12 +342,6 @@ public final class GridView: NSView {
 /// The least the system needs to deliver typed text, including what dead keys and
 /// input methods produce. Text that is still being composed is not shown; it
 /// arrives in `insertText` when it is finished.
-#if compiler(>=6.0)
-extension GridView: @preconcurrency NSTextInputClient {}
-#else
-extension GridView: NSTextInputClient {}
-#endif
-
 extension GridView {
     public func insertText(_ string: Any, replacementRange: NSRange) {
         markedText = ""
@@ -376,4 +370,12 @@ extension GridView {
         return window?.convertToScreen(convert(local, to: nil)) ?? .zero
     }
 }
+#endif
+
+// Not inside the condition above: where that is false, Swift 5.9 would read this syntax
+// of Swift 6 and stop.
+#if canImport(AppKit) && compiler(>=6.0)
+extension GridView: @preconcurrency NSTextInputClient {}
+#elseif canImport(AppKit)
+extension GridView: NSTextInputClient {}
 #endif

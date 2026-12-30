@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 import AppKit
 import RawEditViews
 import WebKit
@@ -379,12 +380,15 @@ private final class ImageLoader: NSObject {
 
 	func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) { open.remove(ObjectIdentifier(task)) }
 }
+#endif
 
 // Older SDKs do not say that these are only called on the main thread.
-#if compiler(>=6.0)
+// Not inside the condition above: where that is false, Swift 5.9 would read this syntax
+// of Swift 6 and stop.
+#if canImport(AppKit) && compiler(>=6.0)
 extension MarkdownPreview: @preconcurrency WKNavigationDelegate {}
 extension ImageLoader: @preconcurrency WKURLSchemeHandler {}
-#else
+#elseif canImport(AppKit)
 extension MarkdownPreview: WKNavigationDelegate {}
 extension ImageLoader: WKURLSchemeHandler {}
 #endif

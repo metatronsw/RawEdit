@@ -1,7 +1,7 @@
 # RawEditMarkdown
 
 A Markdown text and its formatted page side by side, for Mac programs that use
-`EditorPanel` of `RawEditViews`. macOS 13; compiles with Swift 5.9 and later (the tests
+`EditorPanel` of `RawEditViews`. macOS 13 (on iOS it compiles, but is empty); compiles with Swift 5.9 and later (the tests
 need Swift 6). The package does not know how Markdown becomes HTML: your program gives it
 a function. RawEdit's own is `MarkdownHTML.render` in `RawEditMarkdownEngine`; a program
 that links swift-cmark already gives its own instead (the two cannot be linked together).

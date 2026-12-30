@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 import AppKit
 import RawEditEditor
 import RawEditSession
@@ -214,3 +215,4 @@ public final class MarkdownSplitPanel: NSView, NSSplitViewDelegate, EditorPanelD
 		if let shown, shown.encoding != panel.session.editor.encoding { update(after: 0) }
 	}
 }
+#endif

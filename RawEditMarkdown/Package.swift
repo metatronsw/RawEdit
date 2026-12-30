@@ -20,7 +20,8 @@ let tests: [Target] = []
 
 let package = Package(
 	name: "RawEditMarkdown",
-	platforms: [.macOS(.v13)],
+	// Nothing is in it on iOS yet, but a program for both must be able to depend on it.
+	platforms: [.macOS(.v13), .iOS(.v16)],
 	products: [.library(name: "RawEditMarkdown", targets: ["RawEditMarkdown"])],
 	dependencies: [.package(path: "../RawEditKit"), .package(path: "../RawEditViews")],
 	targets: [.target(name: "RawEditMarkdown", dependencies: kit)] + tests,
