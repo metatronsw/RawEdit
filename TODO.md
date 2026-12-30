@@ -21,6 +21,23 @@ Amire figyelni kell:
   határon érvényes.
 - A README, a súgó és a `LaunchOptions.usage` frissítése az új kódolásokkal.
 
+## Kódszínezés kézi kapcsolása
+
+A mostani felismerés (`Editor.chooseLanguage(forPath:)`: shebang, kiterjesztés,
+fájlnév) a listában nem szereplő fájlt nem színez. Kell egy kézi mód, amely felülírja.
+
+- [ ] Színezés kényszerítése olyan fájlra is, amelynek kiterjesztése vagy neve nincs
+  a listában; a kényszerített nyelv az automatikus felismerést írja felül.
+- [ ] Külön almenü a Macen (View alatt): automatikus / kikapcsolva / nyelv kézi
+  választása a listából.
+- [ ] Terminál: billentyű a színezés kikapcsolására és nyelv választására, a
+  parancssorban kapcsoló a kezdő nyelvhez (`--syntax` jellegű, a `LaunchOptions`
+  szerint).
+- [ ] Az új kapcsolók és billentyűk a menüben, a README-ben, az F1 súgóban és a
+  `LaunchOptions.usage`-ben; a `Texts.swift` szövegei a `en.json`-ban is.
+- [ ] Teszt: kényszerített nyelv minden kiterjesztésre, és visszaállás az
+  automatikus módra.
+
 ## Szerkesztési napló (folyamatos mentés külön fájlba)
 
 Egyetlen mechanizmus két célra: összeomlás után visszahozza a nem mentett
