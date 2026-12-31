@@ -80,8 +80,8 @@ make static               # Linux: --static-swift-stdlib (a fejlesztői gépen n
 - **`RawEditMarkdown/`**: a Markdown formázott nézete a szerkesztőpanel mellett
   (2026-12-30), WebKittel, motor nélkül; a ThinkNodesnak is szánva.
 - **`RawEditMarkdownEngine/`**: a bemásolt cmark-gfm (C) és a `MarkdownHTML.render`; csak a
-  RawEdit appé. **A ThinkNodes ezt nem húzhatja be**: ott a swift-cmark már benne van, a két
-  példány C-nevei ütköznének.
+  RawEdit appé, és a ThinkNodesnak is készül. **Swift-cmark mellé nem húzható be**: a két
+  példány C-nevei ütköznének, a ThinkNodesnak előbb azt el kell hagynia.
 - **a gyökér `Package.swift`**: a programok (`rawedit`, `RawEditMac`), a magra építve.
   A tesztjeik: `Tests/TerminalTests`, `Tests/MacTests`.
 
@@ -237,6 +237,9 @@ A terv a `PLAN-MARKDOWN.md`. View > Markdown (⌥⌘1–3), csak a Macen; a mód
 
 - **A cmark forrása változatlan**; frissíteni a fájlok újramásolásával kell (a csomag
   README-je írja, melyikeket). Saját fájl csak az `include/module.modulemap`.
+- **A motor kimenete a ThinkNodesszal közös** (`MarkdownHTML.Options`): a `thinknodes.json`
+  mintáinak bájtra egyezniük kell; ami ezen változtat, azt velük egyeztetni kell. A WASM-hoz
+  való, bájtból bájtba dolgozó belépési pont még nincs meg (második lépés).
 - **A lap szkriptje tiltva van**, a miénk (`MarkdownPreview.script`) elkülönített világban fut,
   `callAsyncJavaScript`-tel. Képet csak a `rawedit-file:` séma ad, a befogadó függvényén át.
 - **Követés**: a `marks` tábla (forrássor ↔ hely a lapon) a `data-sourcepos`-ból készül, és a
@@ -514,7 +517,7 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 186 teszt (Swift Testing) kilenc tesztcélban (2026-12-30, macOS). Az
+- `make test`: 191 teszt (Swift Testing) kilenc tesztcélban (2026-12-31, macOS). Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az

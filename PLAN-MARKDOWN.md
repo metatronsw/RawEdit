@@ -9,10 +9,10 @@ terminál nem változik.
 | Csomag | Mi van benne | Ki használja |
 |---|---|---|
 | `RawEditMarkdown/` | az oldal (`MarkdownPreview`), az osztott panel (`MarkdownSplitPanel`), a stíluslap | RawEdit app, ThinkNodes |
-| `RawEditMarkdownEngine/` | a bemásolt cmark-gfm (C) és a szövegből HTML-t készítő függvény | csak a RawEdit app |
+| `RawEditMarkdownEngine/` | a bemásolt cmark-gfm (C) és a szövegből HTML-t készítő függvény | RawEdit app; a ThinkNodesnak készül (2026-12-31) |
 
-A motor azért külön csomag, mert a ThinkNodes már linkeli a swift-cmarkot: két példány
-C-nevei ütköznének. A nézet a motort nem ismeri; a befogadó egy függvényt ad neki.
+A motor azért külön csomag, mert a ThinkNodes még a swift-cmarkot linkeli: két példány
+C-nevei ütköznének, ezért a kettő közül csak az egyik lehet egy programban. A nézet a motort nem ismeri; a befogadó egy függvényt ad neki.
 
 ## Amit a befogadó ad (`MarkdownPreview.Source`)
 
