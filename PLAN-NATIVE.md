@@ -1,7 +1,9 @@
-# PLAN-NATIVE: közös Apple-felület és saját Markdown-nézet
+# PLAN-NATIVE: közös szövegmag, Apple-felület és saját Markdown-nézet
 
-2026-12-31. **Az irány elfogadva (9. fejezet), az 1. lépés kész.** Kinek szól: a RawEdit
-következő munkameneteinek és a ThinkNodesnak (nekik főleg az 1., a 7. és a 9. fejezet).
+2026-12-31. **Az irány elfogadva (9. fejezet), az 1. lépés kész (`100ff6f`); a többi még nem
+indulhat, a kódoláshoz külön engedély kell.** Átdolgozva ugyanaznap a ThinkNodes közös
+szerkesztője miatt (12. fejezet): új a sorrend, és a szövegmag WASM-ra is készül. Kinek szól: a
+RawEdit következő munkameneteinek és a ThinkNodesnak (nekik főleg az 1., a 7–9. és a 12. fejezet).
 
 A vizsgált állapot (a 2. fejezeté): RawEdit `b9dac62`, ThinkNodes `89a21130`.
 Jelek: **[E]** most lefordítva, lefuttatva vagy megmérve; **[K]** a kódból kiolvasva;
@@ -17,6 +19,8 @@ Jelek: **[E]** most lefordítva, lefuttatva vagy megmérve; **[K]** a kódból k
 - **Félkövér és dőlt a rácson**: kész, a terminálban is. A motor aláhúzni is tud, a Markdown nem él vele.
 - **Saját Markdown-nézet**: Core Texttel, blokkonként, csak a látható részre. Ehhez saját
   elemző kell (11. fejezet); a cmark és a WebKit megmarad külön választható csomagban.
+- **Az alap egy fájlkezelés nélküli szövegmag** (12.2): a RawEdit, a ThinkNodes Mac- és
+  iPad-appja és a böngésző is ugyanazt használja. Ez készül el először.
 - **A kulcsdarab egy közös blokkindex** a magban. Erre épül a 256 KB fölötti színezés, a nagy
   fájlok formázott nézete és a címsorok listája is.
 - **Következmény a korábbi tervekre**: a WebKites nézet blokkonkénti átalakítása (`TODO.md`;
@@ -34,8 +38,8 @@ Jelek: **[E]** most lefordítva, lefuttatva vagy megmérve; **[K]** a kódból k
 | A Markdown színezője már működik, csak a kiemelés hiányzik | **Részben.** A jelek látszottak és halványak voltak, de a félkövér és a dőlt ugyanazt a színt kapta, egymásba ágyazva és két soron át nem működött. Kijavítva (4.1). |
 | Csak macOS-es felület van | **Igaz.** iOS-re a nézetcsomagból csak a rajzoló és a paletta fordul, a Markdown-csomag ott üres **[E]**. |
 | A nézethez külső C-könyvtár kell | **Igaz**: cmark-gfm, bemásolva, 35 500 sor. A lapot WebKit rajzolja. |
-| A RawEdit a ThinkNodes része | **Igaz, másolatként.** Mind a négy csomag fájljai azonosak a mieinkkel **[E]**. A letöltött swift-cmarkot már elhagyta (a mi `CLAUDE.md`-nk ezt még teendőként írja). |
-| A WASM megoldott | **A színezőre és a Markdown-motorra igaz.** A szerkesztő magja nem fordul WASM-ra, és nem is cél. |
+| A RawEdit a ThinkNodes része | **Igaz, másolatként.** Mind a négy csomag fájljai azonosak a mieinkkel **[E]**. A letöltött swift-cmarkot már elhagyta (a `100ff6f` óta a mi `CLAUDE.md`-nk is így írja). |
+| A WASM megoldott | **A színezőre és a Markdown-motorra igaz.** A szerkesztő magja ma nem fordul WASM-ra; a szövegmaggal cél lett (12.2). |
 
 ## 3. AppKit és UIKit: mi közös, mi külön
 
@@ -94,7 +98,7 @@ nincs mérve; ha ott nem fér bele, a `FrameRenderer` cserélhető.
 
 ## 4. Félkövér, dőlt, aláhúzott a rácson
 
-### 4.1 Elkészült (1. lépés, 2026-12-31, nincs commitolva)
+### 4.1 Elkészült (1. lépés, 2026-12-31, `100ff6f`)
 
 - **Motor**: a cella tud félkövért, dőltet és aláhúzottat (`CellStyle`), a `CodeTextStyle` a nyelv
   felől ugyanezt a hármat. A `Cell` mérete nem nőtt. A kiemelés a kijelölésben is látszik.
@@ -130,6 +134,7 @@ hathat. Megoldás: a háttérben, a sorindexhez hasonlóan, kb. 64 KB-onként fe
 - **Memória**: 10 GB-os fájlnál kb. 160 000 bejegyzés, pár MB **[B]**.
 - **Szerkesztés után** csak az érintett rész készül újra.
 - **Mellékterméke**: a címsorok listája és a `[név]: cím` hivatkozások, felső korláttal.
+- **A szövegmagra épül** (3. lépés), ezért csak utána készül: így nem kell kétszer megírni.
 - **Haszna**: a Markdown bármekkora fájlban színes lehet, a terminálban is, és a nézet bárhol
   megnyitható.
 
@@ -158,7 +163,8 @@ tördelünk előre mindent.)
 | Réteg | Hol | Mit csinál |
 |---|---|---|
 | Elemző | `RawEditKit`, új cél, csak szabványkönyvtár | blokkok tömör tömbökben, bájthelyekkel; a sorok belseje csak a látható blokkokra |
-| Tördelés és rajz | új, közös Apple-réteg (Core Text, `CGContext`) | blokkonként gyorsítótárazott sorok, felső korláttal |
+| Tördelés | `RawEditKit`, csak szabványkönyvtár, ha a P2 sikerül (12.4) | sorok a betű szélességtáblájából, minden kliensen azonosan |
+| Rajz | új, közös Apple-réteg (Core Text, `CGContext`) | a kész sorok kirakása, blokkonként gyorsítótárazva, felső korláttal |
 | Nézet | vékony `NSView` / `UIView` | görgetés, kijelölés, linkek, kisegítő lehetőségek |
 
 - **Gépeléskor** csak a megváltozott blokk készül újra.
@@ -199,12 +205,14 @@ nézet és a ThinkNodes webes nézete ugyanazt mutatja. A szándékos eltérése
 | csak kódszínezés | `RawEditHighlight` | bárhol, WASM-ban is |
 | nagy fájl olvasása, keresése, darabokban kiadása | `RawEditCore` | macOS, iOS, Linux |
 | szerkesztő saját felülettel | `RawEditSession` | macOS, iOS, Linux |
+| szöveg, visszavonás, szerkesztés fájl nélkül | a szövegmag, a 3. lépés után | bárhol, WASM-ban is |
 | Markdown HTML-ként | `RawEditMarkdownEngine` | szerver, WASM, Apple |
-| kész szerkesztőnézet | `RawEditViews` | macOS; iOS a 8. lépés után |
-| kész Markdown-nézet | `RawEditMarkdown` | macOS; iOS a 7. lépés után |
+| kész szerkesztőnézet | `RawEditViews` | macOS; iOS a 10. lépés után |
+| kész Markdown-nézet | `RawEditMarkdown` | macOS; iOS a 9. lépés után |
 
-- **Streamelés**: darabokban olvasni ma is lehet (`DocumentSnapshot.read`, `write`). Folyamatosan
-  érkező, növekvő szöveghez nincs külön felület; ha ez a cél, külön kell megtervezni.
+- **Streamelés**: a módosítások folyamatos ki- és bevezetése a 3. lépésben készül (12.3). A
+  darabokban letöltött nagy fájl későbbi, külön terv; olvasni darabokban ma is lehet
+  (`DocumentSnapshot.read`, `write`).
 - **Android, Windows**: csak a mag jöhet szóba, saját felülettel. Most nem vizsgáltam; Windowson
   soha semmi nem futott.
 
@@ -218,16 +226,15 @@ nézet és a ThinkNodes webes nézete ugyanazt mutatja. A szándékos eltérése
 | WebKites nézet külön termékben | aki megtartja, annak egy `import` és a típusnevek helye változik |
 | UIKites szerkesztő | kiválthatja a mostani `UITextView`-s `TextFileEditor.swift`-et |
 
-### 7.3 Kérések a ThinkNodes felé
+### 7.3 A ThinkNodes válaszai a kérdéseinkre (2026-12-31)
 
-1. A C1 (blokkonkénti WebKites nézet) és a D1 (WebKites nézet UIKitre) **várjon**; a saját iOS-es
-   nézetük addig marad.
-2. Elfogadják-e, hogy az appban a formázott nézet stílusa ne CSS-ből, hanem palettából jöjjön? A
-   web és a natív app ezután nem képpontra, csak felépítésében egyezik.
-3. Mi kell nekik az iOS-es szerkesztőből elsőként (Pencil, külső billentyűzet, diktálás)?
-4. Mit értenek streamelés alatt: nagy fájl darabokban, vagy folyamatosan érkező szöveg?
-5. A `GithubMarkdownBox.swift` közvetlenül a cmark fáját járja be. Maradhat; ha később a saját
-   elemzőre váltana, a fa nyilvános alakját velük egyeztetjük.
+1. A C1 és a D1 lépésük **elmarad**.
+2. A paletta CSS helyett jó. Az viszont nem elég, hogy a web és az app csak felépítésében egyezik:
+   **a sortörésnek minden kliensen azonosnak kell lennie** (12.4).
+3. iOS-en elsőként képernyő-billentyűzet, kijelölés és külső billentyűzet kell; a diktálás és a
+   Pencil később.
+4. Streamelés alatt most a módosítások folyamatos ki- és bevezetését értik.
+5. A `GithubMarkdownBox` átmenetileg marad a cmarkon, a közös tördelő váltja ki.
 
 ## 8. Lépések
 
@@ -236,18 +243,22 @@ Mindegyik önmagában kész állapotot ad; a terminál és a Mac app közben vé
 | # | Lépés | Méret | Előfeltétel |
 |---|---|---|---|
 | 1 | Félkövér, dőlt, aláhúzott: mag, terminál, Mac. **Kész** | S–M | – |
-| 2 | `EditorController` leválasztása, a Mac viselkedése változatlan | M | – |
-| 3 | Blokkindex; Markdown-színezés bármekkora fájlban | L | 1 |
-| 4 | Saját Markdown-elemző, összevetve a cmarkkal | L | 3 |
-| 5 | Natív nézet macOS-en, a WebKites mellett, kapcsolóval | L | 2, 4 |
-| 6 | Képpontos görgetés és a szerkesztés alatti szöveg (Mac) | M | 2 |
-| 7 | Natív Markdown-nézet iOS-en | M | 5 |
-| 8 | UIKites szerkesztő, a 3.4 javításaival | L | 2, 6 |
-| 9 | Egyszerű bemutató app iPadre és iPhone-ra | S | 7, 8 |
-| 10 | A natív nézet lesz az alap, a WebKites választható | S | 5, a 6.3 pótlása |
+| 2 | **Két próba, éles kód nélkül.** P1: a rács rajza idegen felületen, nagyítva, eltolva, képpontra azonos-e nyugalomban és szerkesztve. P3: a szövegmag WASM-ban, 1 MB-os szöveggel | S–M | – |
+| 3 | **Szövegmag** leválasztása (12.2), a módosítások kiadása és bevezetése (12.3) | L | 2 |
+| 4 | `EditorController`, dobozba ágyazás, a betűrács beállításai, parancslista (12.1) | L | 3, P1 |
+| 5 | Blokkindex; Markdown-színezés bármekkora fájlban | L | 3 |
+| 6 | Saját Markdown-elemző, összevetve a cmarkkal | L | 5 |
+| 7 | Közös tördelő; natív nézet macOS-en, a WebKites mellett, kapcsolóval | L | 4, 6, a ThinkNodes P2 próbája |
+| 8 | Képpontos görgetés és a szerkesztés alatti szöveg (Mac) | M | 4 |
+| 9 | Natív Markdown-nézet iOS-en | M | 7 |
+| 10 | UIKites szerkesztő, a 3.4 javításaival | L | 4, 8 |
+| 11 | Egyszerű bemutató app iPadre és iPhone-ra | S | 9, 10 |
+| 12 | A natív nézet lesz az alap, a WebKites választható | S | 7, a 6.3 pótlása |
 
-**Sorrend** (elfogadva): a Markdown-ág (3–5.) megy előre, utána az iOS-es szerkesztő. A 2. lépés az
-5. előfeltétele, ezért közben sorra kerül.
+**Sorrend**: előbb a közös alap (2–4.), utána a Markdown-ág (5–7.), végül az iOS-es szerkesztő. A
+korábbi terv a Markdown-ágat vitte előre; ennek ára, hogy a 256 KB fölötti Markdown-színezés
+később készül el. A 3. lépés önmagában is hasznos a ThinkNodesnak: a különbség alapú szinkronja
+ennek a kimenetére köthető.
 
 **Később, külön megbeszélve:**
 - **Saját, Markdown-szerű formátum**, amely a színezést és az aláhúzást is kezeli. A rács az
@@ -256,10 +267,10 @@ Mindegyik önmagában kész állapotot ad; a terminál és a Mac app közben vé
 - **A meglévő, rács alapú Metal megjelenítő** beépítése: választható felület, külön buildben. A helye
   a `FrameRenderer`; a kódját még nem láttam.
 
-**Átadás a ThinkNodesnak**: az 1., 3., 5., 7. és 8. lépés után.
+**Átadás a ThinkNodesnak**: az 1., 3., 4., 5., 7., 9. és 10. lépés után.
 
 **Feltétel minden lépésnél**: zöld tesztek, Swift 5.9 és 6, a `PerformanceTests` nem romlik, a
-színező és az elemző WASM-ra fordítható marad.
+színező, a szövegmag, az elemző és a tördelő WASM-ra fordítható marad.
 
 ### Kockázatok
 
@@ -267,7 +278,12 @@ színező és az elemző WASM-ra fordítható marad.
   WebKites, amíg nem egyenértékű.
 - **iOS-próba**: az érintést és a billentyűzetet valódi készüléken kell nézni. A ThinkNodes terve
   szerint az iPhone-ra telepítés útja erről a gépről még nincs meg.
-- **A 8. lépés `UITextInput`-ja** óriásfájlnál: a rendszer elvárásai kis szövegre készültek. Előbb
+- **A szövegmag leválasztása** a napló és a mentés alól húzza ki az alapot. Kizárólag úgy
+  mehet, hogy a naplózás és a mentés hibabefecskendezéses tesztjei változatlanul átmennek, és
+  óriásfájlon a sebesség méréssel igazoltan nem romlik.
+- **Két gazdája van a magnak**: ami a ThinkNodesnak kell, az nem lassíthatja és nem bonyolíthatja a
+  RawEditet. Ha a kettő ütközik, beállítás lesz belőle, vagy a felhasználó dönt.
+- **A 10. lépés `UITextInput`-ja** óriásfájlnál: a rendszer elvárásai kis szövegre készültek. Előbb
   kis próba kell.
 
 ## 9. Döntések
@@ -275,13 +291,17 @@ színező és az elemző WASM-ra fordítható marad.
 Elfogadva (2026-12-31):
 1. **A `_` a szabvány szerint** dőlt, a `__` félkövér. A motor tud aláhúzni, a Markdown nem kér.
 2. **A WebKites nézet marad**, de választható, nem nélkülözhetetlen rész.
-3. **Előbb a Markdown-ág**, utána az iOS-es szerkesztő.
+3. **Előbb a közös alap** (szövegmag, `EditorController`), utána a Markdown-ág, végül az iOS-es
+   szerkesztő. (Korábban a Markdown-ág volt elöl; módosítva 2026-12-31.)
 4. **iOS-re csak egyszerű bemutató app** készül; a lényeg, hogy a ThinkNodes és mások beágyazhassák.
 5. **A saját elemző első változata csak az alapkészletet tudja** (11.2), pontosan a szabvány és a
    GitHub-bővítések szerint.
 6. **Nyers HTML-címke egyelőre nem látszik** a natív nézetben, a `<br>` és az `<u>` sem; később dönthető.
 7. **HTML-t később írhat az elemző**, ha a natív nézet kész; addig a cmark marad. Úgy kell megírni,
-   hogy ez lehetséges legyen.
+   hogy ez lehetséges legyen. A ThinkNodes előbbre kéri; lásd 12.8.
+8. **A szövegmag WASM-ra is forduljon.** (Korábban nem volt cél; módosítva 2026-12-31.)
+9. **A RawEdit app és a terminál tördelése és cellaszélessége marad a mai**; a ThinkNodes
+   beállításként kéri a sajátját (12.1).
 
 ## 10. Mi nem lett ellenőrizve
 
@@ -289,6 +309,8 @@ Elfogadva (2026-12-31):
   iOS-re még le sem lett fordítva.
 - Linuxon az 1. lépés nem futott; macOS-en Swift 6.0.3-mal és 5.9-cel fordul, a WASM-próba is megy.
 - A mérések egy gépről valók; a 6.1 mintája mesterséges, a memóriaértékek közelítők.
+- Az 1. lépés tesztjeit a készítője futtatta (203, mind átment); a commit előtt nem futottak újra.
+- A szövegmagról csak egy próbafordítás van (12.2): működő WASM-változat nincs.
 - A ThinkNodes tárát csak olvastam. A szerverét és a webes felületét nem néztem át részletesen.
 
 ## 11. Mit tud a saját Markdown-elemző
@@ -339,3 +361,167 @@ Ha később bekerülnek, mind kikapcsolható legyen.
 **Előkészítés a saját formátumnak**: a jelek és jelentésük egy táblában legyenek, ne a kódban
 szétszórva. Így az új formátum ugyanazt az elemzőt kapja más táblával, a Markdowné pedig szabványos
 marad.
+
+## 12. Közös szerkesztő a ThinkNodesszal
+
+Az ő tervük: `ThinkNodes/docs/plan/plan-kozos-szerkeszto.md`. A cél: egyetlen Swift-mag minden
+kliensen, a böngészőben WASM-ként, a JavaScript csak közvetít. A fájl a vászon dobozában is
+szerkeszthető, 1 MB-ig. **A RawEdit marad a mag gazdája**, a ThinkNodes másolatban veszi át;
+mindkét munkamenet csak a saját tárát írja.
+
+### 12.1 A hat kérésük
+
+| Kérés | Válasz | Mi hiányzik nálunk |
+|---|---|---|
+| Rajz a vászon dobozában | igen, 4. lépés | A `GridPainter` már `CGContext`-be fest, nézet nélkül. Kell: átlátszó háttér (ma kitölti a területet), kívülről adott cellaszélesség, margó **[K]**. |
+| Közös betűrács | igen, **beállításként**, 4. lépés | Az eltérések lejjebb. A RawEdit és a terminál a maiét tartja. |
+| Szövegmag Foundation nélkül | igen, 3. lépés | 12.2 |
+| Módosítások ki és be | igen, 3. lépés | 12.3 |
+| A Markdown-jelek bájthelye | igen, 6. lépés | már a 11.3 is így írja |
+| Parancslista azonosítókkal | igen, 4. lépés | a `Command` megvan, azonosítója és nyilvános listája nincs |
+
+**A két tördelés eltérései [K]:**
+
+| Mi | RawEdit | ThinkNodes (`MonoRows`) |
+|---|---|---|
+| Cellaszélesség | fél pontra felfelé kerekítve | pontosan 1266/2048 em |
+| Törési hely | szóköz és tabulátor után | kötőjel és kérdőjel után is |
+| Sorvégi szóköz | nem lóghat ki, ezért egy éppen kiférő szó továbbléphet | kilóghat |
+| Kétcellás jel | felsorolt tartományok | a pótpárok mind, így pl. a matematikai betűk is |
+| Nulla széles jel | a Unicode kategóriája szerint | rövid lista |
+| A szöveget záró sorvég után | van üres sor | ma nincs; **átállnak a miénkre** |
+
+**Szélességek**: a törési szabály és a cellaszélesség beállítás, a jelek szélessége viszont legyen
+**egyetlen közös tábla**. Javaslat: a Unicode adataiból előállított tömör tábla a magban, amely a
+mostani `columnWidth` értékeit adja; így WASM-ban sem kell Unicode-kategória, és a pótpárok közül
+csak a valóban széles jelek kapnak két cellát.
+
+**Közös minták** (szöveg, oszlopszám, sorkezdetek bájtban): a ThinkNodes írja, mindkét tárban teszt
+lesznek. Még nem készültek el.
+
+### 12.2 A szövegmag
+
+Új cél a `RawEditKit`-ben, csak szabványkönyvtárral; a `RawEditCore` (fájl, mentés, napló) **ráépül**,
+nem másolat készül. Benne: darabtábla, módosítás, visszavonás, sorindex, pillanatkép, és rajta az
+`Editor` kurzora, kijelölése, rácsa és szerkesztési szabályai.
+
+- **Próbafordítás másolaton** (Embedded Swift, wasm32) **[E]**: 95 hiba, szinte mind a fájlkezelés, a
+  napló, az `NSLock` és az üzenetszövegek miatt. A `RawEditEditor` nem importál Foundationt. A
+  típusellenőrzés itt még elakad, mögötte lehetnek további hibák: ezért kell előbb a P3.
+- **A napló** ma a `Document`-be van beépítve. A szövegmag a változásait jelenti, a napló erre
+  iratkozik fel, a mai sorrend és védelem megtartásával.
+- **Zár**: a sorindex háttérszálon töltődik; WASM-ban nincs szál, ott a zár üres és az index azonnal kész.
+- **Üzenetek**: a mag csak kódot ad, a szöveg a `Texts.swift`-ben marad.
+
+**A nyilvános felület vázlata** (a nevek ideiglenesek, a P3 után véglegesítjük):
+
+```swift
+public final class TextBuffer {                  // szöveg, módosítás, visszavonás
+	public init(bytes: [UInt8])
+	public var count: Int { get }
+	public var version: Int { get }              // minden változáskor nő
+	public func bytes(in range: Range<Int>) throws -> [UInt8]
+	public func snapshot() -> TextSnapshot       // Sendable, háttérmunkához
+
+	public func replace(_ range: Range<Int>, with bytes: [UInt8], coalesce: Bool)
+	public func apply(_ changes: [TextChange]) throws   // kívülről jött, nem a saját visszavonásba
+	public func undo() -> Range<Int>?
+	public func redo() -> Range<Int>?
+
+	public func takeChanges() -> ChangeBatch     // ami az előző hívás óta történt, összevonva
+}
+
+public struct TextChange: Sendable {             // UTF-8 bájtokban
+	public var offset: Int, removed: Int, inserted: [UInt8]
+}
+public struct ChangeBatch: Sendable {
+	public var from: Int, to: Int                // melyik változatból melyikbe visz
+	public var changes: [TextChange]             // sorrendben alkalmazandók
+}
+
+public struct GridRules: Sendable {              // a mai LayoutParams bővítése
+	public var columns: Int, tabWidth: Int, wrap: WrapMode
+	public var breaksAfterMarks: Bool            // kötőjel és kérdőjel után is
+	public var hangsSpaces: Bool                 // a sorvégi szóköz kilóghat
+}
+```
+
+Az `Editor` marad, ami ma: kurzor, kijelölés, parancsok, és a kész sorok (`Row`: bájthely, cellák,
+stílusok). A böngésző ebből a látható sorokat kéri el, tartomány szerint. A kiadás **lekérdezés, nem
+visszahívás** (`takeChanges`), mert az a WASM határán és a legfeljebb másodperces ütemhez is
+egyszerűbb. A határfelület (`tc_…`) a ThinkNodesé.
+
+### 12.3 Módosítások ki és be
+
+**Ki**: minden változás megjelenik a `takeChanges`-ben: a gépelés, a csere, a visszavonás és a napló
+visszaállítása is. A kívülről bevezetett változás nem, így nem verődik vissza a küldőjéhez.
+
+**Be, a saját visszavonás megtartásával.** A visszavonási rekord ma hely, beszúrt hossz és a kivett
+darabok **[K]**. Javaslat:
+
+- A kívülről jött változás **megjelölt bejegyzésként** kerül a visszavonási sorba. A visszavonás
+  átlépi: a legfelső saját lépést átszámolja a fölötte álló kívülről jöttekre, és azt fordítja meg.
+  Így a bevezetés olcsó, a számolás csak visszavonáskor jelentkezik.
+- **Ha nem érnek egymáshoz**, csak a hely tolódik.
+- **Ha egymásba érnek**: a visszavonás a saját, még meglévő bájtokat veszi ki, és a saját maga
+  törölteket teszi vissza; **a más által írt szöveget soha nem törli**, a más által töröltet nem
+  hozza vissza. Ha a saját beszúrás közepébe írtak, két rekord lesz belőle.
+- A gépelés a kívülről jött változás után új lépést kezd. A kurzor, a kijelölés és a görgetés a
+  szövegéhez kötve marad; ha a helye törlődött, a törlés helyére kerül.
+- A `replaceContent` megmarad, változatlanul a saját visszavonásba dolgozik.
+
+**A naplóban**: új rekordfajta a kívülről jött változásnak, hogy az összeomlás utáni visszajátszás
+ugyanazt a szöveget és ugyanazt a visszavonási sort adja. A régi naplók olvashatók maradnak. Előtte
+meg kell nézni, mit tesz egy régebbi RawEdit az ismeretlen rekorddal: nem szabad csendben kihagynia.
+
+**Helyesség**: véletlen saját és kívülről jött módosítások, minden visszavonással és újrával; két
+példány a kiadott különbségekből bájtra ugyanazt a szöveget kapja, naplóból visszaállítva is.
+
+### 12.4 Közös tördelő a formázott szöveghez
+
+Csak akkor nálunk, ha a ThinkNodes P2 próbája (szállított betű, közös szélességtábla) sikerül.
+Tisztázandó benne: az alávágás (kerning), az összetett írások, és a szállított betűből hiányzó jelek
+szélessége. Ha nem sikerül, a natív nézet Core Texttel tördel, és a sorok kliensenként eltérhetnek.
+
+### 12.5 Ki mit csinál
+
+RawEdit: P1, P3, szövegmag, szerkesztési szabályok, rács, elemző, tördelő, Apple-nézetek.
+ThinkNodes: P2, a WASM-modul és betöltője, a böngésző eseményei, a szinkron és a szerver, a doboz és
+a menük. Az ő különbség alapú szinkronjuk tőlünk függetlenül indulhat.
+
+### 12.6 A két próba
+
+Éles kód egyik tárban sem változik; a számok javaslatok, a próba pontosíthatja őket.
+
+| | P1: rajz a dobozban | P3: szövegmag a böngészőben |
+|---|---|---|
+| **Kérdés** | Ugyanaz a rajzoló idegen `CGContext`-ben, nagyítva és eltolva, ugyanazt a képet adja-e nyugalomban és szerkesztve? | Lefordul és fut-e a szövegmag és az `Editor` Embedded Swiftben, és elég gyors-e? |
+| **Mivel** | `GridPainter`, kód, magyar szöveg, kétcellás és kombinált jelek; 1, 1,25, 2 és 3-szoros nagyítás, tört képpontos eltolás | 1 MB szöveg, kód és Markdown; Node, a mostani `Tests/Wasm` mintájára |
+| **Sikeres, ha** | 0 eltérő képpont a nyugalmi és a kurzor, kijelölés nélküli szerkesztési kép között; egészben és részletekben festve is; átlátszó háttérrel is | 10 000 véletlen módosítás, visszavonás és újra után bájtra és soronként azonos a natívval; egy leütéstől a látható sorokig 5 ms alatt; a natív `PerformanceTests` nem romlik |
+| **Ha nem** | a dobozba ágyazás nyugalomban is a szerkesztő rétegét használja | a mag kisebb része megy át: szöveg, módosítás, visszavonás, rács; az `Editor` többi része natív marad |
+
+A P3 méri a modul méretét is; arra előre nem mondunk számot.
+
+### 12.7 Mit vehet át a ThinkNodes, lépésenként
+
+| Lépés után | Átvehető |
+|---|---|
+| 1. (kész, `100ff6f`) | félkövér és dőlt a rácson, a Mac-appban |
+| 2. | semmi; az eredmény leírása és a mérések |
+| 3. | szövegmag és `Editor` natívan és WASM-ra, `takeChanges`, `apply`; közös szélességtábla |
+| 4. | dobozba ágyazható rajz, `EditorController`, a pontos cellaszélesség és a `MonoRows` szabálya beállításként, parancslista |
+| 5. | Markdown-színezés 256 KB fölött is, címsorok listája |
+| 6. | saját elemző jelhelyekkel; HTML-lel, ha úgy döntünk |
+| 7. | közös tördelő (WASM-ra is), natív Markdown-nézet macOS-re |
+| 9., 10. | natív Markdown-nézet, illetve szerkesztő iPaden és iPhone-on |
+
+A közös törési szabály a tördelő kódjában van, ezért ha a böngészős rács hamarabb kell, a 4. lépésnek
+ez a része külön, előbb is átadható.
+
+### 12.8 Nyitott kérdések
+
+- Mikor írjon HTML-t az elemző? A ThinkNodes a 6. lépésben kéri; a 9.7 döntés szerint a natív nézet
+  után jön. A teszt miatt (6.4) az írója úgyis elkészül, ezért előrehozható.
+- A 12.3 szabálya egymásba érő módosításoknál: javaslat, a ThinkNodes véleménye kell hozzá.
+- A közös szélességtábla (12.1): elfogadják-e.
+- 1 MB fölötti fájl a böngészőben, darabokban: külön terv, később.
