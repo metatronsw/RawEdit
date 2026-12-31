@@ -191,4 +191,9 @@ func givesTheSameForAFolderOfSamples() throws {
 	_ = MarkdownHTML.render(String(repeating: "[", count: 50_000))
 	_ = MarkdownHTML.render(String(repeating: "*a ", count: 50_000))
 	_ = MarkdownHTML.render("| a |\n|---|\n" + String(repeating: "|", count: 50_000))
+	// Bytes that are no text come out as text.
+	for bytes: [UInt8] in [[], [0xFF], [0x61, 0xC3], [0x60, 0x60, 0x60, 0x6A, 0x73, 0x0A, 0xE2, 0x82]] {
+		let html = bytes.withUnsafeBufferPointer { MarkdownHTML.render(utf8: $0) }
+		#expect(String(validatingUTF8: html.map { CChar(bitPattern: $0) } + [0]) != nil)
+	}
 }

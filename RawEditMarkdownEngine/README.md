@@ -9,6 +9,12 @@ only pictures), `colouredBlockLimit` and `colouredLimit` (bytes of code that get
 time spent grows only with the length of the text, also for text made to be slow. The C
 functions are a product of their own, `CMarkGFM`.
 
+`MarkdownHTML.render(utf8:)` does the same from bytes to bytes, and compiles in Embedded Swift
+for WebAssembly: together with `RawEditHighlight`, as one module, with the C sources compiled by
+clang without `CMARK_THREADING`. The functions of the C library are up to the program;
+`Tests/Wasm` has the few that are needed, and `Tests/Wasm/check.sh` builds a module and runs the
+samples on it (Swift 6.3 and Node).
+
 - `Sources/CMarkGFM` is a copy of cmark-gfm from
   [swift-cmark](https://github.com/swiftlang/swift-cmark) **0.6.0** (commit `b022b083`):
   `src/*.c`, `src/*.inc`, `extensions/*.c`, `extensions/*.h` and the headers of both

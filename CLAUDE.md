@@ -238,8 +238,10 @@ A terv a `PLAN-MARKDOWN.md`. View > Markdown (⌥⌘1–3), csak a Macen; a mód
 - **A cmark forrása változatlan**; frissíteni a fájlok újramásolásával kell (a csomag
   README-je írja, melyikeket). Saját fájl csak az `include/module.modulemap`.
 - **A motor kimenete a ThinkNodesszal közös** (`MarkdownHTML.Options`): a `thinknodes.json`
-  mintáinak bájtra egyezniük kell; ami ezen változtat, azt velük egyeztetni kell. A WASM-hoz
-  való, bájtból bájtba dolgozó belépési pont még nincs meg (második lépés).
+  mintáinak bájtra egyezniük kell; ami ezen változtat, azt velük egyeztetni kell. A
+  `render(utf8:)` bájtból bájtba dolgozik és Embedded Swiftben, WASM-ra is fordul (Unicode-táblát
+  igénylő művelet ne kerüljön bele); próbája a `Tests/Wasm/check.sh`, a `make test` nem futtatja:
+  `SWIFT_BIN=~/X-Code/RunTime/Swift/6.3/usr/bin NODE=~/X-Code/RunTime/NodeJS/current/bin/node`.
 - **A lap szkriptje tiltva van**, a miénk (`MarkdownPreview.script`) elkülönített világban fut,
   `callAsyncJavaScript`-tel. Képet csak a `rawedit-file:` séma ad, a befogadó függvényén át.
 - **Követés**: a `marks` tábla (forrássor ↔ hely a lapon) a `data-sourcepos`-ból készül, és a

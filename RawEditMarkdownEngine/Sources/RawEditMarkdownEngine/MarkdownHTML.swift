@@ -1,5 +1,8 @@
 import CMarkGFM
+// The build for WebAssembly may compile the sources of the two as one module.
+#if canImport(RawEditHighlight)
 import RawEditHighlight
+#endif
 
 #if canImport(Darwin)
 import Darwin
@@ -35,30 +38,53 @@ public enum MarkdownHTML {
 	/// `CodeTokenKind`.
 	///
 	/// The time it takes grows only with the length of the text, whatever is in it.
-	public static func render(_ text: String, places: Bool = true, options wanted: Options = Options()) -> String {
-		cmark_gfm_core_extensions_ensure_registered()
-		let options = CMARK_OPT_DEFAULT | CMARK_OPT_FOOTNOTES | (places ? CMARK_OPT_SOURCEPOS : 0)
-		guard let parser = cmark_parser_new(options) else { return "" }
-		defer { cmark_parser_free(parser) }
-		for name in ["table", "strikethrough", "autolink", "tagfilter", "tasklist"] {
-			if let one = cmark_find_syntax_extension(name) { cmark_parser_attach_syntax_extension(parser, one) }
-		}
+	public static func render(_ text: String, places: Bool = true, options: Options = Options()) -> String {
 		var text = text
-		// Shared by all the blocks, so that many of them cannot be slow together either.
-		var steps = CodeHighlight.stepLimit(text.utf8.count)
-		text.withUTF8 { bytes in
-			bytes.withMemoryRebound(to: CChar.self) { cmark_parser_feed(parser, $0.baseAddress, $0.count) }
+		return String(decoding: text.withUTF8 { render(utf8: $0, places: places, options: options) }, as: UTF8.self)
+	}
+
+	/// The same from the bytes of a text to the bytes of the HTML. This one compiles in Embedded
+	/// Swift too: no Foundation, and nothing that needs the tables of Unicode.
+	public static func render(
+		utf8 text: UnsafeBufferPointer<UInt8>, places: Bool = true, options wanted: Options = Options()
+	) -> [UInt8] {
+		cmark_gfm_core_extensions_ensure_registered()
+		// Bytes that are not UTF-8 become U+FFFD.
+		let options = CMARK_OPT_DEFAULT | CMARK_OPT_FOOTNOTES | CMARK_OPT_VALIDATE_UTF8 | (places ? CMARK_OPT_SOURCEPOS : 0)
+		guard let parser = cmark_parser_new(options) else { return [] }
+		defer { cmark_parser_free(parser) }
+		let extensions: [StaticString] = ["table", "strikethrough", "autolink", "tagfilter", "tasklist"]
+		for name in extensions {
+			let one = name.withUTF8Buffer { bytes in
+				// A StaticString has a zero after its last byte.
+				bytes.withMemoryRebound(to: CChar.self) { cmark_find_syntax_extension($0.baseAddress) }
+			}
+			if let one { cmark_parser_attach_syntax_extension(parser, one) }
 		}
-		guard let document = cmark_parser_finish(parser) else { return "" }
+		// Shared by all the blocks, so that many of them cannot be slow together either.
+		var steps = CodeHighlight.stepLimit(text.count)
+		if let start = text.baseAddress {
+			start.withMemoryRebound(to: CChar.self, capacity: text.count) { cmark_parser_feed(parser, $0, text.count) }
+		}
+		guard let document = cmark_parser_finish(parser) else { return [] }
 		defer { cmark_node_free(document) }
 		colourCode(in: document, places: places, wanted, steps: &steps)
-		guard let html = cmark_render_html(document, options, cmark_parser_get_syntax_extensions(parser)) else { return "" }
-		defer { free(html) }
-		guard wanted.keepsSpaces || wanted.marksPictures else { return String(cString: html) }
-		var bytes = [UInt8](UnsafeRawBufferPointer(start: html, count: strlen(html)))
+		guard let html = cmark_render_html(document, options, cmark_parser_get_syntax_extensions(parser)) else { return [] }
+		var bytes = self.bytes(of: html)
+		cmark_get_default_mem_allocator().pointee.free(html)
 		if wanted.marksPictures { bytes = PageTouches.markedPictures(bytes) }
 		if wanted.keepsSpaces { bytes = PageTouches.keptSpaces(bytes) }
-		return String(decoding: bytes, as: UTF8.self)
+		return bytes
+	}
+
+	private static func bytes(of text: UnsafePointer<CChar>) -> [UInt8] {
+		#if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
+		let count = strlen(text)
+		#else
+		var count = 0
+		while text[count] != 0 { count += 1 }
+		#endif
+		return [UInt8](UnsafeRawBufferPointer(start: text, count: count))
 	}
 
 	/// Exchanges the code blocks of a known language for the finished HTML.
@@ -80,72 +106,79 @@ public enum MarkdownHTML {
 
 		var left = wanted.colouredLimit
 		for block in blocks {
-			guard let info = cmark_node_get_fence_info(block), let literal = cmark_node_get_literal(block),
-				let language = language(named: String(cString: info))
-			else { continue }
-			let code = Array(UnsafeBufferPointer(start: literal, count: strlen(literal))).map { UInt8(bitPattern: $0) }
+			guard let info = cmark_node_get_fence_info(block), let literal = cmark_node_get_literal(block) else { continue }
+			let words = bytes(of: info)
+			guard let language = language(named: words) else { continue }
+			let code = bytes(of: literal)
 			guard code.count <= left, let new = cmark_node_new(CMARK_NODE_CUSTOM_BLOCK) else { continue }
 			left -= code.count
-			var place = ""
+			var html = Array("<pre".utf8)
 			if places {
-				place = " data-sourcepos=\"\(cmark_node_get_start_line(block)):\(cmark_node_get_start_column(block))"
-					+ "-\(cmark_node_get_end_line(block)):\(cmark_node_get_end_column(block))\""
+				html += " data-sourcepos=\"\(cmark_node_get_start_line(block)):\(cmark_node_get_start_column(block))".utf8
+				html += "-\(cmark_node_get_end_line(block)):\(cmark_node_get_end_column(block))\"".utf8
 			}
-			cmark_node_set_on_enter(new, "<pre\(place)><code class=\"language-\(name(in: info))\">"
-				+ coloured(code, language, limit: wanted.colouredBlockLimit, steps: &steps) + "</code></pre>")
+			html += "><code class=\"language-".utf8
+			// The first word after the fence, as cmark writes it in the class of a plain block.
+			for byte in words {
+				if byte == 0x20 || (0x09...0x0D).contains(byte) { break }
+				if byte == UInt8(ascii: "\"") { html += "&quot;".utf8 } else { add(byte, to: &html) }
+			}
+			html += "\">".utf8
+			addColoured(code, language, limit: wanted.colouredBlockLimit, steps: &steps, to: &html)
+			html += "</code></pre>".utf8
+			html.append(0)
+			html.withUnsafeBufferPointer { bytes in
+				_ = bytes.withMemoryRebound(to: CChar.self) { cmark_node_set_on_enter(new, $0.baseAddress) }
+			}
 			if cmark_node_replace(block, new) != 0 { cmark_node_free(block) } else { cmark_node_free(new) }
 		}
 	}
 
 	/// What stands after the fence: a file extension, or the usual name of a language.
-	private static func language(named info: String) -> CodeLanguageKind? {
-		let word = info.prefix { $0 != " " && $0 != "\t" && $0 != "{" && $0 != "," }.lowercased()
-		let names = ["javascript": "js", "markdown": "md", "shell": "sh", "console": "sh", "zsh": "sh"]
-		return word.isEmpty ? nil : CodeHighlight.language(for: names[word] ?? word)
-	}
-
-	/// The first word after the fence, as cmark writes it in the class of a plain block.
-	private static func name(in info: UnsafePointer<CChar>) -> String {
+	private static func language(named info: [UInt8]) -> CodeLanguageKind? {
 		var word: [UInt8] = []
-		for byte in UnsafeRawBufferPointer(start: info, count: strlen(info)) {
-			if byte == 0x20 || (0x09...0x0D).contains(byte) { break }
-			switch byte {
-			case UInt8(ascii: "<"): word += "&lt;".utf8
-			case UInt8(ascii: ">"): word += "&gt;".utf8
-			case UInt8(ascii: "&"): word += "&amp;".utf8
-			case UInt8(ascii: "\""): word += "&quot;".utf8
-			default: word.append(byte)
-			}
+		for byte in info {
+			if byte == 0x20 || byte == 0x09 || byte == UInt8(ascii: "{") || byte == UInt8(ascii: ",") { break }
+			word.append((0x41...0x5A).contains(byte) ? byte | 0x20 : byte)
 		}
-		return String(decoding: word, as: UTF8.self)
+		guard !word.isEmpty else { return nil }
+		let names: [(StaticString, StaticString)] = [
+			("javascript", "js"), ("markdown", "md"), ("shell", "sh"), ("console", "sh"), ("zsh", "sh"),
+		]
+		for (name, fileExtension) in names where name.withUTF8Buffer({ $0.elementsEqual(word) }) {
+			word = fileExtension.withUTF8Buffer { Array($0) }
+			break
+		}
+		return CodeHighlight.language(forExtension: word)
 	}
 
-	private static func coloured(_ code: [UInt8], _ language: CodeLanguageKind, limit: Int, steps: inout Int) -> String {
+	private static func add(_ byte: UInt8, to html: inout [UInt8]) {
+		switch byte {
+		case UInt8(ascii: "<"): html += "&lt;".utf8
+		case UInt8(ascii: ">"): html += "&gt;".utf8
+		case UInt8(ascii: "&"): html += "&amp;".utf8
+		default: html.append(byte)
+		}
+	}
+
+	private static func addColoured(
+		_ code: [UInt8], _ language: CodeLanguageKind, limit: Int, steps: inout Int, to html: inout [UInt8]
+	) {
 		var scanner = CodeScanner(bytes: code, steps: steps)
 		language.scan(&scanner)
 		steps = scanner.steps
-		var out: [UInt8] = []
-		out.reserveCapacity(code.count * 2)
-		func add(_ range: Range<Int>) {
-			for byte in code[range] {
-				switch byte {
-				case UInt8(ascii: "<"): out += Array("&lt;".utf8)
-				case UInt8(ascii: ">"): out += Array("&gt;".utf8)
-				case UInt8(ascii: "&"): out += Array("&amp;".utf8)
-				default: out.append(byte)
-				}
-			}
-		}
+		html.reserveCapacity(html.count + code.count * 2)
 		var position = 0
 		for token in scanner.tokens where token.range.lowerBound >= position && token.range.upperBound <= code.count {
 			if token.range.lowerBound >= limit { break }
-			add(position..<token.range.lowerBound)
-			out += Array("<span class=\"hl-\(token.kind.rawValue)\">".utf8)
-			add(token.range)
-			out += Array("</span>".utf8)
+			for byte in code[position..<token.range.lowerBound] { add(byte, to: &html) }
+			html += "<span class=\"hl-".utf8
+			html += token.kind.rawValue.utf8
+			html += "\">".utf8
+			for byte in code[token.range] { add(byte, to: &html) }
+			html += "</span>".utf8
 			position = token.range.upperBound
 		}
-		add(position..<code.count)
-		return String(decoding: out, as: UTF8.self)
+		for byte in code[position...] { add(byte, to: &html) }
 	}
 }
