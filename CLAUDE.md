@@ -104,25 +104,27 @@ Rétegek, lefelé függnek:
 
 | Cél | Mappa | Szerep |
 |---|---|---|
-| `RawEditCore` | `RawEditKit/Sources/RawEditCore` | Felületfüggetlen motor. Nem függhet termináltól, AppKit-től. |
+| `RawEditText` | `RawEditKit/Sources/RawEditText` | A szövegmag: darabtábla, visszavonás, sorindex, keresés, módosítások ki és be. Csak szabványkönyvtár, WASM-ra is fordul. |
+| `RawEditCore` | `RawEditKit/Sources/RawEditCore` | Rá épül: fájl, mentés, napló (`Document: TextBuffer`), Foundationnel. Nem függhet termináltól, AppKit-től. |
 | `RawEditHighlight` | `RawEditKit/Sources/RawEditHighlight` | Kódszínező elemzők (a ThinkNodes-ból átvéve). Csak szabványkönyvtár; a `RawEditCore` nem függ tőle. |
-| `RawEditEditor` | `RawEditKit/Sources/RawEditEditor` | Felületfüggetlen szerkesztőállapot; cellarácsot (`Frame`) ad ki. |
+| `RawEditEditor` | `RawEditKit/Sources/RawEditEditor` | Felületfüggetlen szerkesztőállapot; cellarácsot (`Frame`) ad ki. Csak a `RawEditText`-re és a színezőre épül. |
 | `RawEditSession` | `RawEditKit/Sources/RawEditSession` | Felületfüggetlen vezérlés egy nyitott dokumentumhoz. Csak Foundation. |
 | `rawedit` | `Sources/Terminal` | Vékony terminálos felület saját ANSI réteggel. |
 | `RawEditViews` | `RawEditViews/Sources/RawEditViews` | Beágyazható AppKit-nézet: rajz, rács, `EditorPanel`. Ablak, menü, kérdéslap, `UserDefaults` nem lehet benne. |
 | `RawEditMarkdown` | `RawEditMarkdown/Sources/RawEditMarkdown` | `MarkdownPreview` (a lap), `MarkdownSplitPanel` (három mód). A HTML-t a befogadó függvénye adja. |
 | `RawEditMac` | `Sources/Mac/App` | macOS app: ablak, menük, állapotsor, kérdéslapok. A `Package.swift`-ben `#if os(macOS)` alatt. |
 
-### RawEditCore
-- `PieceTable.swift`, `Document.swift`: darabtábla megváltoztathatatlan források
+### RawEditText és RawEditCore
+- `PieceTable.swift`, `TextBuffer.swift` (Text), `Document.swift` (Core): darabtábla megváltoztathatatlan források
   fölött (0 = eredeti fájl `pread`-del, 1 = hozzáadott puffer). Visszavonás
   megfordítható rekordokkal; `UndoResult.changed` a megváltozott tartomány.
 - `NewlineIndex.swift`: ritka sorindex (64 KiB-onként összesített LF-szám), háttérben
   tölti a `LineIndexer`. A `Document.line(at:)` és `offset(ofLine:)` addig válaszol,
   ameddig az index elért.
-- `DocumentSnapshot.swift`: `Sendable` pillanatkép háttérmunkához;
+- `TextSnapshot.swift` (a Core-ban `DocumentSnapshot` néven is): `Sendable` pillanatkép háttérmunkához;
   `lineFeed(atOrAfter:)` / `lineFeed(before:)` az indexen át keres, eredménye
   `.found / .none / .unknown`.
+- `Delta.swift`, `Changes.swift`: módosítások összefűzése és átszámolása (lásd „Szövegmag”).
 - `Saving.swift`: mentési stratégiák `.nothing / .patchInPlace / .shiftInPlace /
   .rewrite`. Alapból helyben ment; `--safe-save` új másolatot ír.
 - `RandomAccessFile.swift`: fájlelérés, opcionális zárolás.
@@ -229,6 +231,28 @@ Rétegek, lefelé függnek:
 - **Minden szöveg a `RawEditCore/Texts.swift`-ben van**, kóddal. A `Session` `say(…)`,
   `ask(…)`, `choose(…)` kódot kap, soha nem kész mondatot. Új szövegnél a
   `RawEditKit/Texts/en.json`-t is frissíteni kell (teszt őrzi).
+
+## Szövegmag (2026-12-31)
+
+A `PLAN-NATIVE.md` 3. lépése; az eredménye és a mérések a 12.9-ben. Ami a kódból nem látszik azonnal:
+
+- **Embedded Swift**: a `RawEditText`, `RawEditHighlight` és `RawEditEditor` egyetlen modulként WASM-ra is
+  fordul. A forrásban sima `throws` van (az 5.9 nem ismeri a megnevezett hibatípust), a
+  `RawEditKit/Tests/Wasm/prepare.py` írja át a másolatot. Nem lehet bennük: Foundation, `map(\.x)`, `??`
+  jobb oldalán hibát dobó hívás. Ellenőrzés (kb. 4 perc, a `make test` nem futtatja):
+  `SWIFT_BIN=…6.3/usr/bin HOST_SWIFT_BIN=…6.0.3/usr/bin NODE=… RawEditKit/Tests/Wasm/check.sh`.
+- **A napló** az `EditRecorder` protokollon át kap mindent a `TextBuffer`-től, a módosítás **előtt**.
+- **Módosítások ki és be**: `collectsChanges` (alapból ki, akkor semmi nem gyűlik), `takeChanges`,
+  `acknowledge`, `apply`; a `Session`-ben is. A kívülről jött módosítás nem visszavonható lépés: a hossza a
+  legfelső lépés `outside` mezőjéhez gyűlik, és visszavonáskor számolódik át. A `Cuts` mondja meg, mi
+  maradt meg egy több helyen történt csere között. Ugyanott a szerver által előbb elfogadott áll elöl.
+- **Napló, `RawEdJ02`**: csak ha gyűjtés vagy kívülről jött módosítás van; a sima napló formátuma a régi.
+- **Szélességek**: egyetlen tábla (`CharacterWidths.swift`, Unicode 18), a `Support/character-widths.py`
+  készíti; a terminálé is ez. Az U+FE0F az előtte álló egycellás emodzsit kétcellássá teszi
+  (`isWidened`; a megjelenítőknek `Cell.isEmojiForm`), a terminál ilyenkor utána a helyére lép (`ESC[nG`).
+- **`Editor.gridRules`**: `.plain` a RawEdité, `.browser` a ThinkNodesé (törés kötőjel és kérdőjel után,
+  kilógó szóközök). A közös minta: `RawEditEditorTests/Fixtures/grid-rows.json`; változtatni velük egyeztetve.
+- **Módosítás után a kész sorok megmaradnak** (`keepRowsBelow`): a szerkesztett sor alattiak eltolódnak.
 
 ## Markdown-nézet (2026-12-30)
 
@@ -525,7 +549,7 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 203 teszt (Swift Testing) kilenc tesztcélban (2026-12-31, macOS). Az
+- `make test`: 219 teszt (Swift Testing) tíz tesztcélban (2026-12-31, macOS). Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az

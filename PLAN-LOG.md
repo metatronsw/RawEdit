@@ -113,7 +113,7 @@ mérések, a dokumentáció (README, súgó, `LaunchOptions.usage`, `CLAUDE.md`)
 
 Fejléc, utána rekordok.
 
-**Fejléc**: `"RawEdJ01"` (8 bájt) | jelzők (1: van azonosító, 2: van idő) |
+**Fejléc**: `"RawEdJ01"` (8 bájt; `"RawEdJ02"`, ha kívülről jött módosítás vagy kiadandó gyűjtés is van benne, `PLAN-NATIVE.md` 12.9) | jelzők (1: van azonosító, 2: van idő) |
 eszköz (u64) | inode (u64) | az alapfájl mérete (u64) | módosítási ideje
 (`timeIntervalSinceReferenceDate` bitmintája, u64) | útvonal hossza (u32) |
 útvonal (UTF-8) | a fentiek hash-e (u64). Minden szám little-endian.

@@ -174,7 +174,7 @@ func sampleShell(_ size: Int, _ rng: inout SplitMix, overLines: Bool) -> String 
 // MARK: Reference
 
 /// The token class of every byte of the document, from one scan of all of it.
-func referenceClasses(_ document: Document, _ language: CodeLanguageKind) throws -> [TokenClass] {
+func referenceClasses(_ document: TextBuffer, _ language: CodeLanguageKind) throws -> [TokenClass] {
     let bytes = try document.bytes(in: 0..<document.count)
     var scanner = CodeScanner(bytes: bytes)
     language.scan(&scanner)

@@ -1,5 +1,7 @@
-import RawEditCore
+#if canImport(RawEditText)
+import RawEditText
 import RawEditHighlight
+#endif
 
 /// UI-independent editor state: cursor, selection, scrolling, wrapping, text and
 /// hex views. A front end feeds it key/mouse commands and draws the `Frame` it renders.
@@ -18,7 +20,7 @@ public final class Editor {
         case wordLeft, wordRight
     }
 
-    public let document: Document
+    public let document: TextBuffer
 
     public private(set) var mode: Mode = .text
     public var encoding: TextEncoding = .utf8
@@ -26,6 +28,8 @@ public final class Editor {
     /// Wrap at this column instead of the window edge.
     public var wrapColumn: Int?
     public var tabWidth = 4
+	/// Where the word wrap may break a row, and what happens to spaces at its end.
+	public var gridRules = GridRules.plain
 	/// What `shiftLines` puts in front of a line: a tab, or some spaces.
 	public var indentText = "\t"
 	/// The most text whose lines are indented at once. Tunable for tests.
@@ -119,7 +123,7 @@ public final class Editor {
 
     static let clipboardLimit = 256 << 20
 
-    public init(document: Document, columns: Int = 80, rows: Int = 24) {
+    public init(document: TextBuffer, columns: Int = 80, rows: Int = 24) {
         self.document = document
         width = max(columns, 8)
         height = max(rows, 1)
@@ -174,7 +178,7 @@ public final class Editor {
     var params: LayoutParams {
         LayoutParams(
             encoding: encoding, width: max(wrapColumn ?? textWidth, 1), wrap: wrap, tabWidth: tabWidth,
-            longLineLimit: longLineLimit)
+            longLineLimit: longLineLimit, rules: gridRules)
     }
 
     private var hexOffsetDigits: Int { max(8, Editor.digits(document.count, radix: 16)) }
@@ -508,7 +512,7 @@ public final class Editor {
     /// Returns those differences (exact minus estimated).
     @discardableResult
     private func settleEstimate(
-        _ map: inout ColumnMap, lineStart: Int, contentEnd: Int, _ snapshot: DocumentSnapshot, _ layout: LayoutParams
+        _ map: inout ColumnMap, lineStart: Int, contentEnd: Int, _ snapshot: TextSnapshot, _ layout: LayoutParams
     ) throws -> (column: Int, character: Int) {
         guard let anchor = map.anchor, map.exact[map.exact.count - 1].byte >= anchor.byte else { return (0, 0) }
         map.anchor = nil
@@ -579,14 +583,15 @@ public final class Editor {
                 }
                 return low
             }
-            // Positions up to the edit stay as they are (the line's start is always one).
-            let kept = firstIndex(atOrAfter: offset + 1)
+            // Positions before the edit stay as they are, and the line's start. (One right at
+			// the edit does not: what comes there may make the character before it wider.)
+            let kept = max(firstIndex(atOrAfter: offset), min(map.exact.count, 1))
             map.total = nil
             map.lastIsLoose = false
             // Where the line ends has to be looked up again.
             map.endIsKnown = false
-            if let hint = map.hint, hint.byte > offset { map.hint = nil }
-            if let anchor = map.anchor, anchor.byte > offset { map.anchor = nil }
+            if let hint = map.hint, hint.byte >= offset { map.hint = nil }
+            if let anchor = map.anchor, anchor.byte >= offset { map.anchor = nil }
             defer { maps[start] = map }
 
             // The part after the edit: measure across the edit to the first position known
@@ -603,7 +608,8 @@ public final class Editor {
                     var marks: [TextLayout.Position] = []
                     var tab = false
                     if let reached = try? TextLayout.advance(
-                        snapshot, layout, from: from, toByte: target, contentEnd: target,
+                        snapshot, layout, from: from, toByte: target,
+						contentEnd: min(target + widthReach, snapshot.count),
                         spacing: checkpointSpacing, sawTab: &tab, { marks.append($0) }),
                         reached.byte == target
                     {
@@ -679,7 +685,7 @@ public final class Editor {
     /// Background work that measures a very long line from where its exact column
     /// positions end: towards a place that is only estimated so far, or to its end.
     public struct ColumnJob: Sendable {
-        let snapshot: DocumentSnapshot
+        let snapshot: TextSnapshot
         let params: LayoutParams
         let version: Int
         let lineStart: Int
@@ -895,8 +901,38 @@ public final class Editor {
         }
     }
 
+	/// The rows of the lines below an edit are the same as before, only further on: they are
+	/// put back after the rows of the edited line, which are laid out right away (they are
+	/// shown next anyway). Without this, every key would lay out the rest of the screen.
+	private func keepRowsBelow(_ old: [Row], from offset: Int, removed: Int, inserted: Int) {
+		// The first line whose line feed before it was not part of the edit.
+		guard !cache.isEmpty || offset == 0, let next = old.firstIndex(where: { $0.startsLine && $0.start > offset + removed })
+		else { return }
+		let delta = inserted - removed
+		let target = old[next].start + delta
+		let from = cache.last?.end ?? 0
+		// Unwrapped, a limit would have to be the end of one line, and there may be several.
+		let isWrapped = wrap != .none
+		guard from < target, isWrapped || inserted <= TextLayout.longLineLimit,
+			let rows = try? TextLayout.rows(
+				document.snapshot(), params, from: from, startsLine: cache.last?.endsWithNewline ?? true,
+				limit: isWrapped ? target : nil, maxRows: isWrapped ? height * 2 + 8 : 0,
+				mustCover: isWrapped ? nil : target - 1),
+			rows.last?.end == target, rows.last?.endsWithNewline == true
+		else { return }
+		cache.append(contentsOf: rows)
+		cache.append(contentsOf: old[next...].lazy.filter { !$0.endIsProvisional }.map { row in
+			var row = row
+			row.start += delta
+			row.end += delta
+			return row
+		})
+	}
+
     private func didEdit(at offset: Int, removed: Int? = nil, inserted: Int? = nil) {
+		let rows = mode == .text && removed != nil && cacheParams == params ? cache : []
         invalidateCache(from: offset)
+		if let removed, let inserted, !rows.isEmpty { keepRowsBelow(rows, from: offset, removed: removed, inserted: inserted) }
         invalidateMaps(from: offset, removed: removed, inserted: inserted)
         colours.edited(at: offset, removed: removed, inserted: inserted)
 		// The last rows stay what they are if the edit ended before them.
@@ -912,7 +948,7 @@ public final class Editor {
     /// Layout work to run off the main thread so rows around the visible part
     /// are ready before the user scrolls to them.
     public struct PrefetchJob: Sendable {
-        let snapshot: DocumentSnapshot
+        let snapshot: TextSnapshot
         let params: LayoutParams
         let version: Int
         let forward: (offset: Int, startsLine: Bool)?
@@ -1367,7 +1403,8 @@ public final class Editor {
                 default: delta = height
                 }
                 let index = try rowIndex(for: cursor)
-                let column = try preferredColumn ?? column(of: cursor, in: cache[index])
+				let column: Int
+				if let preferredColumn { column = preferredColumn } else { column = try self.column(of: cursor, in: cache[index]) }
                 // Extending backwards shifts indexes, so look the row up again afterwards.
                 let target = try rowIndex(index, offsetBy: delta)
                 cursor = try offset(atColumn: column, in: cache[target])
@@ -1562,7 +1599,7 @@ public final class Editor {
 
 	/// The lines that `range` touches, with their line feeds; nil if not known yet. A
 	/// range that ends at the start of a line does not touch that line.
-	private func lineBounds(_ range: Range<Int>, snapshot: DocumentSnapshot) throws -> Range<Int>? {
+	private func lineBounds(_ range: Range<Int>, snapshot: TextSnapshot) throws -> Range<Int>? {
 		let lower: Int
 		switch try snapshot.lineFeed(before: range.lowerBound) {
 		case .found(let at): lower = at + 1
@@ -1610,12 +1647,12 @@ public final class Editor {
 
     /// Start of the line containing `target`; in a line too long to search back through
     /// (a file without line feeds), `target` itself, moved onto a character boundary.
-    private func lineStart(near target: Int, snapshot: DocumentSnapshot) throws -> Int {
+    private func lineStart(near target: Int, snapshot: TextSnapshot) throws -> Int {
         let found = try TextLayout.anchor(snapshot, before: target)
         return found.startsLine ? found.offset : try characterBoundary(atOrAfter: target, snapshot: snapshot)
     }
 
-    private func characterBoundary(atOrAfter offset: Int, snapshot: DocumentSnapshot) throws -> Int {
+    private func characterBoundary(atOrAfter offset: Int, snapshot: TextSnapshot) throws -> Int {
         guard encoding == .utf8 else { return offset }
         var aligned = offset
         for byte in try snapshot.bytes(in: offset..<min(offset + 4, snapshot.count)) {
@@ -1657,8 +1694,11 @@ public final class Editor {
                 // The step is shorter than this line: go on to the start of the next one,
                 // or just move by the step if no line ends within reach.
                 let limit = min(target + TextLayout.backScanLimit, count)
-                landed = try snapshot.firstRange(of: [0x0A], in: target..<limit)?.upperBound
-                    ?? characterBoundary(atOrAfter: target, snapshot: snapshot)
+				if let found = try snapshot.firstRange(of: [0x0A], in: target..<limit) {
+					landed = found.upperBound
+				} else {
+					landed = try characterBoundary(atOrAfter: target, snapshot: snapshot)
+				}
             }
             cursor = landed
         }
@@ -1957,7 +1997,7 @@ public final class Editor {
 
     /// A search that can run on any thread. Wraps around the ends of the document.
     public struct SearchJob: Sendable {
-        let snapshot: DocumentSnapshot
+        let snapshot: TextSnapshot
         public let pattern: SearchPattern
         let origin: Int
 		/// An empty match here is the one that is shown already.
@@ -2039,7 +2079,7 @@ public final class Editor {
 
     /// Collects every (non-overlapping) occurrence; for "replace all".
     public struct FindAllJob: Sendable {
-        let snapshot: DocumentSnapshot
+        let snapshot: TextSnapshot
         public let pattern: SearchPattern
         public let version: Int
 
@@ -2200,6 +2240,53 @@ public final class Editor {
 			topOffset = cache[try rowIndex(for: min(newTop, document.count))].start
 		}
 		return true
+	}
+
+	/// Makes changes that somebody else made (see `TextBuffer.apply`). The cursor, the
+	/// selection, the search hit and the view stay with the text they are at; what is typed
+	/// next is an undo step of its own. Returns the changes as they were made to this text.
+	@discardableResult
+	public func apply(_ changes: [TextChange]) throws -> [TextChange] {
+		sync()
+		let here = try document.apply(changes)
+		guard let last = here.first, let first = here.last else { return here }
+		let delta = Delta(here)
+		func moved(_ range: Range<Int>) -> Range<Int> {
+			let start = delta.position(of: range.lowerBound)
+			return start..<max(start, delta.position(of: range.upperBound, staysBefore: !range.isEmpty))
+		}
+		let selected = selection.map(moved)
+		let cursorIsAtEnd = selection?.upperBound == cursor
+		// A hit that somebody wrote into is none any more.
+		let hit = match.flatMap { old in
+			here.contains { $0.offset < old.upperBound && $0.offset + $0.removed > old.lowerBound } ? nil : moved(old)
+		}
+		let hexDigitIsAwaited = hexLowNibble
+		let column = preferredColumn
+		let newTop = delta.position(of: topOffset)
+
+		let removed = last.offset + last.removed - first.offset
+		didEdit(at: first.offset, removed: removed, inserted: removed + delta.growth)
+		typingRun = nil
+		if let selected {
+			cursor = cursorIsAtEnd ? selected.upperBound : selected.lowerBound
+			anchor = cursorIsAtEnd ? selected.lowerBound : selected.upperBound
+		} else {
+			cursor = delta.position(of: cursor)
+			if anchor != nil { anchor = cursor }
+		}
+		selectedUnit = selectedUnit.map(moved)
+		match = hit
+		preferredColumn = column
+		if hexDigitIsAwaited, cursor < document.count, try document.bytes(in: cursor..<cursor + 1) == [hexPendingByte] {
+			hexLowNibble = true
+		}
+		if mode == .hex {
+			topOffset = min(newTop, document.count) / hexBytesPerRow * hexBytesPerRow
+		} else {
+			topOffset = cache[try rowIndex(for: min(newTop, document.count))].start
+		}
+		return here
 	}
 
     /// Replaces all matches in one undo step. False if the document changed since they were found.
@@ -2411,7 +2498,9 @@ public final class Editor {
                     {
                         tokens = TokenCursor(run, from: first)
                     }
-                } else if let run = try screenColours ?? colours.run(covering: row.start..<row.end, snapshot, language) {
+                } else if let run = try screenColours == nil
+					? colours.run(covering: row.start..<row.end, snapshot, language) : screenColours
+				{
                     tokens = TokenCursor(run, from: row.start)
                 }
             }

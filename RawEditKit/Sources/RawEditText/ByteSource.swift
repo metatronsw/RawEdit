@@ -1,5 +1,3 @@
-import Foundation
-
 /// A random-access, immutable run of bytes: a file on disk, a memory block, ...
 ///
 /// Everything the document shows is stitched together from byte sources, so a
@@ -13,15 +11,23 @@ public protocol ByteSource: AnyObject, Sendable {
 extension ByteSource {
     public func bytes(in range: Range<Int>) throws -> [UInt8] {
         guard !range.isEmpty else { return [] }
-        return try [UInt8](unsafeUninitializedCapacity: range.count) { buffer, initialized in
-            try read(range, into: UnsafeMutableRawBufferPointer(buffer))
-            initialized = range.count
-        }
+		// (The array's own initializer cannot pass errors on in Embedded Swift.)
+		var failure: (any Error)?
+		let bytes = [UInt8](unsafeUninitializedCapacity: range.count) { buffer, initialized in
+			do {
+				try read(range, into: UnsafeMutableRawBufferPointer(buffer))
+				initialized = range.count
+			} catch {
+				failure = error
+			}
+		}
+		if let failure { throw failure }
+		return bytes
     }
 
     /// Streams `range` through a reusable buffer. `body` gets the bytes and their
     /// offset in the source, and returns `false` to stop early.
-    func forEachChunk(
+    package func forEachChunk(
         in range: Range<Int>,
         chunkSize: Int = 1 << 16,
         _ body: (UnsafeRawBufferPointer, Int) throws -> Bool
@@ -60,13 +66,15 @@ public final class MemorySource: ByteSource {
 
 /// Append-only store for everything the user types or pastes.
 /// Existing bytes never move or change, so readers on other threads stay valid.
-final class AppendBuffer: ByteSource, @unchecked Sendable {
-    private let lock = NSLock()
+package final class AppendBuffer: ByteSource, @unchecked Sendable {
+    private let lock = Lock()
     private var storage: [UInt8] = []
 
-    var count: Int { lock.withLock { storage.count } }
+    package var count: Int { lock.withLock { storage.count } }
 
-    func append(_ bytes: [UInt8]) -> Range<Int> {
+    package init() {}
+
+    package func append(_ bytes: [UInt8]) -> Range<Int> {
         lock.withLock {
             let start = storage.count
             storage.append(contentsOf: bytes)
@@ -74,7 +82,7 @@ final class AppendBuffer: ByteSource, @unchecked Sendable {
         }
     }
 
-    func read(_ range: Range<Int>, into buffer: UnsafeMutableRawBufferPointer) throws {
+    package func read(_ range: Range<Int>, into buffer: UnsafeMutableRawBufferPointer) throws {
         precondition(buffer.count >= range.count)
         lock.withLock {
             precondition(range.lowerBound >= 0 && range.upperBound <= storage.count)
@@ -86,7 +94,7 @@ final class AppendBuffer: ByteSource, @unchecked Sendable {
 }
 
 @inline(__always)
-func countNewlines(_ buffer: UnsafeRawBufferPointer) -> Int {
+package func countNewlines(_ buffer: UnsafeRawBufferPointer) -> Int {
     var n = 0
     for byte in buffer where byte == 0x0A { n &+= 1 }
     return n

@@ -163,11 +163,23 @@ enum JournalRecord {
     static let saveMemory: UInt8 = 9
     static let write: UInt8 = 10
     static let saveCommit: UInt8 = 11
+	/// A change from outside: its places (offset, removed length, inserted length), then the
+	/// piece that holds all it puts in. Only in shared journals, like the others from here on.
+	static let outside: UInt8 = 12
+	/// Which parts of the stretches of the next edit, undo or redo stay as they are.
+	static let cuts: UInt8 = 16
+	/// All that is on its way to others.
+	static let outgoing: UInt8 = 13
+	static let taken: UInt8 = 14
+	static let acknowledged: UInt8 = 15
 }
 
 /// Says which file, and which state of it, a journal belongs to.
 struct JournalHeader: Equatable {
     static let magic: [UInt8] = Array("RawEdJ01".utf8)
+	/// Of a journal that may have records of changes from outside. RawEdit before 2027 would
+	/// stop at the first of these and drop the rest; this way it says that it cannot read it.
+	static let sharedMagic: [UInt8] = Array("RawEdJ02".utf8)
 
     /// The edited file (symbolic links resolved).
     var path: String
@@ -177,10 +189,11 @@ struct JournalHeader: Equatable {
     var modified: Date?
 	/// For content that no file holds: a check of all of it, in the place of the time.
 	var contentCheck: UInt64? = nil
+	var isShared = false
 
     func encoded() -> [UInt8] {
         var writer = ByteWriter()
-        writer.bytes = JournalHeader.magic
+        writer.bytes = isShared ? JournalHeader.sharedMagic : JournalHeader.magic
         writer.byte((identity != nil ? 1 : 0) | (modified != nil ? 2 : 0) | (contentCheck != nil ? 4 : 0))
         writer.fixed64(identity?.device ?? 0)
         writer.fixed64(identity?.inode ?? 0)
@@ -207,10 +220,12 @@ struct JournalHeader: Equatable {
         let fixed = magic.count + 1 + 8 * 4 + 4
         guard size >= fixed + 8, let start = try? readBytes(file, 0..<fixed) else {
             let has = min(size, magic.count)
-            let begins = (try? readBytes(file, 0..<has)) == Array(magic[0..<has])
+			let bytes = try? readBytes(file, 0..<has)
+			let begins = bytes == Array(magic[0..<has]) || bytes == Array(sharedMagic[0..<has])
             return begins ? .incomplete : .foreign
         }
-        guard Array(start[0..<magic.count]) == magic else { return .foreign }
+		let isShared = Array(start[0..<magic.count]) == sharedMagic
+        guard isShared || Array(start[0..<magic.count]) == magic else { return .foreign }
         var reader = ByteReader(start)
         reader.position = magic.count
         guard let flags = try? reader.byte(), let device = try? reader.fixed64(), let inode = try? reader.fixed64(),
@@ -228,7 +243,8 @@ struct JournalHeader: Equatable {
             identity: flags & 1 != 0 ? FileIdentity(device: device, inode: inode) : nil,
             baseSize: Int(baseSize),
             modified: flags & 2 != 0 ? Date(timeIntervalSinceReferenceDate: Double(bitPattern: time)) : nil,
-			contentCheck: flags & 4 != 0 ? time : nil)
+			contentCheck: flags & 4 != 0 ? time : nil,
+			isShared: isShared)
         return .header(header, end: fixed + Int(nameLength) + 8, chain: check)
     }
 }

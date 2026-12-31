@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RawEditCore
+@testable import RawEditText
 
 struct SplitMix: RandomNumberGenerator {
     var state: UInt64

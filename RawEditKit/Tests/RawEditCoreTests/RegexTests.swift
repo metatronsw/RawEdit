@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RawEditCore
+@testable import RawEditText
 
 private func all(_ pattern: String, _ text: String, ignoresCase: Bool = false) throws -> [String] {
 	let bytes = Array(text.utf8)

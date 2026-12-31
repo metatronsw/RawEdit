@@ -76,7 +76,7 @@ final class RegexProgram: Sendable {
 		groups = parsed.groups
 		names = parsed.names
 		canBeEmpty = parsed.node.shortest == 0
-		let assertions = builder.instructions.filter { $0.operation == .assertion }.map(\.assertion)
+		let assertions = builder.instructions.filter { $0.operation == .assertion }.map { $0.assertion }
 		hasWordEdges = assertions.contains { $0 == .wordEdge || $0 == .noWordEdge }
 		hasLineAssertions = assertions.contains { $0 != .wordEdge && $0 != .noWordEdge }
 
@@ -85,7 +85,7 @@ final class RegexProgram: Sendable {
 			isBorder[byte] = true
 			isBorder[byte + 1] = true
 		}
-		for edge in builder.byteNodes.lazy.flatMap(\.edges) {
+		for edge in builder.byteNodes.lazy.flatMap({ $0.edges }) {
 			isBorder[Int(edge.low)] = true
 			isBorder[Int(edge.high) + 1] = true
 		}

@@ -40,6 +40,11 @@ struct JournalState {
     var sealed: SealedSave?
 	/// Set for content that the program around the document keeps.
 	var hosted: HostedContent?
+	/// `writer` may hold changes from outside and what is on its way to others: older versions
+	/// of RawEdit cannot read that, and are told so by the header.
+	var isShared = false
+	/// Read back, for the next edit.
+	var readCuts: [[UInt8]] = []
 }
 
 /// A save in place of a document that reads its file, as the journal announces it.
@@ -87,6 +92,7 @@ struct FoundJournal {
     let file: any RandomAccessFile
     var size: Int
     var kind: Kind
+	var isShared = false
     var headerEnd = 0
     var headerChain: UInt64 = 0
     /// How many edits it holds, and where they end (a save's records come after).
@@ -275,7 +281,8 @@ extension Document {
         }
         let header = JournalHeader(
             path: target, identity: (original as? FileSource)?.file.identity() ?? diskCopy?.identity,
-            baseSize: original.count, modified: stamp?.modified, contentCheck: journal.hosted?.check)
+            baseSize: original.count, modified: stamp?.modified, contentCheck: journal.hosted?.check,
+			isShared: outgoing != nil || journal.isShared)
         var failure: Error?
         for candidate in candidates {
             do {
@@ -289,9 +296,11 @@ extension Document {
             journal.problem = failure.map { CodedText(.journalWriteFailed, ["error": .error($0)]) } ?? CodedText(.journalNotWritable)
             return nil
         }
+		journal.isShared = header.isShared
         // Edits made before the journal existed: the whole present state goes in as one edit.
-        if differsFromBase {
+        if differsFromBase || outgoing != nil {
             do {
+			  if differsFromBase {
                 journal.addBase = 0
                 try writeAdd(writer, try add.bytes(in: 0..<add.count))
                 var payload = ByteWriter()
@@ -300,6 +309,8 @@ extension Document {
                 payload.number(original.count)
                 try encode(segments(of: table.pieces, writer), into: &payload)
                 try writer.append(JournalRecord.edit, payload.bytes)
+			  }
+				try writeOutgoing(writer)
                 try writer.flush()
             } catch {
                 journalFailed(error)
@@ -309,12 +320,12 @@ extension Document {
         return writer
     }
 
-    private func journalFailed(_ error: Error) {
+    fileprivate func journalFailed(_ error: Error) {
         journal.problem = CodedText(.journalWriteFailed, ["error": .error(error)])
     }
 
     /// Appends `bytes` as `add` records (several if there are very many).
-    private func writeAdd(_ writer: EditJournal, _ bytes: [UInt8]) throws {
+    fileprivate func writeAdd(_ writer: EditJournal, _ bytes: [UInt8]) throws {
         let most = 64 << 20
         guard bytes.count > most else {
             if !bytes.isEmpty { try writer.append(JournalRecord.add, bytes) }
@@ -330,12 +341,12 @@ extension Document {
         }
     }
 
-    private typealias Segment = (tag: UInt8, offset: Int, length: Int)
+    fileprivate typealias Segment = (tag: UInt8, offset: Int, length: Int)
 
     /// Pieces as the journal names them: a range of the original file, or a range
     /// of the bytes the journal itself holds. Bytes that were added before the
     /// journal was started are put into it now.
-    private func segments(of pieces: [Piece], _ writer: EditJournal) throws -> [Segment] {
+    fileprivate func segments(of pieces: [Piece], _ writer: EditJournal) throws -> [Segment] {
         var result: [Segment] = []
         for piece in pieces where piece.length > 0 {
             guard piece.source == 1 else {
@@ -358,7 +369,7 @@ extension Document {
         return result
     }
 
-    private func encode(_ segments: [Segment], into payload: inout ByteWriter) throws {
+    fileprivate func encode(_ segments: [Segment], into payload: inout ByteWriter) throws {
         payload.number(segments.count)
         for segment in segments {
             payload.byte(segment.tag)
@@ -367,73 +378,9 @@ extension Document {
         }
     }
 
-    private func journaling(_ body: (EditJournal) throws -> Void) {
+    fileprivate func journaling(_ body: (EditJournal) throws -> Void) {
         guard let writer = journalWriter() else { return }
         do { try body(writer) } catch { journalFailed(error) }
-    }
-
-    /// Bytes were appended to the add buffer.
-    func journalAdd(_ bytes: [UInt8]) {
-        journaling { try writeAdd($0, bytes) }
-    }
-
-    /// `removed` bytes at `offset` are about to be replaced by `pieces`.
-    func journalEdit(offset: Int, removed: Int, pieces: [Piece], coalesce: Bool) {
-        journaling { writer in
-            let segments = try segments(of: pieces, writer)
-            var payload = ByteWriter()
-            payload.byte(coalesce ? 1 : 0)
-            payload.number(offset)
-            payload.number(removed)
-            try encode(segments, into: &payload)
-            try writer.append(JournalRecord.edit, payload.bytes)
-        }
-    }
-
-    func journalRanges(_ ranges: [Range<Int>], replacement: Piece?) {
-        journaling { writer in
-            let segments = try segments(of: replacement.map { [$0] } ?? [], writer)
-            var payload = ByteWriter()
-            payload.number(ranges.count)
-            var position = 0
-            for range in ranges {
-                payload.number(range.lowerBound - position)
-                payload.number(range.count)
-                position = range.upperBound
-            }
-            try encode(segments, into: &payload)
-            try writer.append(JournalRecord.ranges, payload.bytes)
-        }
-    }
-
-    /// `group` is about to be reverted (an undo or a redo). The journal gets what
-    /// that does to the content, so reading it back needs no history.
-    func journalRevert(_ type: UInt8, _ group: [EditRecord]) {
-        journaling { writer in
-            var parts: [(offset: Int, removed: Int, segments: [Segment])] = []
-            for edit in group.reversed() {
-                parts.append((edit.offset, edit.insertedLength, try segments(of: edit.removed, writer)))
-            }
-            var payload = ByteWriter()
-            payload.number(parts.count)
-            for part in parts {
-                payload.number(part.offset)
-                payload.number(part.removed)
-                try encode(part.segments, into: &payload)
-            }
-            try writer.append(type, payload.bytes)
-        }
-    }
-
-    func journalGroup(begin: Bool) {
-        journaling { try $0.append(begin ? JournalRecord.groupBegin : JournalRecord.groupEnd) }
-    }
-
-    /// Call at the end of every edit: what was collected goes to the system, and
-    /// from then on survives this program.
-    func journalFlush() {
-        guard let writer = journal.writer, journal.problem == nil, journal.sealed == nil else { return }
-        do { try writer.flush() } catch { journalFailed(error) }
     }
 
     /// Has the disk told to keep what was written so far. Does not wait: call it
@@ -448,6 +395,7 @@ extension Document {
     func journalEpochEnded(keepsAddBuffer: Bool) {
         journal.writer?.remove()
         journal.writer = nil
+		journal.isShared = false
         journal.sealed = nil
         journal.problem = nil
         journal.addBase = keepsAddBuffer ? add.count : 0
@@ -523,6 +471,7 @@ extension Document {
             found.kind = .unusable(CodedText(.journalOfOtherFile, ["path": .plain(header.path)]))
             return found
         }
+		found.isShared = header.isShared
         found.headerEnd = end
         found.headerChain = chain
         found.editsEnd = end
@@ -531,10 +480,11 @@ extension Document {
         var kind = FoundJournal.Kind.edits
         scan: while let (type, payload) = reader.next() {
             switch type {
-            case JournalRecord.edit, JournalRecord.ranges, JournalRecord.undo, JournalRecord.redo:
+            case JournalRecord.edit, JournalRecord.ranges, JournalRecord.undo, JournalRecord.redo, JournalRecord.outside:
                 found.edits += 1
                 fallthrough
-            case JournalRecord.add, JournalRecord.groupBegin, JournalRecord.groupEnd:
+            case JournalRecord.add, JournalRecord.groupBegin, JournalRecord.groupEnd,
+				JournalRecord.cuts, JournalRecord.outgoing, JournalRecord.taken, JournalRecord.acknowledged:
                 found.editsEnd = reader.position
                 found.editsChain = reader.chain
             case JournalRecord.saveFile:
@@ -607,6 +557,7 @@ extension Document {
             throw RawEditError.journal(CodedText(.journalAlreadyEdited))
         }
         let base = add.count
+		journal.isShared = found.isShared
         var reader = JournalReader(file: found.file, size: found.editsEnd, position: found.headerEnd, chain: found.headerChain)
         let result = replay(&reader, addBase: base)
         let writer = EditJournal(continuing: found.file, path: found.path, position: result.end, chain: result.chain)
@@ -625,6 +576,7 @@ extension Document {
             // A crash inside a group of edits: the group ends where the journal does.
             while groupDepth > 0 { endGroup() }
             journal.replaying = false
+			journal.readCuts = []
         }
         var edits = 0
         var end = reader.position
@@ -664,6 +616,16 @@ extension Document {
         return result
     }
 
+	/// The `index`-th replacement of a record.
+	private func editAsRead(_ range: Range<Int>, _ new: [Piece], _ index: Int) throws -> EditRecord {
+		var cuts: Cuts?
+		if index < journal.readCuts.count, !journal.readCuts[index].isEmpty {
+			cuts = Cuts(bytes: journal.readCuts[index], old: range.count, new: new.reduce(0) { $0 + $1.length })
+			if cuts == nil { throw JournalError.damaged }
+		}
+		return editAsRead(range, new, cuts: cuts, isExact: journal.isShared)
+	}
+
     /// Does what one record says. Returns true if it was an edit.
     private func perform(_ type: UInt8, _ payload: [UInt8], addBase: Int) throws -> Bool {
         var reader = ByteReader(payload)
@@ -678,7 +640,8 @@ extension Document {
             let new = try pieces(&reader, addBase: addBase)
             guard reader.isAtEnd, offset <= count, removed <= count - offset else { throw JournalError.damaged }
             if removed == 0, new.isEmpty { return false }
-            record(apply(offset..<offset + removed, new), coalesce: flags & 1 != 0)
+            record(try editAsRead(offset..<offset + removed, new, 0), coalesce: flags & 1 != 0)
+			journal.readCuts = []
             return true
         case JournalRecord.ranges:
             let howMany = try reader.number()
@@ -709,16 +672,24 @@ extension Document {
                 parts.append((offset..<offset + removed, new))
             }
             guard reader.isAtEnd, groupDepth == 0, !parts.isEmpty else { throw JournalError.damaged }
-            let inverse = parts.map { apply($0.range, $0.new) }
+			// Where text came in from outside since, the step has to be worked out again as it was
+			// then: what it leaves behind for the steps below it is not in the journal.
+			let top = type == JournalRecord.undo ? undoStack.last : redoStack.last
+			if let top, top.hasOutside, (type == JournalRecord.undo ? undo() : redo()) != nil {
+				journal.readCuts = []
+				return true
+			}
+            let inverse = try parts.enumerated().map { try editAsRead($1.range, $1.new, $0) }
+			journal.readCuts = []
             // The history is kept in step where it is known. Where it is not (edits
             // from before a save, which the journal does not hold), the content is
             // still right, and what was undone can be redone.
             if type == JournalRecord.undo {
                 if undoStack.isEmpty { savedDepth = savedDepth.map { $0 + 1 } } else { undoStack.removeLast() }
-                redoStack.append(inverse)
+                redoStack.append(UndoStep(edits: inverse))
             } else {
                 if !redoStack.isEmpty { redoStack.removeLast() }
-                undoStack.append(inverse)
+                undoStack.append(UndoStep(edits: inverse))
             }
             return true
         case JournalRecord.groupBegin:
@@ -728,10 +699,115 @@ extension Document {
             guard groupDepth > 0 else { throw JournalError.damaged }
             endGroup()
             return false
+		case JournalRecord.outside:
+			let howMany = try reader.number()
+			var places: [(base: Int, removed: Int, inserted: Int)] = []
+			for _ in 0..<howMany { places.append((try reader.number(), try reader.number(), try reader.number())) }
+			let put = try pieces(&reader, addBase: addBase)
+			let length = count - (outgoing?.growth ?? 0)
+			var bytes = try put.first.map { try add.bytes(in: $0.sourceRange) } ?? []
+			guard reader.isAtEnd, groupDepth == 0, howMany > 0, put.count <= 1, put.first?.source != 0,
+				places.reduce(0, { $0 + $1.inserted }) == bytes.count
+			else { throw JournalError.damaged }
+			var change = Delta<InsertedBytes>.Builder()
+			var position = 0
+			for place in places {
+				guard place.base >= position, place.base <= length, place.removed <= length - place.base else { throw JournalError.damaged }
+				change.retain(place.base - position)
+				change.insert(InsertedBytes(Array(bytes.prefix(place.inserted))))
+				bytes.removeFirst(place.inserted)
+				change.remove(place.removed)
+				position = place.base + place.removed
+			}
+			applyOutside(change.finish(), put.first)
+			return true
+		case JournalRecord.cuts:
+			while !reader.isAtEnd {
+				let length = try reader.number()
+				guard length <= payload.count - reader.position else { throw JournalError.damaged }
+				journal.readCuts.append(Array(payload[reader.position..<reader.position + length]))
+				reader.position += length
+			}
+			return false
+		case JournalRecord.outgoing:
+			outgoing = try readOutgoing(&reader)
+			guard reader.isAtEnd else { throw JournalError.damaged }
+			return false
+		case JournalRecord.taken:
+			guard takeChanges() != nil else { throw JournalError.damaged }
+			return false
+		case JournalRecord.acknowledged:
+			let howMany = try reader.number()
+			guard let sent = outgoing?.sent, howMany > 0, howMany <= sent.count else { throw JournalError.damaged }
+			acknowledge(upTo: sent[howMany - 1].number)
+			return false
         default:
             throw JournalError.damaged
         }
     }
+
+	// MARK: What is on its way to others
+
+	/// The state of `takeChanges` and `acknowledge`, as it is at the start of a journal.
+	fileprivate func writeOutgoing(_ writer: EditJournal) throws {
+		guard journal.isShared else { return }
+		var payload = ByteWriter()
+		payload.byte(outgoing == nil ? 0 : 1)
+		func put(_ delta: Delta<InsertedBytes>) {
+			payload.number(delta.hunks.count)
+			for hunk in delta.hunks {
+				payload.number(hunk.base)
+				payload.number(hunk.removed)
+				payload.number(hunk.inserted.count)
+				payload.bytes.append(contentsOf: hunk.inserted.bytes)
+			}
+		}
+		if let outgoing {
+			payload.number(outgoing.lastNumber)
+			payload.number(outgoing.sent.count)
+			for batch in outgoing.sent {
+				payload.number(batch.number)
+				put(batch.delta)
+			}
+			put(outgoing.pending)
+		}
+		try writer.append(JournalRecord.outgoing, payload.bytes)
+	}
+
+	private func readOutgoing(_ reader: inout ByteReader) throws -> Outgoing? {
+		guard try reader.byte() != 0 else { return nil }
+		func delta(_ reader: inout ByteReader) throws -> Delta<InsertedBytes> {
+			var result = Delta<InsertedBytes>.Builder()
+			var position = 0
+			for _ in 0..<(try reader.number()) {
+				let base = try reader.number(), removed = try reader.number(), inserted = try reader.number()
+				guard base >= position, inserted <= reader.bytes.count - reader.position else { throw JournalError.damaged }
+				result.retain(base - position)
+				result.insert(InsertedBytes(Array(reader.bytes[reader.position..<reader.position + inserted])))
+				reader.position += inserted
+				result.remove(removed)
+				position = base + removed
+			}
+			return result.finish()
+		}
+		var result = Outgoing()
+		result.lastNumber = try reader.number()
+		for _ in 0..<(try reader.number()) { result.sent.append((try reader.number(), try delta(&reader))) }
+		result.pending = try delta(&reader)
+		return result
+	}
+
+	/// The journal was started as one that has nothing from outside: starts it again, with the
+	/// present state as one edit.
+	private func shareJournal() {
+		guard !journal.isShared, journal.writer != nil, journal.sealed == nil else { return }
+		journal.isShared = true
+		journal.writer?.remove()
+		journal.writer = nil
+		// What was added so far is not in the new one (unless the present state needs it).
+		journal.addBase = add.count
+		_ = journalWriter()
+	}
 
     // MARK: Protecting a save in place
 
@@ -886,4 +962,127 @@ extension Document {
         journal.found = nil
         try reloadFromDisk()
     }
+}
+
+// Every edit of the text comes by here, before it is made.
+extension Document: EditRecorder {
+	package func willEdit() -> Bool { journalWriter() != nil }
+
+	/// Bytes were appended to the add buffer.
+	package func didAdd(_ bytes: [UInt8]) {
+		journaling { try writeAdd($0, bytes) }
+	}
+
+	private func write(_ cuts: [Cuts?], _ writer: EditJournal) throws {
+		guard journal.isShared, cuts.contains(where: { $0 != nil }) else { return }
+		var payload = ByteWriter()
+		for cuts in cuts {
+			let bytes = cuts?.bytes ?? []
+			payload.number(bytes.count)
+			payload.bytes.append(contentsOf: bytes)
+		}
+		try writer.append(JournalRecord.cuts, payload.bytes)
+	}
+
+	package func willReplace(_ range: Range<Int>, with pieces: [Piece], coalesce: Bool, cuts: Cuts?) {
+		journaling { writer in
+			try write([cuts], writer)
+			let segments = try segments(of: pieces, writer)
+			var payload = ByteWriter()
+			payload.byte(coalesce ? 1 : 0)
+			payload.number(range.lowerBound)
+			payload.number(range.count)
+			try encode(segments, into: &payload)
+			try writer.append(JournalRecord.edit, payload.bytes)
+		}
+	}
+
+	package func willReplace(_ ranges: [Range<Int>], with replacement: Piece?) {
+		journaling { writer in
+			let segments = try segments(of: replacement.map { [$0] } ?? [], writer)
+			var payload = ByteWriter()
+			payload.number(ranges.count)
+			var position = 0
+			for range in ranges {
+				payload.number(range.lowerBound - position)
+				payload.number(range.count)
+				position = range.upperBound
+			}
+			try encode(segments, into: &payload)
+			try writer.append(JournalRecord.ranges, payload.bytes)
+		}
+	}
+
+	/// The journal gets what an undo or a redo does to the content, so reading it back needs
+	/// no history.
+	package func willRevert(_ edits: [EditRecord], isUndo: Bool) {
+		journaling { writer in
+			try write(edits.reversed().map { $0.cuts?.swapped }, writer)
+			var parts: [(offset: Int, removed: Int, segments: [Segment])] = []
+			for edit in edits.reversed() {
+				parts.append((edit.offset, edit.insertedLength, try segments(of: edit.removed, writer)))
+			}
+			var payload = ByteWriter()
+			payload.number(parts.count)
+			for part in parts {
+				payload.number(part.offset)
+				payload.number(part.removed)
+				try encode(part.segments, into: &payload)
+			}
+			try writer.append(isUndo ? JournalRecord.undo : JournalRecord.redo, payload.bytes)
+		}
+	}
+
+	package func group(begins: Bool) {
+		journaling { try $0.append(begins ? JournalRecord.groupBegin : JournalRecord.groupEnd) }
+	}
+
+	package func willApplyOutside(_ change: Delta<InsertedLength>, _ piece: Piece?) {
+		shareJournal()
+		journaling { writer in
+			let segments = try segments(of: piece.map { [$0] } ?? [], writer)
+			var payload = ByteWriter()
+			payload.number(change.hunks.count)
+			for hunk in change.hunks {
+				payload.number(hunk.base)
+				payload.number(hunk.removed)
+				payload.number(hunk.inserted.count)
+			}
+			try encode(segments, into: &payload)
+			try writer.append(JournalRecord.outside, payload.bytes)
+		}
+	}
+
+	package func outgoingChanged() {
+		// A journal that starts later begins with the state as it is then.
+		guard journal.writer != nil, !journal.replaying else { return }
+		if !journal.isShared { return shareJournal() }
+		journaling { try writeOutgoing($0) }
+		journalFlush()
+	}
+
+	package func didTakeChanges() {
+		guard journal.writer != nil, !journal.replaying else { return }
+		journaling { try $0.append(JournalRecord.taken) }
+		journalFlush()
+	}
+
+	package func didAcknowledge(_ count: Int) {
+		guard journal.writer != nil, !journal.replaying else { return }
+		journaling { writer in
+			var payload = ByteWriter()
+			payload.number(count)
+			try writer.append(JournalRecord.acknowledged, payload.bytes)
+		}
+		journalFlush()
+	}
+
+	package func didEdit() { journalFlush() }
+
+	/// At the end of every edit what was collected goes to the system, and from then on
+	/// survives this program.
+	func journalFlush() {
+		guard let writer = journal.writer, journal.problem == nil, journal.sealed == nil else { return }
+		do { try writer.flush() } catch { journalFailed(error) }
+	}
 }

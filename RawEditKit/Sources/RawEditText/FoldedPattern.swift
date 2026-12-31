@@ -42,7 +42,7 @@ public struct FoldedPattern: Sendable, Equatable {
 	}
 }
 
-extension DocumentSnapshot {
+extension TextSnapshot {
 	/// As `forEachMatch` for a plain pattern.
 	func forEachMatch(
 		of pattern: FoldedPattern, in range: Range<Int>, blockSize: Int,

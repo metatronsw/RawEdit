@@ -1,16 +1,23 @@
 /// A run of bytes taken from one source.
-struct Piece: Sendable {
+package struct Piece: Sendable {
     /// Index into the document's source list (0 = original file, 1 = typed/pasted bytes).
-    var source: Int
-    var offset: Int
-    var length: Int
+    package var source: Int
+    package var offset: Int
+    package var length: Int
     /// Cached number of line feeds in this piece, or -1 when not known yet.
-    var newlines: Int = -1
+    package var newlines: Int = -1
 
-    var sourceRange: Range<Int> { offset..<offset + length }
+	package init(source: Int, offset: Int, length: Int, newlines: Int = -1) {
+		self.source = source
+		self.offset = offset
+		self.length = length
+		self.newlines = newlines
+	}
 
-    func prefix(_ n: Int) -> Piece { Piece(source: source, offset: offset, length: n) }
-    func suffix(from n: Int) -> Piece { Piece(source: source, offset: offset + n, length: length - n) }
+    package var sourceRange: Range<Int> { offset..<offset + length }
+
+    package func prefix(_ n: Int) -> Piece { Piece(source: source, offset: offset, length: n) }
+    package func suffix(from n: Int) -> Piece { Piece(source: source, offset: offset + n, length: length - n) }
 }
 
 /// The document as an ordered list of pieces. Editing only rearranges this
@@ -18,21 +25,21 @@ struct Piece: Sendable {
 ///
 /// Cost of an edit is proportional to the number of pieces (i.e. to how many
 /// edits were made), never to the size of the file.
-struct PieceTable: Sendable {
-    private(set) var pieces: [Piece] = []
+package struct PieceTable: Sendable {
+    package private(set) var pieces: [Piece] = []
     /// starts[i] is the document offset of pieces[i]; the last element is the total length.
-    private(set) var starts: [Int] = [0]
+    package private(set) var starts: [Int] = [0]
 
-    init() {}
+    package init() {}
 
-    init(_ pieces: [Piece]) {
+    package init(_ pieces: [Piece]) {
         _ = splice(0..<0, with: pieces)
     }
 
-    var count: Int { starts[starts.count - 1] }
+    package var count: Int { starts[starts.count - 1] }
 
     /// Index of the piece holding the byte at `offset` (requires `offset < count`).
-    func pieceIndex(containing offset: Int) -> Int {
+    package func pieceIndex(containing offset: Int) -> Int {
         var low = 0
         var high = pieces.count - 1
         while low < high {
@@ -43,7 +50,7 @@ struct PieceTable: Sendable {
     }
 
     /// The pieces covering `range`, clipped to it.
-    func slices(in range: Range<Int>) -> [Piece] {
+    package func slices(in range: Range<Int>) -> [Piece] {
         guard !range.isEmpty else { return [] }
         var result: [Piece] = []
         var index = pieceIndex(containing: range.lowerBound)
@@ -61,14 +68,14 @@ struct PieceTable: Sendable {
         return result
     }
 
-    mutating func setNewlines(_ n: Int, at index: Int) {
+    package mutating func setNewlines(_ n: Int, at index: Int) {
         pieces[index].newlines = n
     }
 
     /// Replaces `range` with `new` and returns what was there before.
     /// This is the single editing primitive: insert, delete, overwrite, undo and redo all go through it.
     @discardableResult
-    mutating func splice(_ range: Range<Int>, with new: [Piece]) -> [Piece] {
+    package mutating func splice(_ range: Range<Int>, with new: [Piece]) -> [Piece] {
         precondition(range.lowerBound >= 0 && range.upperBound <= count, "range out of bounds")
         let removed = slices(in: range)
 

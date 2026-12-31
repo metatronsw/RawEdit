@@ -6,6 +6,7 @@
 	"error.changedOnDisk": "the file was changed by another program: {path}",
 	"error.locked": "the file is locked by another program (or locking is not supported here): {path}",
 	"error.notProtected": "this save is not protected against being interrupted: {reason}",
+	"error.changeDoesNotFit": "A change from outside does not fit the text",
 	"regex.openGroup": "the ( at character {position} is not closed",
 	"regex.strayClose": "the ) at character {position} closes nothing",
 	"regex.openClass": "the [ at character {position} is not closed",

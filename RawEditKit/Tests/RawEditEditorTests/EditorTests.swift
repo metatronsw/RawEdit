@@ -39,7 +39,9 @@ func screen(_ editor: Editor) throws -> [String] {
 func checkRender(_ editor: Editor, _ note: String) throws {
     let frame = try editor.render()
     guard editor.mode == .text else { return }
-    let all = try TextLayout.rows(editor.document.snapshot(), editor.params, from: 0, startsLine: true, maxRows: .max)
+	var params = editor.params
+	params.longLineLimit = .max
+    let all = try TextLayout.rows(editor.document.snapshot(), params, from: 0, startsLine: true, maxRows: .max)
     // Rows are contiguous and cover the document.
     var position = 0
     for row in all {
@@ -1037,4 +1039,79 @@ final class UnindexedFile {
     try checkRender(wide, "without line numbers")
     wide.showLineNumbers = true
     try checkRender(wide, "with line numbers again")
+}
+
+// MARK: Changes from outside
+
+@Test func outsideChangesLeaveTheCursorWithItsText() throws {
+	func change(_ offset: Int, _ removed: Int, _ inserted: String) -> TextChange {
+		TextChange(offset: offset, removed: removed, inserted: Array(inserted.utf8))
+	}
+	let editor = makeEditor("one two three")
+	try editor.select(4..<7)
+	try editor.apply([change(7, 0, "!"), change(4, 0, "x"), change(0, 1, "ON")])
+	#expect(editor.selection == 6..<9)
+	#expect(try String(decoding: editor.document.bytes(in: 0..<editor.document.count), as: UTF8.self) == "ONne xtwo! three")
+	// The place was deleted: there.
+	try editor.apply([change(5, 5, "")])
+	#expect(editor.selection == nil)
+	#expect(editor.cursor == 5)
+	// Typing goes on as a step of its own.
+	try editor.insert(text: "a")
+	try editor.apply([change(0, 0, "-")])
+	try editor.insert(text: "b")
+	#expect(editor.cursor == 8)
+	_ = try editor.undo()
+	#expect(try String(decoding: editor.document.bytes(in: 0..<editor.document.count), as: UTF8.self) == "-ONne a three")
+}
+
+@Test func outsideChangesKeepTheViewAndTheCachesRight() throws {
+	for wrap in [WrapMode.word, .character, .none] {
+		for seed in 0..<12 as Range<UInt64> {
+			var rng = SplitMix(seed + 900)
+			let editor = makeEditor(randomText(600, &rng), columns: 30, rows: 8)
+			editor.wrap = wrap
+			editor.longLineLimit = 40
+			editor.checkpointSpacing = 16
+			editor.language = seed % 3 == 0 ? .conf : nil
+			for step in 0..<60 {
+				let count = editor.document.count
+				let bytes = try editor.document.bytes(in: 0..<count)
+				func whole(_ offset: Int) -> Int {
+					var offset = offset
+					while offset < count, bytes[offset] & 0xC0 == 0x80 { offset += 1 }
+					return offset
+				}
+				switch Int.random(in: 0..<6, using: &rng) {
+				case 0: try editor.move([.down, .right, .pageDown, .up, .left].randomElement(using: &rng)!, extend: Bool.random(using: &rng))
+				case 1: try editor.insert(text: randomText(2, &rng))
+				case 2: _ = try editor.undo()
+				default:
+					var changes: [TextChange] = []
+					var end = count
+					for _ in 0..<Int.random(in: 1...3, using: &rng) {
+						let from = whole(Int.random(in: 0...end, using: &rng))
+						let to = whole(min(from + Int.random(in: 0...6, using: &rng), end))
+						guard from <= end, to <= end else { break }
+						changes.append(TextChange(offset: from, removed: to - from, inserted: Array(randomText(3, &rng).utf8)))
+						end = from
+					}
+					// The character at the cursor and the row at the top are the same ones afterwards.
+					let cursor = editor.cursor, top = editor.topOffset
+					func touches(_ offset: Int) -> Bool { changes.contains { $0.offset <= offset && offset <= $0.offset + $0.removed } }
+					func shift(_ offset: Int) -> Int {
+						changes.reduce(0) { $0 + ($1.offset < offset ? $1.inserted.count - $1.removed : 0) }
+					}
+					try editor.apply(changes)
+					if !touches(cursor) { #expect(editor.cursor == cursor + shift(cursor)) }
+					if !touches(top) {
+						let row = editor.topOffset
+						#expect(row <= top + shift(top))
+						#expect(top + shift(top) - row <= (wrap == .none ? 4000 : 120))
+					}
+				}
+				try checkRender(editor, "wrap \(wrap) seed \(seed) step \(step)")
+			}
+		}
+	}
 }

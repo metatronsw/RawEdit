@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RawEditCore
+@testable import RawEditText
 
 /// Files up to 100 bytes go into memory.
 let smallLimit = Document.Options(memoryLimit: 100)

@@ -6,7 +6,7 @@ public enum SearchPattern: Sendable, Equatable {
 	case regex(RegexPattern)
 }
 
-extension DocumentSnapshot {
+extension TextSnapshot {
 	/// The first match that begins in `starts` (which may go up to `count + 1`: a regular
 	/// expression can match nothing, at the very end). An empty match at `skipped` does
 	/// not count.

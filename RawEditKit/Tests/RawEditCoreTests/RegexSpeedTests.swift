@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RawEditCore
+@testable import RawEditText
 
 /// Prints how fast searches go over a file: RAWEDIT_REGEX_BENCH=file swift test -c release …
 @Test(.enabled(if: ProcessInfo.processInfo.environment["RAWEDIT_REGEX_BENCH"] != nil))

@@ -1,6 +1,6 @@
 # PLAN-NATIVE: közös szövegmag, Apple-felület és saját Markdown-nézet
 
-2026-12-31. **Az irány elfogadva (9. fejezet), az 1. lépés (`100ff6f`) és a 2. (a két próba) kész; a többi
+2026-12-31. **Az irány elfogadva (9. fejezet), az 1. (`100ff6f`), a 2. (a két próba) és a 3. lépés (szövegmag) kész; a többi
 még nem indulhat, a kódoláshoz külön engedély kell.** Átdolgozva ugyanaznap a ThinkNodes közös
 szerkesztője miatt (12. fejezet): új a sorrend, és a szövegmag WASM-ra is készül. Kinek szól: a
 RawEdit következő munkameneteinek és a ThinkNodesnak (nekik főleg az 1., a 7–9. és a 12. fejezet).
@@ -243,7 +243,7 @@ Mindegyik önmagában kész állapotot ad; a terminál és a Mac app közben vé
 |---|---|---|---|
 | 1 | Félkövér, dőlt, aláhúzott: mag, terminál, Mac. **Kész** | S–M | – |
 | 2 | **Két próba, éles kód nélkül.** P1: a rács rajza idegen felületen, nagyítva, eltolva, képpontra azonos-e nyugalomban és szerkesztve. P3: a szövegmag WASM-ban, 1 MB-os szöveggel. **Kész, mindkettő járható** (12.6) | S–M | – |
-| 3 | **Szövegmag** leválasztása (12.2), a módosítások kiadása, bevezetése és összehangolása (12.3), a rács szabályai és a közös szélességtábla (12.1) | L | 2 |
+| 3 | **Szövegmag** leválasztása (12.2), a módosítások kiadása, bevezetése és összehangolása (12.3), a rács szabályai és a közös szélességtábla (12.1). **Kész** (12.9) | L | 2 |
 | 4 | `EditorController`, dobozba ágyazás, pontos cellaszélesség, parancslista (12.1) | L | 3, P1 |
 | 5 | Blokkindex; Markdown-színezés bármekkora fájlban | L | 3 |
 | 6 | Saját Markdown-elemző, HTML-kimenettel, összevetve a cmarkkal | L | 5 |
@@ -429,7 +429,7 @@ nem másolat készül. Benne: darabtábla, módosítás, visszavonás, sorindex,
 - **Zár**: a sorindex háttérszálon töltődik; WASM-ban nincs szál, ott a zár üres és az index azonnal kész.
 - **Üzenetek**: a mag csak kódot ad, a szöveg a `Texts.swift`-ben marad.
 
-**A nyilvános felület vázlata** (a nevek ideiglenesek, a P3 után véglegesítjük):
+**A nyilvános felület eredeti vázlata** (ami végül elkészült, az a 12.9-ben áll):
 
 ```swift
 public final class TextBuffer {                  // szöveg, módosítás, visszavonás
@@ -602,3 +602,39 @@ együtt fordulnak Embedded Swiftre; `libswiftUnicodeDataTables` is kell hozzá. 
 ### 12.8 Nyitott kérdések
 
 - 1 MB fölötti fájl a böngészőben, darabokban: külön terv, később.
+
+### 12.9 A 3. lépés eredménye (2026-12-31)
+
+**Csomag**: új `RawEditText` cél (csak szabványkönyvtár; a sorindex zárja kivétel, WASM-ban üres). A
+`RawEditCore` erre épül és továbbadja, a `RawEditEditor` már nem függ a `RawEditCore`-tól.
+
+**Végleges felület** (az eltérések a 12.2 vázlatától):
+- `TextBuffer`, ennek alosztálya a `Document`. `takeChanges() -> ChangeBatch?` (`nil`, ha nem történt
+  semmi); a `ChangeBatch` **sorszámot** kap (`number`, 1-től hézag nélkül), nem `from`/`to` változatot.
+  `acknowledge(upTo:)`, `unacknowledged` (újraküldéshez, a szerver mostani szövegéhez átszámolva).
+- `apply(_:)`: egy hívás = a szerver által egyben elfogadott egység, a szerver szövegére vonatkozó
+  helyekkel. Visszaadja, mi történt a helyi szövegen. `Editor.apply` és `Session.apply` a kurzort, a
+  kijelölést, a találatot és a nézetet is viszi.
+- `TextChange.moved(_:over:othersFirst:)` és `TextChange.apply(_:to:)`: ugyanaz az átszámolás a
+  szervernek.
+- `Editor.gridRules` (`.plain` a miénk, `.browser` a ThinkNodesé), `GridRules.rowStarts(…)` a
+  sorkezdetekhez szerkesztő nélkül, `gridWidth(of:)` a táblából (Unicode 18.0.0).
+- A visszavonási sor nem kapott külön bejegyzést: a kívülről jött módosítás hossza a legfelső lépéshez
+  gyűlik, és visszavonáskor számolódik át.
+
+**Napló**: új rekordok (12–16) csak akkor, ha kívülről jött módosítás vagy gyűjtés van; az ilyen
+napló fejléce `RawEdJ02`, ezért egy régebbi RawEdit azt mondja rá, hogy nem használható, és nem hagy
+ki belőle csendben. A sima naplók formátuma nem változott.
+
+**Próbák [E]**: 150 véletlen eset három klienssel és egy szerverrel, késő és egymást keresztező
+módosításokkal, a felében összeomlással és naplóból visszaállítva: mindenhol ugyanaz a szöveg. 400
+eset a visszavonásra, betűnként követve. A ThinkNodes 46 rácsmintája egyezik, 4000 véletlen szöveg is
+a szabályok külön leírt változatával. `RawEditKit/Tests/Wasm/check.sh`: hat beállítás, 3000 lépés,
+natívan és WebAssemblyben azonos; a modul 855 KB, tömörítve 302 KB.
+
+**Sebesség [E]** (i5-7600, macOS 13.7, kiadási build, 1 MB, előtte → utána, medián): gépelés
+0,44 → 0,19 ms; hosszú, tördeletlen sorok között 4,1 → 0,7 ms. Oka: a módosítás alatti kész sorok csak
+eltolódnak, a sor vége pedig a sorindexből jön. A lapozás 2–10%-kal lassabb lett (kb. 0,02–0,04 ms).
+
+**Nincs kipróbálva**: Linux, böngésző ezzel a változattal (csak Node), iOS-en futás (lefordul), a
+ThinkNodes valódi szinkronja.

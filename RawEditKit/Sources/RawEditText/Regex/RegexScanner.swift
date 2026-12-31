@@ -8,7 +8,7 @@
 /// text, so there is no pattern that takes forever.
 final class RegexScanner {
 	private let program: RegexProgram
-	private let snapshot: DocumentSnapshot
+	private let snapshot: TextSnapshot
 	private let count: Int
 
 	// The part of the text that is held in memory.
@@ -43,7 +43,7 @@ final class RegexScanner {
 	private var step = 0
 	private var stack: [Int] = []
 
-	init(_ pattern: RegexPattern, _ snapshot: DocumentSnapshot, blockSize: Int = 1 << 18, stateLimit: Int = 1 << 12) {
+	init(_ pattern: RegexPattern, _ snapshot: TextSnapshot, blockSize: Int = 1 << 18, stateLimit: Int = 1 << 12) {
 		program = pattern.program
 		self.snapshot = snapshot
 		count = snapshot.count
@@ -138,7 +138,8 @@ final class RegexScanner {
 		while start > max(position - 3, 0), let byte = try byte(start), byte & 0xC0 == 0x80 { start -= 1 }
 		guard let first = try byte(start), first >= 0xC2 else { return false }
 		let length = first >= 0xF0 ? 4 : first >= 0xE0 ? 3 : 2
-		return try start + length > position && scalar(at: start, length: length) != nil
+		guard start + length > position else { return false }
+		return try scalar(at: start, length: length) != nil
 	}
 
 	private func word(at start: Int, length: Int) throws -> Bool {
@@ -656,7 +657,7 @@ final class RegexScanner {
 	}
 }
 
-extension DocumentSnapshot {
+extension TextSnapshot {
 	/// The first match that begins in `starts`; an empty one at `skipped` does not count.
 	func firstMatch(
 		of pattern: RegexPattern, startingIn starts: Range<Int>, skippingEmptyAt skipped: Int? = nil,

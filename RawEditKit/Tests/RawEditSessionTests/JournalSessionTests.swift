@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RawEditCore
+@testable import RawEditText
 import RawEditEditor
 @testable import RawEditSession
 

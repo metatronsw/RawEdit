@@ -11,10 +11,11 @@ let languageVersions: [SwiftVersion] = [.v5]
 
 #if compiler(>=6.0)
 let tests: [Target] = [
-    .testTarget(name: "RawEditCoreTests", dependencies: ["RawEditCore"]),
+    .testTarget(name: "RawEditTextTests", dependencies: ["RawEditText", "RawEditCore"]),
+    .testTarget(name: "RawEditCoreTests", dependencies: ["RawEditText", "RawEditCore"]),
     // The fixtures are read from the source folder, not bundled.
     .testTarget(name: "RawEditHighlightTests", dependencies: ["RawEditHighlight"], exclude: ["Fixtures"]),
-    .testTarget(name: "RawEditEditorTests", dependencies: ["RawEditCore", "RawEditHighlight", "RawEditEditor"]),
+    .testTarget(name: "RawEditEditorTests", dependencies: ["RawEditCore", "RawEditHighlight", "RawEditEditor"], exclude: ["Fixtures"]),
     .testTarget(name: "RawEditSessionTests", dependencies: ["RawEditCore", "RawEditEditor", "RawEditSession"]),
 ]
 #else
@@ -30,20 +31,25 @@ let package = Package(
     products: [
         // All of it.
         .library(
-            name: "RawEditKit", targets: ["RawEditCore", "RawEditHighlight", "RawEditEditor", "RawEditSession"]),
+            name: "RawEditKit",
+            targets: ["RawEditText", "RawEditCore", "RawEditHighlight", "RawEditEditor", "RawEditSession"]),
         // Or only the layer that is needed (each brings the ones below it).
+        .library(name: "RawEditText", targets: ["RawEditText"]),
         .library(name: "RawEditCore", targets: ["RawEditCore"]),
         .library(name: "RawEditHighlight", targets: ["RawEditHighlight"]),
         .library(name: "RawEditEditor", targets: ["RawEditEditor"]),
         .library(name: "RawEditSession", targets: ["RawEditSession"]),
     ],
     targets: [
-        // Editing engine: documents of any size, undo, saving, the edit journal.
-        .target(name: "RawEditCore"),
+        // The text itself: pieces, undo, line numbers, search, changes that go out and come in.
+        // Standard library only (but for a lock), so that it also runs in a browser.
+        .target(name: "RawEditText"),
+        // Documents of any size on top of it: files, saving, the edit journal.
+        .target(name: "RawEditCore", dependencies: ["RawEditText"]),
         // Syntax colouring: scanners that turn bytes into coloured ranges. Standard library only.
         .target(name: "RawEditHighlight"),
         // Editor state (cursor, selection, wrapping, hex view) that renders to a cell grid.
-        .target(name: "RawEditEditor", dependencies: ["RawEditCore", "RawEditHighlight"]),
+        .target(name: "RawEditEditor", dependencies: ["RawEditText", "RawEditHighlight"]),
         // Control of one open document: commands, questions to the user, background
         // work, saving. Every front end is built on it.
         .target(name: "RawEditSession", dependencies: ["RawEditCore", "RawEditEditor"]),

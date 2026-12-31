@@ -1,5 +1,7 @@
-import RawEditCore
+#if canImport(RawEditText)
+import RawEditText
 import RawEditHighlight
+#endif
 
 extension TokenClass {
     init(_ kind: CodeTokenKind) {
@@ -228,7 +230,7 @@ struct Colouring {
 
     /// A new segment for `range`, which it reaches after up to `lead` bytes of run-up.
     static func fresh(
-        _ snapshot: DocumentSnapshot, _ language: CodeLanguageKind, covering range: Range<Int>, lead: Int, slack: Int
+        _ snapshot: TextSnapshot, _ language: CodeLanguageKind, covering range: Range<Int>, lead: Int, slack: Int
     ) throws -> Segment {
         let count = snapshot.count
         let to = min(range.upperBound + slack, count)
@@ -315,7 +317,7 @@ struct Colouring {
     /// part cannot be coloured (a language that only works from the start of a file,
     /// in a file too big for that).
     mutating func run(
-        covering wanted: Range<Int>, _ snapshot: DocumentSnapshot, _ language: CodeLanguageKind
+        covering wanted: Range<Int>, _ snapshot: TextSnapshot, _ language: CodeLanguageKind
     ) throws -> Run? {
         let count = snapshot.count
         let range = wanted.clamped(to: 0..<count)
@@ -434,7 +436,7 @@ struct Colouring {
 
     /// Runs on any thread: colours rows that were laid out after and before the buffer.
     static func prefetch(
-        _ plan: Plan, _ snapshot: DocumentSnapshot, forward: Range<Int>?, backward: Range<Int>?
+        _ plan: Plan, _ snapshot: TextSnapshot, forward: Range<Int>?, backward: Range<Int>?
     ) throws -> Prefetched {
         var result = Prefetched()
         let count = snapshot.count

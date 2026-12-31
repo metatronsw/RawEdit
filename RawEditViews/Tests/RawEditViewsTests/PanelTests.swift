@@ -268,6 +268,26 @@ struct PanelTests {
 		}
 	}
 
+	@Test func emojiFormsHaveTheirColours() throws {
+		func redPixels(_ text: String) -> Int {
+			let (panel, _) = makePanel(text)
+			defer { panel.stop() }
+			panel.appearance = NSAppearance(named: .aqua)
+			let image = picture(panel.gridView)
+			var count = 0
+			for y in 0..<Int(panel.renderer.cellSize.height * 2) {
+				for x in 0..<image.pixelsWide {
+					guard let c = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+					if c.redComponent > 0.7, c.greenComponent < 0.4, c.blueComponent < 0.4 { count += 1 }
+				}
+			}
+			return count
+		}
+		// The same character with and without U+FE0F after it.
+		#expect(redPixels("a\u{2764}\u{FE0F}b\n") > 20)
+		#expect(redPixels("a\u{2764}b\n") == 0)
+	}
+
 	@Test func theTerminalsMatchAndSelectionAreDrawn() throws {
 		let (panel, _) = makePanel("alpha beta\n")
 		defer { panel.stop() }

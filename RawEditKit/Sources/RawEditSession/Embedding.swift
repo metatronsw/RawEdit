@@ -33,6 +33,40 @@ extension Session {
 		return true
 	}
 
+	// MARK: Changes that go out and come in
+
+	// For a program that keeps the same content in several places. After `contentChanged` it
+	// fetches what was changed here and sends it; what others changed it passes on.
+	//
+	//     session.collectsChanges = true
+	//     if let batch = session.takeChanges() { /* send it; batch.number goes with it */ }
+	//     session.acknowledge(upTo: number)      // the server has it
+	//     try session.apply(changes)             // from somebody else
+
+	/// See `TextBuffer.collectsChanges`. Off unless a program asks for the changes.
+	public var collectsChanges: Bool {
+		get { document.collectsChanges }
+		set { document.collectsChanges = newValue }
+	}
+
+	/// What was changed here since the last call, or nil. See `TextBuffer.takeChanges`.
+	public func takeChanges() -> ChangeBatch? { document.takeChanges() }
+
+	/// The others have the batches up to this one. See `TextBuffer.acknowledge`.
+	public func acknowledge(upTo number: Int) { document.acknowledge(upTo: number) }
+
+	/// The batches that are still on their way, for sending them again.
+	public var unacknowledged: [ChangeBatch] { document.unacknowledged }
+
+	/// Makes changes that somebody else made; they do not become a step to undo here. The
+	/// cursor and the view stay with the text they are at. Works in a read-only document too.
+	/// Returns the changes as they were made to this text. See `TextBuffer.apply`.
+	@discardableResult
+	public func apply(_ changes: [TextChange]) throws -> [TextChange] {
+		defer { reportChange() }
+		return try editor.apply(changes)
+	}
+
 	// MARK: Going to a place
 
 	public enum LineResult: Sendable, Equatable {

@@ -116,23 +116,24 @@ public enum TextEncoding: String, CaseIterable, Sendable {
     }()
 }
 
-/// Number of grid columns a character occupies: 0 (combining), 1 or 2 (East Asian wide, emoji).
+/// Number of grid columns a character occupies on its own: 0 (combining), 1 or 2 (East Asian
+/// wide, emoji). See `isWidened` for what may come after it.
 @inline(__always)
 func columnWidth(_ scalar: Unicode.Scalar) -> Int {
-    let v = scalar.value
-    if v < 0x300 { return 1 }
-    if v >= 0x1100 {
-        if v <= 0x115F || (0x2E80...0x303E).contains(v) || (0x3041...0x33FF).contains(v)
-            || (0x3400...0x4DBF).contains(v) || (0x4E00...0x9FFF).contains(v) || (0xA000...0xA4CF).contains(v)
-            || (0xAC00...0xD7A3).contains(v) || (0xF900...0xFAFF).contains(v) || (0xFE30...0xFE4F).contains(v)
-            || (0xFF00...0xFF60).contains(v) || (0xFFE0...0xFFE6).contains(v) || (0x1F300...0x1F64F).contains(v)
-            || (0x1F680...0x1F6FF).contains(v) || (0x1F900...0x1F9FF).contains(v) || (0x20000...0x3FFFD).contains(v)
-        {
-            return 2
-        }
-    }
-    switch scalar.properties.generalCategory {
-    case .nonspacingMark, .enclosingMark, .format: return 0
-    default: return 1
-    }
+	if scalar.value < 0x300 { return 1 }
+	let code = CharacterWidths.code(scalar.value)
+	return code == 3 ? 1 : code
 }
+
+/// Whether the character takes two columns instead of one because U+FE0F, the sign that asks
+/// for the coloured form of an emoji, comes right after it: at `next` in UTF-8 text.
+@inline(__always)
+func isWidened(_ scalar: Unicode.Scalar, _ bytes: [UInt8], next: Int) -> Bool {
+	guard scalar.value >= 0xA9, next + 2 < bytes.count, bytes[next] == 0xEF, bytes[next + 1] == 0xB8,
+		bytes[next + 2] == 0x8F
+	else { return false }
+	return CharacterWidths.code(scalar.value) == 3
+}
+
+/// The same for a character at the end of what was read: how many bytes have to follow it.
+let widthReach = 3

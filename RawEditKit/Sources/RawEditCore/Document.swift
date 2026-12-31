@@ -13,21 +13,13 @@ struct FileStamp: Equatable {
     }
 }
 
-/// How to undo one edit: replace [offset, offset + insertedLength) with `removed`.
-/// Reverting a record yields the record that redoes it.
-struct EditRecord {
-    var offset: Int
-    var insertedLength: Int
-    var removed: [Piece]
-}
-
 /// An editable sequence of bytes backed by a file. A large file is never loaded
 /// into memory; a small one (see `Options.memoryLimit`) is read once when it is
 /// opened and the document then no longer depends on the file ("memory mode").
 ///
 /// Not thread-safe: use it from one thread (or actor). For background work take a
 /// `snapshot()`, and run `lineIndexer` on a background thread.
-public final class Document {
+public final class Document: TextBuffer {
     public struct Options: Sendable {
         /// Whether an opened file is read into memory as a whole.
         public enum Memory: Sendable {
@@ -91,58 +83,25 @@ public final class Document {
         var wrapFile: (@Sendable (any RandomAccessFile) -> any RandomAccessFile)?
     }
 
-    var table = PieceTable()
-    var original: any ByteSource
-    var add = AppendBuffer()
-    /// Line indexes of [original, add].
-    var indexes: [NewlineIndex]
     let tuning: Tuning
     public private(set) var options: Options
     /// Set while `original` is a copy in memory of the file at `path`.
     var diskCopy: DiskCopy?
 
     public internal(set) var path: String?
-    /// Drives the line index of the file; run it in the background. Replaced after a
-    /// save or reload, so always fetch it from the document.
-    public internal(set) var lineIndexer: LineIndexer
     public internal(set) var isLocked = false
-    /// Increases on every content change (edit, undo, redo, reload).
-    public internal(set) var version = 0
-	/// Increases when the content changes; unlike `version`, not when a save only
-	/// moves where the same content is kept.
-	public private(set) var contentVersion = 0
-	/// What a snapshot is good for: as long as this is the same, one taken earlier still
-	/// shows the content. A save changes it too if it may rewrite the file that the
-	/// snapshot reads from, but not where the content is in memory.
-	public private(set) var snapshotVersion = 0
     var stamp: FileStamp?
 
-    var undoStack: [[EditRecord]] = []
-    var redoStack: [[EditRecord]] = []
-    private(set) var groupDepth = 0
-    private var openGroup: [EditRecord] = []
     var journal = JournalState()
-    /// Undo depth that matches the content on disk; nil when that state can no longer be reached.
-    var savedDepth: Int? = 0
-
-    /// lineCum[i] = line feeds in pieces[0..<i], for as many pieces as are known so far.
-    private var lineCum: [Int] = [0]
-
-    var sources: [any ByteSource] { [original, add] }
 
     // MARK: Opening
 
     init(source: any ByteSource, path: String?, options: Options = Options(), tuning: Tuning) {
-        original = source
         self.path = path
         self.options = options
         self.tuning = tuning
-        let originalIndex = NewlineIndex(source: source, shift: tuning.lineChunkShift)
-        indexes = [originalIndex, NewlineIndex(source: add, shift: tuning.lineChunkShift)]
-        lineIndexer = LineIndexer(index: originalIndex)
-        if source.count > 0 {
-            table = PieceTable([Piece(source: 0, offset: 0, length: source.count)])
-        }
+		super.init(source: source, lineChunkShift: tuning.lineChunkShift)
+		recorder = self
         if let path { stamp = FileStamp.read(path) }
         journal.enabled = options.journal
     }
@@ -254,332 +213,6 @@ public final class Document {
         if let limit, limit > 0 { options.memoryLimit = limit }
     }
 
-    // MARK: Reading
-
-    public var count: Int { table.count }
-
-    /// Number of pieces the document currently consists of (diagnostics).
-    public var pieceCount: Int { table.pieces.count }
-
-    /// Frozen view for background reading, searching or exporting.
-    public func snapshot() -> DocumentSnapshot {
-        DocumentSnapshot(table: table, sources: sources, indexes: indexes)
-    }
-
-    public func read(_ range: Range<Int>, into buffer: UnsafeMutableRawBufferPointer) throws {
-        try snapshot().read(range, into: buffer)
-    }
-
-    public func bytes(in range: Range<Int>) throws -> [UInt8] {
-        try snapshot().bytes(in: range)
-    }
-
-    // MARK: Editing
-
-    /// Puts bytes at the end of the add buffer, without telling the journal.
-    func appendToAdd(_ bytes: [UInt8]) -> (range: Range<Int>, newlines: Int) {
-        let range = add.append(bytes)
-        let newlines = bytes.withUnsafeBytes { buffer -> Int in
-            indexes[1].feed(buffer)
-            return countNewlines(buffer)
-        }
-        return (range, newlines)
-    }
-
-    func addPiece(_ bytes: [UInt8]) -> Piece {
-        // First: a journal that starts now must see the add buffer as it was.
-        let journaled = journalWriter() != nil
-        let (range, newlines) = appendToAdd(bytes)
-        if journaled { journalAdd(bytes) }
-        return Piece(source: 1, offset: range.lowerBound, length: range.count, newlines: newlines)
-    }
-
-    /// The single mutation primitive; everything else is built on it.
-    func apply(_ range: Range<Int>, _ new: [Piece]) -> EditRecord {
-        let removed = table.splice(range, with: new)
-        lineCum = [0]
-        version += 1
-		contentVersion += 1
-		snapshotVersion += 1
-        return EditRecord(
-            offset: range.lowerBound,
-            insertedLength: new.reduce(0) { $0 + $1.length },
-            removed: removed)
-    }
-
-    func record(_ edit: EditRecord, coalesce: Bool = false) {
-        if groupDepth > 0 {
-            openGroup.append(edit)
-        } else {
-            commit([edit], coalesce: coalesce)
-        }
-    }
-
-    private func commit(_ group: [EditRecord], coalesce: Bool) {
-        redoStack.removeAll()
-        if let saved = savedDepth, saved > undoStack.count { savedDepth = nil }
-        if coalesce, !undoStack.isEmpty {
-            if savedDepth == undoStack.count { savedDepth = nil }
-            undoStack[undoStack.count - 1].append(contentsOf: group)
-        } else {
-            undoStack.append(group)
-        }
-    }
-
-    /// Replaces `range` with `bytes`. Covers insert (empty range), delete (empty bytes) and overwrite.
-    /// With `coalesce` the edit joins the previous undo step (used for runs of typing).
-    public func replace(_ range: Range<Int>, with bytes: [UInt8], coalesce: Bool = false) {
-        precondition(range.lowerBound >= 0 && range.upperBound <= count, "range out of bounds")
-        if range.isEmpty && bytes.isEmpty { return }
-        _ = journalWriter()
-        let new = bytes.isEmpty ? [] : [addPiece(bytes)]
-        journalEdit(offset: range.lowerBound, removed: range.count, pieces: new, coalesce: coalesce)
-        record(apply(range, new), coalesce: coalesce)
-        journalFlush()
-    }
-
-    public func insert(_ bytes: [UInt8], at offset: Int) {
-        replace(offset..<offset, with: bytes)
-    }
-
-    public func delete(_ range: Range<Int>) {
-        replace(range, with: [])
-    }
-
-    /// Overwrites bytes starting at `offset`; past the end of the document it appends.
-    public func overwrite(at offset: Int, with bytes: [UInt8]) {
-        replace(offset..<min(offset + bytes.count, count), with: bytes)
-    }
-
-    /// Replaces many ranges with the same bytes in one pass and one undo step.
-    /// `ranges` must be sorted and must not overlap.
-    public func replace(ranges: [Range<Int>], with bytes: [UInt8]) {
-        guard !ranges.isEmpty else { return }
-        _ = journalWriter()
-        let replacement = bytes.isEmpty ? nil : addPiece(bytes)
-        journalRanges(ranges, replacement: replacement)
-        replaceRanges(ranges, replacement: replacement)
-        journalFlush()
-    }
-
-	/// The same with other bytes for each range: `bytes` holds them all, one after the
-	/// other, and `ends` tells where each of them ends in there.
-	public func replace(ranges: [Range<Int>], with bytes: [UInt8], ends: [Int]) {
-		precondition(ranges.count == ends.count && (ends.last ?? 0) == bytes.count)
-		guard let first = ranges.first, let last = ranges.last else { return }
-		_ = journalWriter()
-		let all = bytes.isEmpty ? nil : addPiece(bytes)
-		var new: [Piece] = []
-		var position = first.lowerBound
-		var used = 0
-		for (range, end) in zip(ranges, ends) {
-			precondition(range.lowerBound >= position && range.upperBound <= count, "ranges must be sorted and disjoint")
-			if range.lowerBound > position { new.append(contentsOf: table.slices(in: position..<range.lowerBound)) }
-			if let all, end > used { new.append(Piece(source: all.source, offset: all.offset + used, length: end - used)) }
-			used = end
-			position = range.upperBound
-		}
-		let whole = first.lowerBound..<last.upperBound
-		journalEdit(offset: whole.lowerBound, removed: whole.count, pieces: new, coalesce: false)
-		record(apply(whole, new))
-		journalFlush()
-	}
-
-    func replaceRanges(_ ranges: [Range<Int>], replacement: Piece?) {
-        guard let first = ranges.first, let last = ranges.last else { return }
-        var new: [Piece] = []
-        var position = first.lowerBound
-        for range in ranges {
-            precondition(range.lowerBound >= position && range.upperBound <= count, "ranges must be sorted and disjoint")
-            if range.lowerBound > position {
-                new.append(contentsOf: table.slices(in: position..<range.lowerBound))
-            }
-            if let replacement { new.append(replacement) }
-            position = range.upperBound
-        }
-        record(apply(first.lowerBound..<last.upperBound, new))
-    }
-
-    // MARK: Undo
-
-    public struct UndoResult: Sendable {
-        /// Lowest offset whose content changed.
-        public var lowestOffset: Int
-        /// The range that now holds the restored content of the last reverted edit.
-        public var affected: Range<Int>
-        /// The smallest range that now holds everything that changed (what was restored
-        /// and whatever lies between the places it was restored to).
-        public var changed: Range<Int>
-    }
-
-    public var canUndo: Bool { !undoStack.isEmpty }
-    public var canRedo: Bool { !redoStack.isEmpty }
-
-    /// True when the content differs from what is on disk.
-    public var isModified: Bool { savedDepth != undoStack.count }
-
-    /// Makes all edits performed inside `body` a single undo step.
-    public func groupingUndo<T>(_ body: () throws -> T) rethrows -> T {
-        beginGroup()
-        defer { endGroup() }
-        return try body()
-    }
-
-    func beginGroup() {
-        if groupDepth == 0 { journalGroup(begin: true) }
-        groupDepth += 1
-    }
-
-    func endGroup() {
-        groupDepth -= 1
-        guard groupDepth == 0 else { return }
-        if !openGroup.isEmpty {
-            let group = openGroup
-            openGroup = []
-            commit(group, coalesce: false)
-        }
-        journalGroup(begin: false)
-        journalFlush()
-    }
-
-    private func revert(_ group: [EditRecord]) -> (inverse: [EditRecord], result: UndoResult) {
-        var inverse: [EditRecord] = []
-        var lowest = Int.max
-        var affected = 0..<0
-        var changed: Range<Int>?
-        for edit in group.reversed() {
-            let restoredLength = edit.removed.reduce(0) { $0 + $1.length }
-            // Follow the changed range through this replacement of `insertedLength`
-            // bytes at `offset` by `restoredLength` bytes.
-            let newEnd = edit.offset + restoredLength
-            if let range = changed {
-                let oldEnd = edit.offset + edit.insertedLength
-                let upper =
-                    range.upperBound >= oldEnd
-                    ? range.upperBound + restoredLength - edit.insertedLength
-                    : (range.upperBound <= edit.offset ? range.upperBound : newEnd)
-                changed = min(range.lowerBound, edit.offset)..<max(upper, newEnd)
-            } else {
-                changed = edit.offset..<newEnd
-            }
-            inverse.append(apply(edit.offset..<edit.offset + edit.insertedLength, edit.removed))
-            lowest = min(lowest, edit.offset)
-            affected = edit.offset..<edit.offset + restoredLength
-        }
-        return (inverse, UndoResult(lowestOffset: lowest, affected: affected, changed: changed ?? affected))
-    }
-
-    @discardableResult
-    public func undo() -> UndoResult? {
-        guard groupDepth == 0, let group = undoStack.popLast() else { return nil }
-        journalRevert(JournalRecord.undo, group)
-        let (inverse, result) = revert(group)
-        redoStack.append(inverse)
-        journalFlush()
-        return result
-    }
-
-    @discardableResult
-    public func redo() -> UndoResult? {
-        guard groupDepth == 0, let group = redoStack.popLast() else { return nil }
-        journalRevert(JournalRecord.redo, group)
-        let (inverse, result) = revert(group)
-        undoStack.append(inverse)
-        journalFlush()
-        return result
-    }
-
-    func clearUndo() {
-        undoStack.removeAll()
-        redoStack.removeAll()
-        savedDepth = 0
-    }
-
-    // MARK: Lines
-
-    public struct LineSummary: Sendable {
-        /// Lines in the part of the document indexed so far (line feeds + 1).
-        public var lineCount: Int
-        /// How many bytes from the start that part covers.
-        public var coveredBytes: Int
-        public var isComplete: Bool
-    }
-
-    func invalidateLines() { lineCum = [0] }
-
-    private func ensureLines() throws {
-        while lineCum.count - 1 < table.pieces.count {
-            let i = lineCum.count - 1
-            let piece = table.pieces[i]
-            var n = piece.newlines
-            if n < 0 {
-                guard let counted = try indexes[piece.source].count(in: piece.sourceRange) else { return }
-                n = counted
-                table.setNewlines(counted, at: i)
-            }
-            lineCum.append(lineCum[i] + n)
-        }
-    }
-
-    public func lineSummary() throws -> LineSummary {
-        try ensureLines()
-        let known = lineCum.count - 1
-        return LineSummary(
-            lineCount: lineCum[known] + 1,
-            coveredBytes: table.starts[known],
-            isComplete: known == table.pieces.count)
-    }
-
-    /// Offset where the 0-based `line` starts; nil if it does not exist or is not indexed yet.
-    public func offset(ofLine line: Int) throws -> Int? {
-        guard line >= 0 else { return nil }
-        if line == 0 { return 0 }
-        try ensureLines()
-        let target = line - 1
-        let known = lineCum.count - 1
-        guard target < lineCum[known] else {
-            // Past the fully counted pieces: the line may still lie in the part of the
-            // next piece that the background indexer has already covered.
-            guard known < table.pieces.count else { return nil }
-            let piece = table.pieces[known]
-            let index = indexes[piece.source]
-            // (After a deletion the next piece can begin beyond what the indexer has covered.)
-            let coveredEnd = min(piece.offset + piece.length, index.indexedLength)
-            guard coveredEnd > piece.offset,
-                let found = try index.offsetOfNewline(target - lineCum[known], in: piece.offset..<coveredEnd)
-            else { return nil }
-            return table.starts[known] + (found - piece.offset) + 1
-        }
-        var low = 0
-        var high = lineCum.count - 2
-        while low < high {
-            let mid = (low + high) >> 1
-            if lineCum[mid + 1] > target { high = mid } else { low = mid + 1 }
-        }
-        let piece = table.pieces[low]
-        guard let found = try indexes[piece.source].offsetOfNewline(target - lineCum[low], in: piece.sourceRange)
-        else { return nil }
-        return table.starts[low] + (found - piece.offset) + 1
-    }
-
-    /// 0-based number of the line containing `offset`; nil if the index has not reached it yet.
-    public func line(at offset: Int) throws -> Int? {
-        precondition(offset >= 0 && offset <= count, "offset out of bounds")
-        try ensureLines()
-        let known = lineCum.count - 1
-        if offset == count {
-            return known == table.pieces.count ? lineCum[known] : nil
-        }
-        let i = table.pieceIndex(containing: offset)
-        // A piece that is not counted to its end yet still answers for the part the
-        // background indexer has covered (`count(in:)` returns nil beyond that).
-        guard i <= known else { return nil }
-        let piece = table.pieces[i]
-        let inner = offset - table.starts[i]
-        guard let counted = try indexes[piece.source].count(in: piece.offset..<piece.offset + inner) else { return nil }
-        return lineCum[i] + counted
-    }
-
     // MARK: Changes made by other programs
 
     /// True if the file's size or modification time differs from what we opened or last saved.
@@ -617,6 +250,7 @@ public final class Document {
             throw error
         }
         lineIndexer.cancel()
+		let oldCount = count
         let source = loaded.source
         let index: NewlineIndex
         if assumeAppendOnly, source.count >= original.count {
@@ -625,6 +259,7 @@ public final class Document {
             index = NewlineIndex(source: source, shift: tuning.lineChunkShift)
         }
         rebase(onto: source, index: index, keepUndo: false)
+		collectAll(replacing: oldCount)
 		contentVersion += 1
 		snapshotVersion += 1
         adopt(loaded, stampBefore: before)
@@ -634,20 +269,8 @@ public final class Document {
     /// (after a save) or replace it (after a reload).
     func rebase(onto source: any ByteSource, index: NewlineIndex, keepUndo: Bool) {
 		if original is FileSource { snapshotVersion += 1 }
-        original = source
-        if !keepUndo {
-            add = AppendBuffer()
-            indexes = [index, NewlineIndex(source: add, shift: tuning.lineChunkShift)]
-            clearUndo()
-        } else {
-            indexes[0] = index
-            savedDepth = undoStack.count
-        }
+		replaceOriginal(with: source, index: index, keepUndo: keepUndo)
         journalEpochEnded(keepsAddBuffer: keepUndo)
-        table = source.count > 0 ? PieceTable([Piece(source: 0, offset: 0, length: source.count)]) : PieceTable()
-        lineIndexer = LineIndexer(index: index)
-        invalidateLines()
-        version += 1
         if let path { stamp = FileStamp.read(path) }
     }
 }

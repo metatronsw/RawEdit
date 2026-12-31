@@ -330,6 +330,12 @@ final class App {
                     out.append(contentsOf: App.sgr[style])
                     current = style
                 }
+				let isEmoji = column + 1 < frame.columns && cell.isEmojiForm(before: cells[base + column + 1])
+				if isEmoji {
+					// Not every terminal makes it two columns wide: both are cleared first, and what
+					// comes after it is put where it belongs.
+					out.append(contentsOf: Array("  \u{1B}[\(column + 1)G".utf8))
+				}
                 if value < 0x80 {
                     out.append(UInt8(value))
                 } else if value < 0x800 {
@@ -345,6 +351,7 @@ final class App {
                     out.append(0x80 | UInt8((value >> 6) & 0x3F))
                     out.append(0x80 | UInt8(value & 0x3F))
                 }
+				if isEmoji { out.append(contentsOf: Array("\u{FE0F}\u{1B}[\(column + 3)G".utf8)) }
             }
         }
         out.append(contentsOf: App.reset)

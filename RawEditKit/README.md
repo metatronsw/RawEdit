@@ -6,11 +6,12 @@ Linux; compiles with Swift 5.9 and later (the tests need Swift 6).
 
 | Library | What it is | Uses |
 |---|---|---|
-| `RawEditCore` | documents of any size, undo, saving in place, the edit journal | Foundation |
+| `RawEditText` | the text itself: editing, undo, line numbers, search, changes that go out and come in | standard library only |
+| `RawEditCore` | documents of any size: files, saving in place, the edit journal | `RawEditText`, Foundation |
 | `RawEditHighlight` | syntax colouring: bytes in, coloured ranges out | standard library only |
-| `RawEditEditor` | cursor, selection, wrapping, hex view; renders to a grid of cells | the two above |
+| `RawEditEditor` | cursor, selection, wrapping, hex view; renders to a grid of cells | `RawEditText`, `RawEditHighlight` |
 | `RawEditSession` | one open document under control: commands, questions, search, saving | all of the above |
-| `RawEditKit` | all four together | |
+| `RawEditKit` | all five together | |
 
 ## Using it from another project
 
@@ -71,6 +72,24 @@ asks whether to restore the edits. Each `markSaved` starts the journal afresh; c
 `document.closeJournal()` when the text is closed without a crash. Edits made while the
 program is still storing an older version are only safe again after the next `markSaved`.
 
+### The same text in several places
+
+`session.collectsChanges = true` makes the text remember what is changed in it.
+`takeChanges()` gives that as a numbered batch of replacements (offsets in UTF-8 bytes) to
+send, `acknowledge(upTo:)` says that the server has it, and `apply(_:)` makes the changes of
+somebody else, in the order in which the server accepted them. What crossed on the way is
+worked out on both sides, so everybody ends up with the same text; undo takes back only what
+was done here. A server does its part with `TextChange.moved(_:over:othersFirst:)` and
+`TextChange.apply(_:to:)`. Nothing is collected unless it is asked for.
+
+### In a browser
+
+`RawEditText`, `RawEditHighlight` and `RawEditEditor` also compile as one module with Embedded
+Swift for WebAssembly: `TextBuffer(bytes:)` with an `Editor` on it. `Tests/Wasm/check.sh` does
+that and compares it with the native build; `Tests/Wasm/prepare.py` is what the sources need
+before (named error types, which Swift 5.9 does not know). For the rows that a browser would
+make, set `editor.gridRules = .browser`; `GridRules.rowStarts` gives them without an editor.
+
 ### Other languages
 
 Every message, question and error has a code (`TextCode`). Translate `Texts/en.json`,
@@ -82,5 +101,10 @@ file does not have comes out in English. `TextTable.problems()` tells what is mi
 - `RawEditHighlight` is meant to be the one place where the colouring is developed, for
   RawEdit and for ThinkNodes. It must go on using nothing but the standard library (not
   even Foundation): ThinkNodes also compiles its scanners to WebAssembly.
+- `RawEditText` and `RawEditEditor` use nothing but the standard library either, no key paths
+  as functions (`map(\.x)`), and no `??` with something that throws on its right: Embedded
+  Swift has none of these. Run `Tests/Wasm/check.sh` after changing them.
+- How wide a character is comes from one table for all programs, `CharacterWidths.swift`, made
+  by `Support/character-widths.py` from the Unicode data.
 - What a front end needs must be `public`; nothing here may know about a front end.
 - Tests: `make test-kit` one folder up, or `swift test` here.

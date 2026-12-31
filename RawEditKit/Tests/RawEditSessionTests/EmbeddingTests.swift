@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RawEditCore
+@testable import RawEditText
 import RawEditEditor
 import RawEditHighlight
 @testable import RawEditSession
@@ -492,4 +493,33 @@ private func crash(_ host: Host, _ journal: String) {
 	#expect(try empty.session.selectLine(1) == .done)
 	empty.session.selectAll()
 	#expect(try empty.editor.selection == nil && !empty.session.deleteSelection())
+}
+
+@Test func twoSessionsKeepTheSameText() throws {
+	func make() -> Session {
+		let document = Document(bytes: Array("shared text\n".utf8))
+		return Session(document: document, editor: Editor(document: document))
+	}
+	let one = make(), two = make()
+	one.collectsChanges = true
+	two.collectsChanges = true
+	var reports = 0
+	two.contentChanged = { reports += 1 }
+	one.perform(.insert(text: "My "))
+	let batch = try #require(one.takeChanges())
+	// Meanwhile here too, at the same place.
+	two.perform(.insert(text: "Our "))
+	#expect(reports == 1)
+	two.isReadOnly = true
+	try two.apply(batch.changes)
+	#expect(reports == 2)
+	#expect(try two.content().bytes == Array("My Our shared text\n".utf8))
+	one.acknowledge(upTo: batch.number)
+	#expect(one.unacknowledged.isEmpty)
+	// What the first one accepted is in the way of what the second one sends.
+	let other = try #require(two.takeChanges())
+	try one.apply(other.changes)
+	#expect(try one.content().bytes == two.content().bytes)
+	one.perform(.undo)
+	#expect(try one.content().bytes == Array("Our shared text\n".utf8))
 }

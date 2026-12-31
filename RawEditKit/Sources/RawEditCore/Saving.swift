@@ -358,8 +358,8 @@ extension Document {
     /// points the records there.
     private func keepOriginalBytesForUndo() throws {
         var ranges: [Range<Int>] = []
-        for group in undoStack + redoStack {
-            for record in group {
+        for step in undoStack + redoStack {
+            for record in step.edits {
                 for piece in record.removed where piece.source == 0 && piece.length > 0 {
                     ranges.append(piece.sourceRange)
                 }
@@ -591,10 +591,10 @@ extension Document {
             return out
         }
         for g in undoStack.indices {
-            for r in undoStack[g].indices { undoStack[g][r].removed = remap(undoStack[g][r].removed) }
+            for r in undoStack[g].edits.indices { undoStack[g].edits[r].removed = remap(undoStack[g].edits[r].removed) }
         }
         for g in redoStack.indices {
-            for r in redoStack[g].indices { redoStack[g][r].removed = remap(redoStack[g][r].removed) }
+            for r in redoStack[g].edits.indices { redoStack[g].edits[r].removed = remap(redoStack[g].edits[r].removed) }
         }
     }
 }

@@ -1,3 +1,7 @@
+#if canImport(RawEditText)
+import RawEditText
+#endif
+
 /// Display attributes of one grid cell. Renderers decide what each bit looks like.
 public struct CellStyle: OptionSet, Sendable, Hashable {
     public let rawValue: UInt16
@@ -62,7 +66,21 @@ public struct Cell: Sendable, Equatable {
     /// Right half of a double-width character; renderers skip it.
     public static let continuation = Cell(Unicode.Scalar(0))
     public var isContinuation: Bool { scalar.value == 0 }
+
+	/// Whether a character that is one cell wide by itself was given two, because the text asks
+	/// for its form as an emoji (U+FE0F, which is not in the grid). Renderers add that sign.
+	/// `next` is the cell to the right of this one.
+	@inline(__always)
+	public func isEmojiForm(before next: Cell) -> Bool {
+		next.scalar.value == 0 && scalar.value >= 0xA9 && CharacterWidths.code(scalar.value) == 3
+	}
 }
+
+/// How many cells of the grid a character takes on its own: 0, 1 or 2.
+public func gridWidth(of scalar: Unicode.Scalar) -> Int { columnWidth(scalar) }
+
+/// The version of the Unicode standard that the widths are from.
+public var gridWidthsUnicodeVersion: String { CharacterWidths.unicodeVersion }
 
 /// What a renderer draws: `rows` × `columns` cells in row-major order, plus the cursor.
 public struct Frame: Sendable {
@@ -97,6 +115,9 @@ public struct Row: Sendable {
     var offsets: [Int32]
     /// Relative offset where the visible content ends (start of the line terminator, or row end).
     var contentLength: Int
+	/// Relative offset of the first space at the end of the row that has no cell, as it hangs
+	/// out of the grid (`GridRules.hangsSpaces`); -1 if there is none.
+	var hangStart: Int32 = -1
     /// First row of a line (as opposed to a continuation created by wrapping).
     public var startsLine: Bool
     public var endsWithNewline: Bool
@@ -124,6 +145,7 @@ public struct Row: Sendable {
     /// Where the cursor may rest at the end of this row.
     var cursorEnd: Int {
         if endsWithNewline || isLast { return start + Int(contentLength) }
+		if hangStart >= 0 { return start + Int(hangStart) }
         // Soft-wrapped: the row end belongs to the next row, stay on the last character.
         return start + Int(offsets.last ?? 0)
     }
@@ -143,6 +165,45 @@ public enum WrapMode: String, Sendable, CaseIterable {
     case character
 }
 
+/// What the word wrap does where programs differ. The plain rules are those of RawEdit and of
+/// terminals; the others together are what browsers do with text that keeps its spaces.
+public struct GridRules: Sendable, Equatable {
+	/// A row may also end after a hyphen or a question mark, unless a sign follows that belongs
+	/// to it. (Browsers differ in what these are; this is how Safari has it.)
+	public var breaksAfterMarks = false
+	/// Spaces at the end of a row take no room: a word that just fits stays, however many
+	/// spaces come after it. The spaces that a line begins with are no place to break it.
+	public var hangsSpaces = false
+
+	public init(breaksAfterMarks: Bool = false, hangsSpaces: Bool = false) {
+		self.breaksAfterMarks = breaksAfterMarks
+		self.hangsSpaces = hangsSpaces
+	}
+
+	public static let plain = GridRules()
+	public static let browser = GridRules(breaksAfterMarks: true, hangsSpaces: true)
+
+	/// Where each row begins if `text` is shown `columns` wide, by the same layout as in the
+	/// editor. Ends with an empty row if the text ends with a line feed.
+	public func rowStarts(
+		in text: TextSnapshot, columns: Int, wrap: WrapMode = .word, tabWidth: Int = 4,
+		encoding: TextEncoding = .utf8
+	) throws -> [Int] {
+		let params = LayoutParams(encoding: encoding, width: columns, wrap: wrap, tabWidth: tabWidth, rules: self)
+		var starts: [Int] = []
+		var next = 0
+		var startsLine = true
+		while true {
+			// Some rows at a time: their cells take many times the room of the text.
+			let rows = try TextLayout.rows(text, params, from: next, startsLine: startsLine, maxRows: 512)
+			for row in rows { starts.append(row.start) }
+			guard let last = rows.last, !last.isLast else { return starts }
+			next = last.end
+			startsLine = last.endsWithNewline
+		}
+	}
+}
+
 struct LayoutParams: Sendable, Equatable {
     var encoding: TextEncoding
     var width: Int
@@ -150,4 +211,5 @@ struct LayoutParams: Sendable, Equatable {
     var tabWidth: Int
     /// Unwrapped lines longer than this many bytes are laid out by visible columns only.
     var longLineLimit = TextLayout.longLineLimit
+	var rules = GridRules()
 }

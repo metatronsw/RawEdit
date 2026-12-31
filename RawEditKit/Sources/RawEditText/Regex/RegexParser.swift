@@ -17,7 +17,7 @@ indirect enum RegexNode {
 		case .empty, .assertion: return 0
 		case .set: return 1
 		case .sequence(let parts): return parts.reduce(0) { min($0 + $1.shortest, 1 << 20) }
-		case .alternatives(let parts): return parts.map(\.shortest).min() ?? 0
+		case .alternatives(let parts): return parts.map { $0.shortest }.min() ?? 0
 		case .repeated(let node, let min, _, _): return Swift.min(node.shortest * min, 1 << 20)
 		case .group(let node, _): return node.shortest
 		}

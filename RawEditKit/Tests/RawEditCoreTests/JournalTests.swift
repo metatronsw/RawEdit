@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RawEditCore
+@testable import RawEditText
 
 func journalPath(_ path: String) -> String { path + ".rawedit-journal" }
 func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }

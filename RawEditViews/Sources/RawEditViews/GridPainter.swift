@@ -41,8 +41,8 @@ public final class GridPainter {
 	/// found for characters that these do not have.
 	private var fonts: [CTFont] = []
 	private var ascent: CGFloat = 12
-	/// For each character seen so far, with its face in the bits above it: which font draws
-	/// it and with which glyph (0 = none does).
+	/// For each character seen so far, with its face in the bits above it (and one more bit for
+	/// its form as an emoji): which font draws it and with which glyph (0 = none does).
 	private var glyphs: [UInt32: (font: Int, glyph: CGGlyph)] = [:]
 	/// The font family has no bold face: its letters are drawn twice, a little apart.
 	private var makesBold = false
@@ -96,20 +96,23 @@ public final class GridPainter {
 		(style.contains(.bold) ? 1 : 0) + (style.contains(.italic) ? 2 : 0)
 	}
 
-	private func glyph(for value: UInt32, face: Int) -> (font: Int, glyph: CGGlyph)? {
-		let key = value | UInt32(face) << 24
+	private func glyph(for value: UInt32, face: Int, asEmoji: Bool = false) -> (font: Int, glyph: CGGlyph)? {
+		let key = value | UInt32(face) << 24 | (asEmoji ? 1 << 26 : 0)
 		if let known = glyphs[key] { return known.glyph == 0 ? nil : known }
 		let wanted = fonts[face]
 		var found: (font: Int, glyph: CGGlyph)?
 		if let scalar = Unicode.Scalar(value) {
-			let text = String(scalar)
+			// A character that has both forms gets the one whose width it has in the grid.
+			let hasBoth = Cell(scalar).isEmojiForm(before: .continuation)
+			let text = asEmoji ? "\(scalar)\u{FE0F}" : hasBoth ? "\(scalar)\u{FE0E}" : String(scalar)
 			let units = Array(text.utf16)
 			var out = [CGGlyph](repeating: 0, count: units.count)
-			if CTFontGetGlyphsForCharacters(wanted, units, &out, units.count), out[0] != 0 {
+			if !asEmoji, CTFontGetGlyphsForCharacters(wanted, units, &out, units.count) || hasBoth, out[0] != 0 {
 				found = (face, out[0])
 			} else {
 				let other = CTFontCreateForString(wanted, text as CFString, CFRange(location: 0, length: units.count))
-				if CTFontGetGlyphsForCharacters(other, units, &out, units.count), out[0] != 0 {
+				// (Fonts have no glyph for the sign that chooses the form: only the first one counts.)
+				if CTFontGetGlyphsForCharacters(other, units, &out, units.count) || asEmoji || hasBoth, out[0] != 0 {
 					var index = fonts.firstIndex { CFEqual($0, other) }
 					if index == nil {
 						fonts.append(other)
@@ -209,7 +212,9 @@ public final class GridPainter {
 				}
 				let value = cell.scalar.value
 				let face = GridPainter.face(cell.style)
-				guard value > 0x20, let (font, glyph) = glyph(for: value, face: face) else { continue }
+				guard value > 0x20 else { continue }
+				let isEmoji = column + 1 < grid.columns && cell.isEmojiForm(before: grid[column + 1, row])
+				guard let (font, glyph) = glyph(for: value, face: face, asEmoji: isEmoji) else { continue }
 				let isTwice = makesBold && face & 1 != 0
 				if font != batchFont || color != batchColor || isTwice != batchIsTwice {
 					flush()

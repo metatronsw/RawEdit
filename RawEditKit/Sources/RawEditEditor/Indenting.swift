@@ -1,4 +1,6 @@
-import RawEditCore
+#if canImport(RawEditText)
+import RawEditText
+#endif
 
 extension Editor {
 	/// Puts `indentText` in front of the lines that the selection (or the cursor)
@@ -23,7 +25,7 @@ extension Editor {
 		// A selection that ends at the start of a line does not touch that line.
 		var starts = [first]
 		if !old.isEmpty {
-			starts += try snapshot.ranges(of: [0x0A], in: old.lowerBound..<old.upperBound - 1).map(\.upperBound)
+			starts += try snapshot.ranges(of: [0x0A], in: old.lowerBound..<old.upperBound - 1).map { $0.upperBound }
 		}
 
 		let unit = encoding.encode(indentText)
