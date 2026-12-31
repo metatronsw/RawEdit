@@ -634,3 +634,87 @@ func measureWhatColouringCosts() throws {
         print(report)
     }
 }
+
+// MARK: Bold and italic
+
+/// The letters of one row's cells: b, i, 2 (both), u (underlined), . (none).
+private func styleRow(_ editor: Editor, _ row: Int) throws -> String {
+	let frame = try editor.render()
+	var out = ""
+	for column in editor.gutterWidth..<frame.columns {
+		let style = frame[column, row].style
+		out += style.contains([.bold, .italic]) ? "2" : style.contains(.bold) ? "b" : style.contains(.italic) ? "i"
+			: style.contains(.underline) ? "u" : "."
+	}
+	while out.last == "." { out.removeLast() }
+	return out
+}
+
+@Test func markdownIsBoldAndItalicWithItsSignsInView() throws {
+	let editor = makeEditor(
+		"**ab** *c* _d_ __e__\n# T **x**\n`**n**` ***z***\n**two\nlines** <u>u</u>\n\n    **code**\n\n```\n*no*\n```\n", columns: 60)
+	#expect(try styleRow(editor, 0).isEmpty)
+	editor.language = .markdown
+	#expect(try styleRow(editor, 0) == "..bb....i...i....b")
+	#expect(try styleRow(editor, 1) == "......b")
+	#expect(try styleRow(editor, 2) == "...........2")
+	#expect(try styleRow(editor, 3) == "..bbb")
+	// Markdown has no underlining, and the signs stay where they are.
+	#expect(try styleRow(editor, 4) == "bbbbb")
+	#expect(try editor.render().text(row: 4).contains("lines** <u>u</u>"))
+	#expect(try styleRow(editor, 6).isEmpty)
+	#expect(try styleRow(editor, 9).isEmpty)
+
+	// The selection does not hide it, and the colour is there besides.
+	try editor.select(0..<6)
+	let cell = try editor.render()[editor.gutterWidth + 2, 0]
+	#expect(cell.style.isSuperset(of: [.bold, .selected]) && cell.style.token == .function)
+}
+
+@Test func theEngineCanUnderline() {
+	#expect(CellStyle([.underline, .bold] as CodeTextStyle) == [.underline, .bold])
+	#expect(CellStyle(token: .punctuation).union([.bold, .italic]).token == .punctuation)
+	#expect(CellStyle([.bold, .italic, .underline, .selected, .match]).union(CellStyle(rawValue: CellStyle.tokenMask)).rawValue < 1 << CellStyle.usedBits)
+}
+
+@Test func stylesFollowEditsAndScrolling() throws {
+	var rng = SplitMix(23)
+	let pieces = ["*", "**", "_", "a", "b ", " ", "\n", "\n\n", "`", "- ", "> ", "word ", "é", "# ", "|", "**"]
+	func random(_ count: Int) -> String { (0..<count).map { _ in pieces.randomElement(using: &rng)! }.joined() }
+	var styled = 0
+	for round in 0..<8 {
+		// Long ones are scanned in parts; a fence takes everything after it out.
+		let text = random(round % 4 == 0 ? 7000 : 1500) + (round % 4 == 1 ? "\n```\n" + random(200) : "")
+		let editor = makeEditor(text, columns: 50, rows: 14)
+		editor.language = .markdown
+		for step in 0..<20 {
+			switch Int.random(in: 0..<6, using: &rng) {
+			case 0: try editor.goTo(fraction: Double.random(in: 0...1, using: &rng))
+			case 1: try editor.scroll(rows: Int.random(in: -30...60, using: &rng))
+			case 2: try editor.move(.pageDown)
+			case 3: try prefetchAll(editor)
+			case 4: try editor.move(.right)
+			default: try editor.insert(text: random(2))
+			}
+			let frame = try editor.render()
+			// What is on screen, against styles made from the whole text at once.
+			let bytes = try editor.document.snapshot().bytes(in: 0..<editor.document.count)
+			var wanted = [CellStyle](repeating: [], count: bytes.count + 1)
+			for one in CodeLanguageKind.markdown.textStyles(in: bytes)!.ranges {
+				for index in one.range { wanted[index] = CellStyle(one.style) }
+			}
+			var wrong = 0
+			let rows = try TextLayout.rows(
+				editor.document.snapshot(), editor.params, from: editor.topOffset, startsLine: true, maxRows: frame.rows)
+			for (index, row) in rows.prefix(frame.rows).enumerated() {
+				for column in 0..<min(editor.textWidth, row.cells.count) {
+					let style = frame[editor.gutterWidth + column, index].style.intersection([.bold, .italic])
+					if style != wanted[row.start + Int(row.offsets[column])] { wrong += 1 }
+					if !style.isEmpty { styled += 1 }
+				}
+			}
+			#expect(wrong == 0, "round \(round) step \(step) at \(editor.topOffset)")
+		}
+	}
+	#expect(styled > 1000, "\(styled)")
+}

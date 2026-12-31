@@ -80,8 +80,8 @@ make static               # Linux: --static-swift-stdlib (a fejlesztői gépen n
 - **`RawEditMarkdown/`**: a Markdown formázott nézete a szerkesztőpanel mellett
   (2026-12-30), WebKittel, motor nélkül; a ThinkNodesnak is szánva.
 - **`RawEditMarkdownEngine/`**: a bemásolt cmark-gfm (C) és a `MarkdownHTML.render`; csak a
-  RawEdit appé, és a ThinkNodesnak is készül. **Swift-cmark mellé nem húzható be**: a két
-  példány C-nevei ütköznének, a ThinkNodesnak előbb azt el kell hagynia.
+  RawEdit appé és a ThinkNodesé (2026-12-31 óta). **Swift-cmark mellé nem húzható be**: a két
+  példány C-nevei ütköznének; a ThinkNodes azt már elhagyta.
 - **a gyökér `Package.swift`**: a programok (`rawedit`, `RawEditMac`), a magra építve.
   A tesztjeik: `Tests/TerminalTests`, `Tests/MacTests`.
 
@@ -433,6 +433,12 @@ ami a kódból nem látszik azonnal.
   tesztminták (`RawEditKit/Tests/RawEditHighlightTests/Fixtures`) is onnan valók; ha a
   ThinkNodes színezője az átállása előtt változik, kézzel kell áthozni. A `sample.conf` és a
   `sample.sh` a RawEdit saját mintája (a `highlight.json`-ban nem szerepelnek).
+- **Félkövér, dőlt, aláhúzott** (2026-12-31; `TextStyles.swift`, `MarkdownStyles.swift`): a tokenektől
+  külön hívás (`CodeLanguageKind.textStyles(in:)`), hogy a ThinkNodes kimenete ne változzon; a cellában
+  a `CellStyle` 10–11. bitje és az `.underline`. A Markdown a szabványt követi, **aláhúzást nem ad** (a
+  felhasználó döntése); a `StyleTests` a cmarkkal veti össze. A `settled` mondja meg, meddig nem
+  változtathat rajta a folytatás: nem a fájl végéig érő elemzésnél a szakasz eddig (vagy a kért rész
+  végéig) érvényes. A terv folytatása: `PLAN-NATIVE.md`.
 - **Csak ami látszik**: a színek bájtpozíció szerint élnek az `Editor.colours`-ban
   (`Colouring.swift`), nem a sorgyorsítótár soraiban. A `renderText` kéri el a
   képernyő bájtjaihoz (hosszú sornál csak a látható oszlopokhoz), és a cella
@@ -519,7 +525,7 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 191 teszt (Swift Testing) kilenc tesztcélban (2026-12-31, macOS). Az
+- `make test`: 203 teszt (Swift Testing) kilenc tesztcélban (2026-12-31, macOS). Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az

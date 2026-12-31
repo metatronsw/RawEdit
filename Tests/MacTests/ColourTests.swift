@@ -19,6 +19,28 @@ private func tintedPixels(_ image: NSBitmapImageRep) -> Int {
     return count
 }
 
+/// For looking at (`RAWEDIT_SNAPSHOT_DIR`): Markdown with its signs and letters.
+@MainActor
+@Test func markdownIsDrawnBoldAndItalic() throws {
+	let controller = try makeWindow("""
+		# Cím **félkövér** szóval
+
+		**félkövér**, __ez is__, *dőlt*, _ez is_, ***mindkettő***, `kód **nem**`, ~~áthúzott~~
+		**kívül félkövér, *belül dőlt is* és tovább
+		a következő sorban**, <u>aláhúzás nincs</u>
+
+		| *a* | **b** |
+		|-----|-------|
+		""")
+	controller.window.appearance = NSAppearance(named: .aqua)
+	controller.refresh()
+	let plain = try #require(snapshot(controller.window.contentView!, "9-markdown-plain"))
+	controller.session.editor.chooseLanguage(forPath: "a.md")
+	controller.refresh()
+	let styled = try #require(snapshot(controller.window.contentView!, "9-markdown"))
+	#expect(tintedPixels(styled) > tintedPixels(plain))
+}
+
 @MainActor
 @Test func syntaxColoursAreDrawnInLightAndDarkWindows() throws {
     let json = """

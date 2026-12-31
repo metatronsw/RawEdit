@@ -293,12 +293,21 @@ final class App {
         if style.contains(.control) { code += ";31" }
         if style.contains(.match) { code += ";30;43" }
         if style.contains(.selected) { code += ";7" }
+		if style.contains(.bold) { code += ";1" }
+		if style.contains(.italic) { code += ";3" }
         if style.contains(.underline) { code += ";4" }
         return Array((code + "m").utf8)
     }
     /// For each style, the first one that looks the same in the terminal: the
     /// sequence is only sent when the look changes, not when the bits do.
-    static let look: [Int] = sgr.indices.map { index in sgr.firstIndex(of: sgr[index])! }
+	static let look: [Int] = {
+		var first: [[UInt8]: Int] = [:]
+		return sgr.enumerated().map { index, code in
+			if let known = first[code] { return known }
+			first[code] = index
+			return index
+		}
+	}()
     /// Styles that only set the colour of the character: a blank looks the same in all of them.
     private static let onlyColours: [Bool] = sgr.indices.map { bits in
         CellStyle(rawValue: UInt16(bits)).isDisjoint(with: [.selected, .match, .underline])

@@ -37,11 +37,15 @@ public final class GridPainter {
 		}
 	}
 
-	/// The grid's font first, then the fonts found for characters it does not have.
+	/// The grid's font first, then its bold, italic and bold italic faces, then the fonts
+	/// found for characters that these do not have.
 	private var fonts: [CTFont] = []
 	private var ascent: CGFloat = 12
-	/// For each character seen so far: which font draws it and with which glyph (0 = none does).
+	/// For each character seen so far, with its face in the bits above it: which font draws
+	/// it and with which glyph (0 = none does).
 	private var glyphs: [UInt32: (font: Int, glyph: CGGlyph)] = [:]
+	/// The font family has no bold face: its letters are drawn twice, a little apart.
+	private var makesBold = false
 
 	public init(font: CTFont) {
 		self.font = font
@@ -61,22 +65,52 @@ public final class GridPainter {
 		let advance = CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, nil, 1)
 		// Whole half points, so that cells meet without seams on any screen.
 		cellSize = CGSize(width: max((advance * 2).rounded(.up) / 2, 1), height: max(up + down + gap, 1))
+		loadFaces(advance)
 	}
 
-	private func glyph(for value: UInt32) -> (font: Int, glyph: CGGlyph)? {
-		if let known = glyphs[value] { return known.glyph == 0 ? nil : known }
+	/// The faces have to be as wide as the regular one; what the family lacks is made from it.
+	private func loadFaces(_ advance: CGFloat) {
+		let regular = font
+		func face(_ traits: CTFontSymbolicTraits) -> CTFont? {
+			guard let found = CTFontCreateCopyWithSymbolicTraits(regular, 0, nil, traits, [.traitBold, .traitItalic]),
+				CTFontGetSymbolicTraits(found).intersection([.traitBold, .traitItalic]) == traits
+			else { return nil }
+			var letter: [UniChar] = [0x4D]
+			var glyph: [CGGlyph] = [0]
+			CTFontGetGlyphsForCharacters(found, &letter, &glyph, 1)
+			return abs(CTFontGetAdvancesForGlyphs(found, .horizontal, &glyph, nil, 1) - advance) < 0.05 ? found : nil
+		}
+		func slanted(_ font: CTFont) -> CTFont {
+			var slant = CGAffineTransform(a: 1, b: 0, c: 0.2, d: 1, tx: 0, ty: 0)
+			return CTFontCreateCopyWithAttributes(font, 0, &slant, nil)
+		}
+		let bold = CTFontGetSymbolicTraits(regular).contains(.traitBold) ? regular : face(.traitBold)
+		makesBold = bold == nil
+		let italic = face(.traitItalic) ?? slanted(regular)
+		let both = bold == nil ? italic : face([.traitBold, .traitItalic]) ?? slanted(bold ?? regular)
+		fonts += [bold ?? regular, italic, both]
+	}
+
+	/// Which of the first four `fonts` a cell wants.
+	private static func face(_ style: CellStyle) -> Int {
+		(style.contains(.bold) ? 1 : 0) + (style.contains(.italic) ? 2 : 0)
+	}
+
+	private func glyph(for value: UInt32, face: Int) -> (font: Int, glyph: CGGlyph)? {
+		let key = value | UInt32(face) << 24
+		if let known = glyphs[key] { return known.glyph == 0 ? nil : known }
+		let wanted = fonts[face]
 		var found: (font: Int, glyph: CGGlyph)?
 		if let scalar = Unicode.Scalar(value) {
 			let text = String(scalar)
 			let units = Array(text.utf16)
 			var out = [CGGlyph](repeating: 0, count: units.count)
-			if CTFontGetGlyphsForCharacters(fonts[0], units, &out, units.count), out[0] != 0 {
-				found = (0, out[0])
+			if CTFontGetGlyphsForCharacters(wanted, units, &out, units.count), out[0] != 0 {
+				found = (face, out[0])
 			} else {
-				let other = CTFontCreateForString(fonts[0], text as CFString, CFRange(location: 0, length: units.count))
+				let other = CTFontCreateForString(wanted, text as CFString, CFRange(location: 0, length: units.count))
 				if CTFontGetGlyphsForCharacters(other, units, &out, units.count), out[0] != 0 {
-					let name = CTFontCopyPostScriptName(other)
-					var index = fonts.firstIndex { CFEqual(CTFontCopyPostScriptName($0), name) }
+					var index = fonts.firstIndex { CFEqual($0, other) }
 					if index == nil {
 						fonts.append(other)
 						index = fonts.count - 1
@@ -85,7 +119,7 @@ public final class GridPainter {
 				}
 			}
 		}
-		glyphs[value] = found ?? (0, 0)
+		glyphs[key] = found ?? (0, 0)
 		return found
 	}
 
@@ -136,10 +170,15 @@ public final class GridPainter {
 		var places: [CGPoint] = []
 		var batchFont = 0
 		var batchColor = 0
+		var batchIsTwice = false
 		func flush() {
 			guard !batch.isEmpty else { return }
 			context.setFillColor(foregrounds[batchColor])
 			CTFontDrawGlyphs(fonts[batchFont], batch, places, batch.count, context)
+			if batchIsTwice {
+				for index in places.indices { places[index].x += 0.5 }
+				CTFontDrawGlyphs(fonts[batchFont], batch, places, batch.count, context)
+			}
 			batch.removeAll(keepingCapacity: true)
 			places.removeAll(keepingCapacity: true)
 		}
@@ -169,11 +208,14 @@ public final class GridPainter {
 					context.fill(CGRect(x: CGFloat(column) * width, y: top + ascent + 2, width: width, height: 1))
 				}
 				let value = cell.scalar.value
-				guard value > 0x20, let (font, glyph) = glyph(for: value) else { continue }
-				if font != batchFont || color != batchColor {
+				let face = GridPainter.face(cell.style)
+				guard value > 0x20, let (font, glyph) = glyph(for: value, face: face) else { continue }
+				let isTwice = makesBold && face & 1 != 0
+				if font != batchFont || color != batchColor || isTwice != batchIsTwice {
 					flush()
 					batchFont = font
 					batchColor = color
+					batchIsTwice = isTwice
 				}
 				batch.append(glyph)
 				places.append(CGPoint(x: CGFloat(column) * width, y: -(top + ascent)))

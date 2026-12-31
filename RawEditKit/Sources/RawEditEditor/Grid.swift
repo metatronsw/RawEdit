@@ -14,15 +14,19 @@ public struct CellStyle: OptionSet, Sendable, Hashable {
     /// De-emphasised (filler, zero bytes in hex view).
     public static let dim = CellStyle(rawValue: 1 << 4)
     /// Underlined: in the hex view, the same bytes as the cursor or the selection,
-    /// in the column the cursor is not in.
+    /// in the column the cursor is not in; in the text, what its language underlines.
     public static let underline = CellStyle(rawValue: 1 << 5)
 
     /// Bits 6–9 are not flags: they hold the cell's `TokenClass` (syntax colouring).
     static let tokenShift: UInt16 = 6
+	/// How the text's language wants the letters. Unlike the colour of a token, these also
+	/// show in the selection and in a search hit.
+	public static let bold = CellStyle(rawValue: 1 << 10)
+	public static let italic = CellStyle(rawValue: 1 << 11)
     public static let tokenMask: UInt16 = 0xF << tokenShift
-    /// How many low bits of `rawValue` are in use (flags and token class): renderers
+    /// How many low bits of `rawValue` are in use (flags, token class, letters): renderers
     /// that look styles up in a table need `1 << usedBits` entries.
-    public static let usedBits = 10
+    public static let usedBits = 12
 
     public init(token: TokenClass) { rawValue = UInt16(token.rawValue) << CellStyle.tokenShift }
 

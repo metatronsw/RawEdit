@@ -235,6 +235,39 @@ struct PanelTests {
 		#expect(panel.renderer.cellSize == cell)
 	}
 
+	@Test func boldAndItalicAreDrawnWithAnyFont() throws {
+		let (panel, _) = makePanel("**mmmm** *mmmm* ***mmmm*** mmmm\n")
+		defer { panel.stop() }
+		panel.appearance = NSAppearance(named: .aqua)
+		panel.session.editor.fixedLanguage = .markdown
+		// One ink for everything: only the shape of the letters differs.
+		panel.palette = { _ in EditorPalette(paper: CGColor(gray: 1, alpha: 1), ink: CGColor(gray: 0, alpha: 1)) }
+		panel.fontSize = 20
+		// Monaco has neither face, Menlo has all of them.
+		for name in [nil, "Menlo", "Monaco", "Courier New"] as [String?] {
+			panel.fontName = name
+			let image = picture(panel.gridView), cell = panel.renderer.cellSize
+			let scale = CGFloat(image.pixelsWide) / image.size.width
+			let gutter = panel.session.editor.gutterWidth
+			/// How dark each pixel is of the letter in a column.
+			func letter(_ column: Int) -> [Int] {
+				let left = Int((CGFloat(gutter + column) * cell.width * scale).rounded())
+				return (0..<Int(cell.height * scale)).flatMap { y in
+					(0..<Int(cell.width * scale)).map { x in
+						let colour = image.colorAt(x: left + x, y: y)?.usingColorSpace(.deviceGray)
+						return Int((1 - (colour?.whiteComponent ?? 1)) * 100)
+					}
+				}
+			}
+			let bold = letter(3), italic = letter(11), both = letter(20), plain = letter(28)
+			func ink(_ letter: [Int]) -> Int { letter.reduce(0, +) }
+			#expect(ink(plain) > 0)
+			#expect(ink(bold) > ink(plain) * 105 / 100, "\(name ?? "system")")
+			#expect(ink(both) > ink(plain) * 105 / 100, "\(name ?? "system")")
+			#expect(Set([bold, italic, both, plain]).count == 4, "\(name ?? "system")")
+		}
+	}
+
 	@Test func theTerminalsMatchAndSelectionAreDrawn() throws {
 		let (panel, _) = makePanel("alpha beta\n")
 		defer { panel.stop() }

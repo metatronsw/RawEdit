@@ -16,6 +16,15 @@ extension TokenClass {
     }
 }
 
+extension CellStyle {
+	init(_ style: CodeTextStyle) {
+		self = []
+		if style.contains(.bold) { insert(.bold) }
+		if style.contains(.italic) { insert(.italic) }
+		if style.contains(.underline) { insert(.underline) }
+	}
+}
+
 /// Syntax colours for the parts of the document that are shown, by byte offset.
 ///
 /// The scanners (`RawEditHighlight`) read a piece of bytes from its beginning and have
@@ -58,6 +67,8 @@ struct Colouring {
         var tokens: [CodeToken]
         var restarts: [Int]
         var length: Int
+		/// Bold, italic and underlined parts, for a language that has them.
+		var styles: [CodeStyledRange] = []
     }
 
     struct Segment: Sendable {
@@ -74,6 +85,7 @@ struct Colouring {
         var tokens: [CodeToken]
         /// Places to go on from, all at least `margin` before the end of the scan that found them.
         var restarts: [Int]
+		var styles: [CodeStyledRange] = []
         /// Scanning from `start` in the starting state gives these tokens (false when
         /// the segment began inside a JSON string).
         var startIsRestart = true
@@ -92,6 +104,10 @@ struct Colouring {
                 tokens[tokens.count - 1].range = last.range.lowerBound..<point
             }
             while let last = restarts.last, last > point { restarts.removeLast() }
+			while let last = styles.last, last.range.lowerBound >= point { styles.removeLast() }
+			if let last = styles.last, last.range.upperBound > point {
+				styles[styles.count - 1].range = last.range.lowerBound..<point
+			}
             end = point
         }
 
@@ -103,6 +119,9 @@ struct Colouring {
                 tokens.append(CodeToken(kind: token.kind, range: token.range.lowerBound + point..<token.range.upperBound + point))
             }
             for restart in scan.restarts where restart > 0 { restarts.append(restart + point) }
+			for one in scan.styles {
+				styles.append(CodeStyledRange(style: one.style, range: one.range.lowerBound + point..<one.range.upperBound + point))
+			}
             end = point + scan.length
         }
 
@@ -117,6 +136,10 @@ struct Colouring {
             var index = 0
             while index < restarts.count, restarts[index] < point { index += 1 }
             restarts.removeSubrange(0..<index)
+			styles.removeAll { $0.range.upperBound <= point }
+			if let first = styles.first, first.range.lowerBound < point {
+				styles[0].range = point..<first.range.upperBound
+			}
             start = point
             trusted = max(trusted, point)
             startIsRestart = true
@@ -141,7 +164,9 @@ struct Colouring {
     // MARK: Scanning (pure; also run by the background prefetch)
 
     /// Scans `bytes` in the language's starting state. `isTail`: they run to the end of the document.
-    static func scan(_ bytes: [UInt8], _ language: CodeLanguageKind, isTail: Bool) -> Scan {
+	/// `wanted`: how many of them are needed now; what may still depend on the bytes that follow is
+	/// only kept as far as that, and scanned again when more is asked for.
+    static func scan(_ bytes: [UInt8], _ language: CodeLanguageKind, isTail: Bool, wanted: Int = .max) -> Scan {
         var scanner = CodeScanner(bytes: bytes)
         language.scan(&scanner)
         var restarts = scanner.restarts
@@ -149,7 +174,12 @@ struct Colouring {
             // What was scanned just before the end may have looked for something beyond it.
             while let last = restarts.last, last > bytes.count - margin { restarts.removeLast() }
         }
-        return Scan(tokens: scanner.tokens, restarts: restarts, length: bytes.count)
+		var result = Scan(tokens: scanner.tokens, restarts: restarts, length: bytes.count)
+		if let found = language.textStyles(in: bytes) {
+			result.styles = found.ranges
+			if !isTail { result.length = min(max(found.settled, wanted), bytes.count) }
+		}
+		return result
     }
 
     /// Scans JSON `bytes` that begin inside a string.
@@ -204,8 +234,8 @@ struct Colouring {
         let to = min(range.upperBound + slack, count)
         let from = language.isRestartable ? max(range.lowerBound - lead, 0) : 0
         guard from > 0 else {
-            let scan = scan(try snapshot.bytes(in: 0..<to), language, isTail: to == count)
-            return Segment(base: 0, end: scan.length, tokens: scan.tokens, restarts: scan.restarts)
+            let scan = scan(try snapshot.bytes(in: 0..<to), language, isTail: to == count, wanted: range.upperBound)
+            return Segment(base: 0, end: scan.length, tokens: scan.tokens, restarts: scan.restarts, styles: scan.styles)
         }
         // With the byte before, to see whether `from` itself starts a line.
         let bytes = try snapshot.bytes(in: from - 1..<to)
@@ -237,7 +267,7 @@ struct Colouring {
         let start = from - 1 + first
         return Segment(
             base: start, trusted: min(range.lowerBound - start, lead / 2), end: scan.length, tokens: scan.tokens,
-            restarts: scan.restarts, startIsRestart: startIsRestart)
+            restarts: scan.restarts, styles: scan.styles, startIsRestart: startIsRestart)
     }
 
     // MARK: Lookup
@@ -245,7 +275,14 @@ struct Colouring {
     /// Tokens around some part of the document, relative to `base`.
     struct Run {
         let tokens: [CodeToken]
+		let styles: [CodeStyledRange]
         let base: Int
+
+		init(_ segment: Segment) {
+			tokens = segment.tokens
+			styles = segment.styles
+			base = segment.base
+		}
     }
 
     /// Index of the segment to use for something that begins at `offset`: one whose
@@ -289,14 +326,15 @@ struct Colouring {
             let covered = base + segments[index].end
             if range.upperBound <= covered || covered >= count {
                 segments[index].used = clock
-                return Run(tokens: segments[index].tokens, base: base)
+                return Run(segments[index])
             }
             if let resume = segments[index].resume, range.upperBound - (base + resume) <= resumeLimit {
                 let from = base + resume
                 // The further back the restart, the more is scanned ahead, so that
                 // going on costs about the same per byte either way.
                 let to = min(range.upperBound + max(slack, (range.upperBound - from) / 4), count)
-                let scan = Colouring.scan(try snapshot.bytes(in: from..<to), language, isTail: to == count)
+				let scan = Colouring.scan(
+					try snapshot.bytes(in: from..<to), language, isTail: to == count, wanted: range.upperBound - from)
                 scannedBytes += scan.length
                 segments[index].append(scan, at: resume)
                 segments[index].used = clock
@@ -304,7 +342,7 @@ struct Colouring {
                     let keep = range.lowerBound - base - lead
                     if let cut = segments[index].restarts.last(where: { $0 <= keep }) { segments[index].trim(before: cut) }
                 }
-                return Run(tokens: segments[index].tokens, base: base)
+                return Run(segments[index])
             }
         }
         guard language.isRestartable || count <= resumeLimit else { return nil }
@@ -316,7 +354,7 @@ struct Colouring {
         // (A start that was tried both ways was scanned twice.)
         scannedBytes += segment.end * (segment.startIsRestart ? 1 : 2)
         let index = add(segment)
-        return Run(tokens: segments[index].tokens, base: segments[index].base)
+        return Run(segments[index])
     }
 
     // MARK: Edits
@@ -404,7 +442,9 @@ struct Colouring {
             rows.upperBound - from.from <= plan.resumeLimit
         {
             let to = min(rows.upperBound + plan.slack, count)
-            let scan = scan(try snapshot.bytes(in: from.from..<to), plan.language, isTail: to == count)
+			let scan = scan(
+				try snapshot.bytes(in: from.from..<to), plan.language, isTail: to == count,
+				wanted: rows.upperBound - from.from)
             result.forward = (from.segment, from.from, from.covered, scan)
         }
         if let rows = backward, plan.language.isRestartable, rows.lowerBound < plan.trustedFrom,
@@ -432,11 +472,14 @@ struct Colouring {
 /// Walks the tokens of a run along one row: offsets must not decrease.
 struct TokenCursor {
     private let tokens: [CodeToken]
+	private let styles: [CodeStyledRange]
     private let base: Int
     private var index: Int
+	private var styleIndex: Int
 
     init(_ run: Colouring.Run, from offset: Int) {
         tokens = run.tokens
+		styles = run.styles
         base = run.base
         let relative = offset - run.base
         var low = 0
@@ -446,10 +489,23 @@ struct TokenCursor {
             if tokens[mid].range.upperBound <= relative { low = mid + 1 } else { high = mid }
         }
         index = low
+		low = 0
+		high = styles.count
+		while low < high {
+			let mid = (low + high) >> 1
+			if styles[mid].range.upperBound <= relative { low = mid + 1 } else { high = mid }
+		}
+		styleIndex = low
     }
 
-    /// The token class of the character at `offset`, as style bits.
+	/// The look of the character at `offset`: its token class, and bold, italic, underlined.
     mutating func style(at offset: Int) -> CellStyle {
+		while styleIndex < styles.count, styles[styleIndex].range.upperBound <= offset - base { styleIndex += 1 }
+		guard styleIndex < styles.count, styles[styleIndex].range.lowerBound <= offset - base else { return token(at: offset) }
+		return token(at: offset).union(CellStyle(styles[styleIndex].style))
+	}
+
+	private mutating func token(at offset: Int) -> CellStyle {
         let relative = offset - base
         while index < tokens.count, tokens[index].range.upperBound <= relative { index += 1 }
         guard index < tokens.count, tokens[index].range.lowerBound <= relative else { return [] }

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import RawEditMarkdownEngine
 
-private func examples(_ file: String) throws -> [(markdown: String, html: String, options: String)] {
+func examples(_ file: String) throws -> [(markdown: String, html: String, options: String)] {
 	let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures")
 	let text = try String(contentsOf: folder.appendingPathComponent(file), encoding: .utf8)
 	let fence = String(repeating: "`", count: 32)

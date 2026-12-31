@@ -22,6 +22,16 @@ import RawEditEditor
     #expect(App.sgr.count == 1 << CellStyle.usedBits)
 }
 
+@Test func boldItalicAndUnderlinedAreSentBesideTheColour() {
+	func code(_ style: CellStyle) -> String { String(decoding: App.sgr[Int(style.rawValue)], as: UTF8.self) }
+	#expect(code([.bold]) == "\u{1B}[0;1m")
+	#expect(code([.italic, .underline]) == "\u{1B}[0;3;4m")
+	#expect(code(CellStyle(token: .function).union([.bold, .italic])) == "\u{1B}[0;95;1;3m")
+	#expect(code([.bold, .selected]) == "\u{1B}[0;7;1m")
+	// The first style of a look is the one that stands for it.
+	for (index, first) in App.look.enumerated() { #expect(first <= index && App.sgr[first] == App.sgr[index]) }
+}
+
 @Test func everyAnswerOfAQuestionIsSeen() {
 	let text = "Not closed properly last time: 3 unsaved edits from 2026-12-29 11:53."
 	let options: [(key: Character, title: String)] = [("r", "restore"), ("d", "discard"), ("c", "close")]

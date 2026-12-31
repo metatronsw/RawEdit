@@ -13,7 +13,10 @@ let languageVersions: [SwiftVersion] = [.version("6")]
 let tests: [Target] = [
 	// The fixtures are read from the source folder, not bundled.
 	.testTarget(
-		name: "RawEditMarkdownEngineTests", dependencies: ["RawEditMarkdownEngine"], exclude: ["Fixtures"])
+		name: "RawEditMarkdownEngineTests",
+		dependencies: [
+			"RawEditMarkdownEngine", "CMarkGFM", .product(name: "RawEditHighlight", package: "RawEditKit"),
+		], exclude: ["Fixtures"])
 ]
 #else
 let languageVersions: [SwiftVersion] = [.v5]
