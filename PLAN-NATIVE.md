@@ -1,7 +1,7 @@
 # PLAN-NATIVE: közös szövegmag, Apple-felület és saját Markdown-nézet
 
-2026-12-31. **Az irány elfogadva (9. fejezet), az 1. lépés kész (`100ff6f`); a többi még nem
-indulhat, a kódoláshoz külön engedély kell.** Átdolgozva ugyanaznap a ThinkNodes közös
+2026-12-31. **Az irány elfogadva (9. fejezet), az 1. lépés (`100ff6f`) és a 2. (a két próba) kész; a többi
+még nem indulhat, a kódoláshoz külön engedély kell.** Átdolgozva ugyanaznap a ThinkNodes közös
 szerkesztője miatt (12. fejezet): új a sorrend, és a szövegmag WASM-ra is készül. Kinek szól: a
 RawEdit következő munkameneteinek és a ThinkNodesnak (nekik főleg az 1., a 7–9. és a 12. fejezet).
 
@@ -242,7 +242,7 @@ Mindegyik önmagában kész állapotot ad; a terminál és a Mac app közben vé
 | # | Lépés | Méret | Előfeltétel |
 |---|---|---|---|
 | 1 | Félkövér, dőlt, aláhúzott: mag, terminál, Mac. **Kész** | S–M | – |
-| 2 | **Két próba, éles kód nélkül.** P1: a rács rajza idegen felületen, nagyítva, eltolva, képpontra azonos-e nyugalomban és szerkesztve. P3: a szövegmag WASM-ban, 1 MB-os szöveggel | S–M | – |
+| 2 | **Két próba, éles kód nélkül.** P1: a rács rajza idegen felületen, nagyítva, eltolva, képpontra azonos-e nyugalomban és szerkesztve. P3: a szövegmag WASM-ban, 1 MB-os szöveggel. **Kész, mindkettő járható** (12.6) | S–M | – |
 | 3 | **Szövegmag** leválasztása (12.2), a módosítások kiadása, bevezetése és összehangolása (12.3), a rács szabályai és a közös szélességtábla (12.1) | L | 2 |
 | 4 | `EditorController`, dobozba ágyazás, pontos cellaszélesség, parancslista (12.1) | L | 3, P1 |
 | 5 | Blokkindex; Markdown-színezés bármekkora fájlban | L | 3 |
@@ -398,15 +398,22 @@ közös tábla**, a Unicode adataiból előállítva, mindkét programnak és a 
 
 - U+0300 alatt minden jel 1 cella; a tabulátort a rács kezeli.
 - `Mn`, `Me`, `Cf` kategória: 0. East Asian Width `W` és `F`: 2. Minden más: 1.
-- **Összetett emodzsi**: minden jel a saját szélességét kapja, az összekötő (U+200D) és a színező jel
-  (U+FE0F) nullát. A szélesség így nem függ a szomszédos jelektől; az összefűzött emodzsi részei külön
-  látszanak, mint ma. (Javaslat, a ThinkNodes még nem látta.)
+- **Összetett emodzsi** (elfogadva 2026-12-31): minden jel a saját szélességét kapja, az összekötő
+  (U+200D) nullát; az összefűzött emodzsi részei külön látszanak, mint ma, tehát a rajzoló is külön
+  rajzolja őket.
+- **Színező jel (U+FE0F)**: maga nulla, de ha közvetlenül olyan 1 cellás jel után áll, amelynek a Unicode
+  szerint van emodzsi-változata (`emoji-variation-sequences.txt`, a 0–9, `#`, `*` kivételével), az a jel
+  2 cella lesz (❤ + FE0F, ⚠ + FE0F). 2 cellás jel után nem változtat. Sortörés nem választhatja el őket.
+  A szélesség tehát egyetlen helyen függ a következő jeltől; ezt a tördelő, az oszlopszámolás és a hosszú
+  sorok ellenőrzőpontjai is vegyék figyelembe.
 - **Mi változik nálunk [E]**: a ✅ ❌ ⭐ ⚡ 🟢 ma 1, helyesen 2; a 🌶 ma 2, helyesen 1. A Unicode 13
   adataival mintegy 8600 jel tér el, szinte mind emodzsi és ritka írás; a betűk és az általános
   írásjelek nem. A tábla készítésekor a legfrissebb Unicode kell, és a változata legyen beleírva.
 
-**Közös minták** (szöveg, oszlopszám, sorkezdetek bájtban): a ThinkNodes írja, mindkét tárban teszt
-lesznek. Még nem készültek el.
+**Közös minták** (szöveg, oszlopszám, sorkezdetek bájtban): a ThinkNodes elkészítette, 46 eset, a
+`grid-rows.json` a tárában (még nincs commitolva, itt még nem próbáltuk; az FE0F-re a
+fenti szabályt követi). Három szabály, amely a leírásból hiányzott: nulla széles jel előtt nem törhet a sor; CRLF végén a
+CR nem foglal cellát; kötőjel után nem ASCII betű előtt nincs törés, kérdőjel után van.
 
 ### 12.2 A szövegmag
 
@@ -415,8 +422,8 @@ nem másolat készül. Benne: darabtábla, módosítás, visszavonás, sorindex,
 `Editor` kurzora, kijelölése, rácsa és szerkesztési szabályai.
 
 - **Próbafordítás másolaton** (Embedded Swift, wasm32) **[E]**: 95 hiba, szinte mind a fájlkezelés, a
-  napló, az `NSLock` és az üzenetszövegek miatt. A `RawEditEditor` nem importál Foundationt. A
-  típusellenőrzés itt még elakad, mögötte lehetnek további hibák: ezért kell előbb a P3.
+  napló, az `NSLock` és az üzenetszövegek miatt. A `RawEditEditor` nem importál Foundationt. Ezek
+  leválasztása után kevés igazítás kellett, és az egész lefordult és futott (12.6, P3).
 - **A napló** ma a `Document`-be van beépítve. A szövegmag a változásait jelenti, a napló erre
   iratkozik fel, a mai sorrend és védelem megtartásával.
 - **Zár**: a sorindex háttérszálon töltődik; WASM-ban nincs szál, ott a zár üres és az index azonnal kész.
@@ -527,7 +534,57 @@ dönt. A gépen egyszerre csak egy fordítás fusson.
 | **Sikeres, ha** | 0 eltérő képpont a nyugalmi és a kurzor, kijelölés nélküli szerkesztési kép között; egészben és részletekben festve is; átlátszó háttérrel is | 10 000 véletlen módosítás, visszavonás és újra után bájtra és soronként azonos a natívval; egy leütéstől a látható sorokig 5 ms alatt (a mediánt és a legrosszabb értéket is kiírva); a natív `PerformanceTests` nem romlik |
 | **Ha nem** | a dobozba ágyazás nyugalomban is a szerkesztő rétegét használja | a mag kisebb része megy át: szöveg, módosítás, visszavonás, rács; az `Editor` többi része natív marad |
 
-A P3 méri a modul méretét is; arra előre nem mondunk számot.
+#### Eredmény (2026-12-31, Intel i5-7600, macOS 13.7) **[E]**
+
+Másolatokon, ideiglenes mappában készült; éles kód nem változott, ezért a natív `PerformanceTests` sem futott.
+
+**P1: járható, két feltétellel.** 144 beállítás (kerekített és pontos cellaszélesség, két betű, négy
+nagyítás, három eltolás, fedő és átlátszó háttér):
+
+- Egészben festve a szerkesztés utáni kép mindig képpontra azonos a nyugalmival, 0 eltérés.
+- Részletekben festve csak akkor 0, ha (1) az újrafestett terület **egész képpontra van kerekítve**, és
+  (2) a felette és alatta lévő **egy-egy sor is újrarajzolódik**, a területre vágva. Az első nélkül
+  legfeljebb 43 842, a második nélkül 238 képpont tér el (a betűk kilógnak a sorukból). A `GridPainter`
+  ma egyiket sem teszi meg: a 4. lépésbe tartozik.
+- `NSView` és fedő hátterű `CALayer`: 0 eltérés. **Átlátszó `CALayer`** a vászonra közvetlenül festett
+  képhez képest legfeljebb 2/255 árnyalattal más (a keverés kerekítése); ha nyugalomban és szerkesztve is
+  rétegbe kerül, ez sem számít.
+- Nem próbáltuk: iOS, a ThinkNodes valódi vászna, élő képernyő.
+
+**P3: járható, egy javítandóval.** A darabtábla, az `Editor`, a színezők és a reguláris kifejezések
+együtt fordulnak Embedded Swiftre; `libswiftUnicodeDataTables` is kell hozzá. A modul **764 KB, tömörítve
+279 KB**.
+
+- **Mit kellett igazítani**: típusos hibajelzés (`throws(RawEditError)`), hat hely, ahol a szabványkönyvtár
+  `any Error`-t adna tovább, négy kulcsútvonal, a fájl és a napló leválasztása. Az `Int` ott 32 bites.
+- **Azonosság**: hat 1 MB-os vagy 250 KB-os minta, hét beállítással, mindegyiken 10 000 véletlen lépés (gépelés, törlés, csere,
+  visszavonás, újra, keresés, görgetés): a teljes szöveg, a sorkezdetek, minden cella, a kurzor és az
+  állapotsor adatai végig egyeztek a módosítatlan natív maggal. Chromiumban és WebKitben három minta ×
+  1000 lépés is ugyanazt adta.
+- **Leütéstől a kész sorokig**, 100 × 40 cella, ms (medián / legrosszabb megismételhető érték; a „szerkesztett”
+  2000 lépés után, 1100–1300 darabbal). A böngésző saját rajzolása nincs benne:
+
+| Minta | Node | Chromium | WebKit |
+|---|---|---|---|
+| 1 MB magyar szöveg | 0,23 / 0,33 | 0,22 / 0,38 | 0,24 / 0,38 |
+| 1 MB shell, színezve | 0,22 / 0,62 | 0,20 / 0,55 | 0,22 / 0,66 |
+| 1 MB Markdown (színezés nélkül, 256 KB fölött) | 0,18 / 0,29 | 0,17 / 0,30 | 0,18 / 0,32 |
+| 250 KB Markdown, színezve | 2,5 / 4,5 | 2,6 / 4,4 | 3,0 / **5,2** |
+| 250 KB Swift, színezve | 1,4 / 2,2 | 1,2 / 1,9 | 1,4 / 2,3 |
+| 1 MB egysoros JSON, tördelve | 0,25 / 0,38 | 0,21 / 0,33 | 0,28 / 0,38 |
+| ugyanaz tördelés nélkül | 0,47 / 2,2 | 0,44 / 2,0 | 0,52 / 2,0 |
+| ugyanaz tördelés nélkül, szerkesztett | 4,1 / **9,0** | 3,7 / **8,6** | 4,8 / **10,9** |
+
+- A natív mag ugyanezt nagyjából ugyanennyi idő alatt végzi. Egyszeri kiugrások voltak (Node 26 ms, WebKit
+  58 ms, natívan 110 ms), ugyanazokat a leütéseket megismételve eltűntek.
+- **Az 5 ms-ot egy eset lépi túl érdemben**: tördelés nélkül, óriási sorok között gépelve. Mérve natívan is:
+  minden leütésnél a sorok végének keresése (`lineFeed(atOrAfter:)`) legfeljebb 1 MB-ot olvas végig, pedig a
+  memóriában lévő szövegnek teljes sorindexe van. A 3. lépésben az indexből kell venni; a natív RawEditet is
+  gyorsítja. A javítás hatása nincs kimérve.
+- Nem próbáltuk: módosítások kiadása és összehangolása (még nincs ilyen kód), Firefox, telefon, a Chrome maga
+  (nincs a gépen; a beépített böngésző Chromium 156-os), a Safari maga (a rendszer WebKitje futott).
+- A Tolsztoj-szöveg és a 10 MB-os JSON nincs ezen a gépen, a minták a tár szövegeiből és generált JSON-ból
+  készültek.
 
 ### 12.7 Mit vehet át a ThinkNodes, lépésenként
 
@@ -544,5 +601,4 @@ A P3 méri a modul méretét is; arra előre nem mondunk számot.
 
 ### 12.8 Nyitott kérdések
 
-- Az összetett emodzsi szélessége (12.1): elfogadják-e a javaslatot.
 - 1 MB fölötti fájl a böngészőben, darabokban: külön terv, később.
