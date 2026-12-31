@@ -23,14 +23,14 @@ for file in $c/src/*.c $c/extensions/*.c Tests/Wasm/libc.c; do
 	pids+=($!)
 	(( ${#pids[@]} % 4 )) || wait "${pids[@]: -4}"
 done
-"$bin/swiftc" -parse-as-library -wmo -O -swift-version 6 -target $target -module-name Engine \
+"$bin/swiftc" -parse-as-library -wmo -O -swift-version 6 -target $target -module-name Engine -package-name engine \
 	-enable-experimental-feature Embedded -Xfrontend -disable-stack-protector \
 	-I $c/include -Xcc -isystem -Xcc Tests/Wasm/include \
 	-c -o "$work/objects/engine-swift.o" \
 	../RawEditKit/Sources/RawEditHighlight/*.swift Sources/RawEditMarkdownEngine/*.swift Tests/Wasm/Boundary.swift
 for pid in "${pids[@]}"; do wait "$pid"; done
 # A function that is missing becomes an import, and check.mjs names it.
-"$bin/wasm-ld" "$work"/objects/*.o --no-entry --export=md_buffer --export=md_render --export=md_result \
+"$bin/wasm-ld" "$work"/objects/*.o --no-entry --export=md_buffer --export=md_render --export=md_write --export=md_result \
 	--allow-undefined --gc-sections --strip-debug -z stack-size=1048576 -o "$work/engine.wasm"
 echo "engine.wasm: $(($(wc -c < "$work/engine.wasm") / 1024)) KB, $(($(gzip -9 -c "$work/engine.wasm" | wc -c) / 1024)) KB compressed"
 "$node" Tests/Wasm/check.mjs "$work/engine.wasm" Tests/RawEditMarkdownEngineTests/Fixtures/thinknodes.json $folder

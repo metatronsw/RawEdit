@@ -23,8 +23,10 @@ jelenleg a terminálos és a macOS-es (AppKit) felület létezik.
   eltér.
 - **A macOS appot érintő minden változtatás után** építs új debug buildet és indítsd
   el, hogy a felhasználó rögtön kipróbálhassa (2026-12-28-i kérés):
-  `make debug-app SWIFT=… BUILD=…`, majd `open -n RawEdit.app`. Csak azt a futó
-  példányt állítsd le, amelyet te indítottál; a felhasználóét ne.
+  `make debug-app SWIFT=… BUILD=…`, majd `open RawEdit.app`. **Egyszerre mindig csak egy
+  példány fusson** (2026-12-31-i kérés): indítás előtt zárd be a futót, kérdés nélkül, akkor is,
+  ha a felhasználó nyitotta meg. `kill PID`-del (sima TERM, soha nem `-9`): így a nem mentett
+  szerkesztés a naplóban megmarad, és a fájl következő megnyitásakor visszaállítható.
 - **A README szövege a felhasználóé**: a platformokról (macOS, Linux, FreeBSD,
   Windows, mindegyikhez terminálos változat) és a szkriptelhetőségről (Lua, Swift)
   szóló állításokat ne írd át és ne tegyél melléjük megjegyzést.
@@ -275,6 +277,12 @@ A terv a `PLAN-MARKDOWN.md`. View > Markdown (⌥⌘1–3), csak a Macen; a mód
   `render(utf8:)` bájtból bájtba dolgozik és Embedded Swiftben, WASM-ra is fordul (Unicode-táblát
   igénylő művelet ne kerüljön bele); próbája a `Tests/Wasm/check.sh`, a `make test` nem futtatja:
   `SWIFT_BIN=~/X-Code/RunTime/Swift/6.3/usr/bin NODE=~/X-Code/RunTime/NodeJS/current/bin/node`.
+- **Saját elemző** (2026-12-31, a `PLAN-NATIVE.md` 6. lépése, 12.12): `MarkdownDocument` a
+  `RawEditHighlight`-ban (blokkok: `MarkdownBlockParser`, a sorok belseje: `MarkdownInlines`), az oldalt a
+  `MarkdownWriter` írja (`MarkdownHTML.write`). **A lapot még a cmark adja**; a `WriterTests` a kettőt bájtra
+  összeveti, a cmark furcsaságaival együtt. Az `Editor` kiemelése és a blokkindex már ezt az elemzőt használja.
+  A `MarkdownTables.swift` gépi: `RawEditKit/Support/markdown-tables.py`. Ha eltérés gyanús, több véletlen
+  szöveg: `RAWEDIT_MARKDOWN_ROUNDS=10`.
 - **A lap szkriptje tiltva van**, a miénk (`MarkdownPreview.script`) elkülönített világban fut,
   `callAsyncJavaScript`-tel. Képet csak a `rawedit-file:` séma ad, a befogadó függvényén át.
 - **Követés**: a `marks` tábla (forrássor ↔ hely a lapon) a `data-sourcepos`-ból készül, és a
@@ -497,7 +505,7 @@ ami a kódból nem látszik azonnal.
   újrakezdési pontja, ezért csak 256 KiB-ig színeződnek, mindig a fájl elejétől
   (pontosan, de minden gépelés a fájl elejétől a képig elemez).
 - **Markdown bármekkora fájlban** (2026-12-31, a `PLAN-NATIVE.md` 5. lépése; mérés a 12.11-ben):
-  - `MarkdownState`: ami egy sor elején nyitva van (kerítés, lista, idézet, HTML), a színek és a
+  - `MarkdownState`: ami egy sor elején nyitva van (`Open` lista a blokkokról, kívülről befelé), a színek és a
     stílusok elemzőjének külön, mert a kettő nem mindenben egyezik. Bekezdés közepén nincs ilyen hely;
     ezért 64 KiB-nál (`longestLine`) hosszabb bekezdés több darabnak számít, és a sort is az első 64 KiB-ja dönti el.
   - `BlockIndex` (`RawEditEditor`): kb. 64 KiB-onként egy állapot, a háttérben készül
@@ -570,7 +578,7 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 240 teszt (Swift Testing) tíz tesztcélban (2026-12-31, macOS). Az
+- `make test`: 257 teszt (Swift Testing) tíz tesztcélban (2026-12-31, macOS). Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az
@@ -589,6 +597,9 @@ a `%` és az `F1 help`.
   belső hangolói (`longLineLimit`, `columnReach`, `checkpointSpacing`,
   `columnJobSlice`, `countReach`, `editReach`, `estimateReach`) azért `internal`-ok,
   hogy a tesztek kicsire állíthassák őket.
+- **Ha egy alsó modul adatszerkezete változik**, a növekményes build a rá épülő másik csomag moduljait néha nem
+  fordítja újra, és a tesztek „signal code 11"-gyel állnak le. Ilyenkor nem a kódot kell keresni: a build
+  mappából a `.build` nevű modulmappákat kell törölni, és újra fordítani.
 - A terminálos felületet eddig Python pty-szkriptek ellenőrizték (pty + `pyte`
   képernyőemuláció: görgetés egyezik-e a teljes újrarajzolással, billentyűk,
   állapotsor-kattintások, késleltetés). Ezek ideiglenes mappában voltak, **nincsenek

@@ -15,6 +15,10 @@ clang without `CMARK_THREADING`. The functions of the C library are up to the pr
 `Tests/Wasm` has the few that are needed, and `Tests/Wasm/check.sh` builds a module and runs the
 samples on it (Swift 6.3 and Node).
 
+`MarkdownHTML.write(utf8:)` gives the same page from RawEdit's own parser (`MarkdownDocument` in
+`RawEditHighlight`), without cmark. RawEdit does not use it yet; the tests compare the two byte
+for byte. More random texts than usual: `RAWEDIT_MARKDOWN_ROUNDS=10`.
+
 - `Sources/CMarkGFM` is a copy of cmark-gfm from
   [swift-cmark](https://github.com/swiftlang/swift-cmark) **0.6.0** (commit `b022b083`):
   `src/*.c`, `src/*.inc`, `extensions/*.c`, `extensions/*.h` and the headers of both

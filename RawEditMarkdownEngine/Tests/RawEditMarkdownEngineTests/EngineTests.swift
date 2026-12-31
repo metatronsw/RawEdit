@@ -81,7 +81,7 @@ func examples(_ file: String) throws -> [(markdown: String, html: String, option
 }
 
 /// What ThinkNodes wants: its page is edited in place, so these must not change by themselves.
-private let thinkNodes: MarkdownHTML.Options = {
+let thinkNodes: MarkdownHTML.Options = {
 	var options = MarkdownHTML.Options()
 	options.keepsSpaces = true
 	options.marksPictures = true

@@ -13,20 +13,20 @@ package struct MarkdownState: Equatable, Sendable {
 		/// The language that its content is coloured in; nil if it has one colour.
 		package let language: CodeLanguageKind?
 	}
-	struct Fence: Equatable, Sendable { let byte: UInt8, length: Int32, quotes: Int32 }
-	/// What an HTML block goes on until.
-	enum HTMLEnd: UInt8, Sendable { case blankLine, comment, rawTag }
+	/// A block that goes on after the line before.
+	struct Open: Equatable, Sendable {
+		let kind: MarkdownBlock.Kind
+		/// Of a list or a fence; the kind of raw HTML.
+		let sign: UInt8
+		/// The columns before the text of an item, the length and the indent of a fence, the columns of a table.
+		let amount: Int32
+		/// Only for the innermost: an item with nothing in it ends with a blank line.
+		let hasContent: Bool
+	}
 
 	package var code: Code?
-	/// The rest is for the styles.
-	var fence: Fence?
-	var html: HTMLEnd?
-	var isInTable = false
-	/// The last list item has nothing in it so far.
-	var isItemEmpty = false
-	var quotes: Int32 = 0
-	/// Where the content of each open list item begins, in columns.
-	var items: [Int] = []
+	/// The rest is for the styles: from the outermost one.
+	var open: [Open] = []
 
 	/// Where a file begins.
 	package init() {}
@@ -96,6 +96,6 @@ package struct MarkdownBlocks: Sendable {
 		marks = walker.marks
 		met = walker.met
 		openLine = bytes.last == MarkdownBytes.newline || bytes.isEmpty ? nil : walker.lastLine
-		end = walker.state
+		end = walker.end
 	}
 }

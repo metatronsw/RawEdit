@@ -77,6 +77,18 @@ public enum MarkdownHTML {
 		return bytes
 	}
 
+	/// The same page from the parser of RawEdit itself, without cmark. RawEdit does not use it yet: the tests compare
+	/// the two, byte for byte.
+	public static func write(
+		utf8 text: [UInt8], places: Bool = true, options wanted: Options = Options()
+	) -> [UInt8] {
+		var writer = MarkdownWriter(text, places: places, options: wanted)
+		var bytes = writer.write()
+		if wanted.marksPictures { bytes = PageTouches.markedPictures(bytes) }
+		if wanted.keepsSpaces { bytes = PageTouches.keptSpaces(bytes) }
+		return bytes
+	}
+
 	private static func bytes(of text: UnsafePointer<CChar>) -> [UInt8] {
 		#if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
 		let count = strlen(text)
@@ -135,7 +147,7 @@ public enum MarkdownHTML {
 	}
 
 	/// What stands after the fence: a file extension, or the usual name of a language.
-	private static func language(named info: [UInt8]) -> CodeLanguageKind? {
+	static func language(named info: [UInt8]) -> CodeLanguageKind? {
 		var word: [UInt8] = []
 		for byte in info {
 			if byte == 0x20 || byte == 0x09 || byte == UInt8(ascii: "{") || byte == UInt8(ascii: ",") { break }
@@ -161,7 +173,7 @@ public enum MarkdownHTML {
 		}
 	}
 
-	private static func addColoured(
+	static func addColoured(
 		_ code: [UInt8], _ language: CodeLanguageKind, limit: Int, steps: inout Int, to html: inout [UInt8]
 	) {
 		var scanner = CodeScanner(bytes: code, steps: steps)

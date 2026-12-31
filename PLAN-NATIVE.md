@@ -1,6 +1,6 @@
 # PLAN-NATIVE: közös szövegmag, Apple-felület és saját Markdown-nézet
 
-2026-12-31. **Az irány elfogadva (9. fejezet), az 1. (`100ff6f`), a 2. (a két próba), a 3. (szövegmag) és a 4. lépés (`EditorController`, rajz a dobozban) kész; a többi
+2026-12-31. **Az irány elfogadva (9. fejezet), az 1–6. lépés kész (8. fejezet); a többi
 még nem indulhat, a kódoláshoz külön engedély kell.** Átdolgozva ugyanaznap a ThinkNodes közös
 szerkesztője miatt (12. fejezet): új a sorrend, és a szövegmag WASM-ra is készül. Kinek szól: a
 RawEdit következő munkameneteinek és a ThinkNodesnak (nekik főleg az 1., a 7–9. és a 12. fejezet).
@@ -246,7 +246,7 @@ Mindegyik önmagában kész állapotot ad; a terminál és a Mac app közben vé
 | 3 | **Szövegmag** leválasztása (12.2), a módosítások kiadása, bevezetése és összehangolása (12.3), a rács szabályai és a közös szélességtábla (12.1). **Kész** (12.9) | L | 2 |
 | 4 | `EditorController`, dobozba ágyazás, pontos cellaszélesség, parancslista (12.1). **Kész** (12.10) | L | 3, P1 |
 | 5 | Blokkindex; Markdown-színezés bármekkora fájlban. **Kész** (12.11) | L | 3 |
-| 6 | Saját Markdown-elemző, HTML-kimenettel, összevetve a cmarkkal | L | 5 |
+| 6 | Saját Markdown-elemző, HTML-kimenettel, összevetve a cmarkkal. **Kész** (12.12) | L | 5 |
 | 7 | Közös tördelő (külön, előbb átadva), majd natív nézet macOS-en, a WebKites mellett, kapcsolóval | L | 4, 6, a ThinkNodes P2 próbája |
 | 8 | Képpontos görgetés és a szerkesztés alatti szöveg (Mac) | M | 4 |
 | 9 | Natív Markdown-nézet iOS-en | M | 7 |
@@ -362,7 +362,8 @@ Ha később bekerülnek, mind kikapcsolható legyen.
 
 **Előkészítés a saját formátumnak**: a jelek és jelentésük egy táblában legyenek, ne a kódban
 szétszórva. Így az új formátum ugyanazt az elemzőt kapja más táblával, a Markdowné pedig szabványos
-marad.
+marad. **A 6. lépésben ez nem készült el**: a jelek a kódban vannak, mert a cmarkkal bájtra egyező
+viselkedés sok kivételt kíván. A saját formátum előtt kell pótolni.
 
 ## 12. Közös szerkesztő a ThinkNodesszal
 
@@ -595,7 +596,7 @@ együtt fordulnak Embedded Swiftre; `libswiftUnicodeDataTables` is kell hozzá. 
 | 3. | szövegmag és `Editor` natívan és WASM-ra; módosítások ki és be, összehangolva; a rács szabályai (`GridRules`) és a közös szélességtábla. A böngészős rácshoz ez elég. |
 | 4. | dobozba ágyazható rajz, `EditorController`, a pontos cellaszélesség beállításként, parancslista |
 | 5. | Markdown-színezés 256 KB fölött is, címsorok listája |
-| 6. | saját elemző jelhelyekkel és HTML-kimenettel |
+| 6. | saját elemző jelhelyekkel (`MarkdownDocument`) és HTML-kimenettel (`MarkdownHTML.write`) |
 | 7. | előbb a közös tördelő (WASM-ra is), utána a natív Markdown-nézet macOS-re |
 | 9., 10. | natív Markdown-nézet, illetve szerkesztő iPaden és iPhone-on |
 
@@ -709,3 +710,43 @@ Index: 12 MB 41 ms; 10 GB-os fájl 86 s (lemezről), 163 000 hely, 25 MB memóri
 mérés a fenti hibajavítások előtt készült.)
 
 **Nincs kipróbálva**: Linux, iOS-en futás (lefordul), böngésző (csak Node), a ThinkNodes kódja.
+
+### 12.12 A 6. lépés eredménye (2026-12-31)
+
+**Elemző** (`RawEditHighlight`, csak szabványkönyvtár, WASM-ban is): `MarkdownDocument`. Két lépcső: a blokkok
+előre, a sorok belseje (`inlines(of:budget:)`) csak a kért blokkra. Egy blokk 56 bájt, egy sor 12; a szöveget nem másolja: 8 MB-os
+szöveghez 7,6 MB. Minden rész tudja, melyik bájtokból lett (`ranges(of:in:)`), táblázatban és idézetben is. Nem
+önhívó, tehát a mélység nem okoz gondot.
+
+**Egy helyen a szabályok**: az `Editor` félkövér és dőlt kiemelése, a blokkindex és a címsorok listája is ezt az
+elemzőt használja; a régi `MarkdownStyles` elemzője megszűnt.
+
+**HTML** (`MarkdownHTML.write`): külön író a motor csomagjában. **A lapot továbbra is a cmark adja**; hogy
+kiváltsa-e, külön döntés.
+
+**Összevetés a cmarkkal [E]**: bájtra azonos a szabvány 672 és a bővítések 30 példáján (idézetben, listában, CRLF-fel,
+csonkán is), a ThinkNodes mintáin (a kimenetükön is), a 727 fájlos mintamappán és 1,8 millió véletlen szövegen,
+sorhelyekkel és nélkülük. WASM-ban is, 2894 oldalon. A mag
+WASM-mérete 960 KB-ról 1055 KB-ra nőtt (tömörítve 339-ről 373 KB-ra).
+
+**Szándékos eltérés, összesen kettő**, mindkettő lábjegyzetnek látszó, de nem létező névnél:
+- `[^[]]` és hasonlók: a cmark a név vége után tovább olvas a memóriában, és a lapja ott megszakad; a mienk
+  kiírja a szöveget.
+- `[^név]`, ha a névben kód vagy HTML és sortörés is van: a cmark mást ír sorhelyekkel és nélkülük; a mienk
+  mindkétszer ugyanazt.
+
+A cmark többi furcsaságát átvettük, hogy a két lap egyezzen (pl. feladat jelölője idézetben nem számít annak).
+
+**Sebesség [E]** (i5-7600, kiadási fordítás):
+
+| | cmark | saját |
+|---|---|---|
+| 1 MB (a tár leírásai) HTML-re | 62 ms | 34 ms |
+| 8 MB HTML-re | 520 ms | 272 ms |
+| ebből a blokkok, 8 MB | – | 38 ms |
+
+Az 50 lassításra szánt alakzat mindegyikén a hosszal arányos az idő. Az `Editor` sebessége (gépelés, lapozás, ugrás) a
+mérés szórásán belül maradt; a blokkindex 8 MB-on 31 ms helyett 36 ms.
+
+**Nem készült el**: a jelek táblája (11.4). **Nincs kipróbálva**: Linux, iOS-en futás (lefordul), böngésző (csak Node), a
+ThinkNodes kódja.

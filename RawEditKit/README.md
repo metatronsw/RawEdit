@@ -132,3 +132,25 @@ file does not have comes out in English. `TextTable.problems()` tells what is mi
   by `Support/character-widths.py` from the Unicode data.
 - What a front end needs must be `public`; nothing here may know about a front end.
 - Tests: `make test-kit` one folder up, or `swift test` here.
+
+### What a Markdown text is made of
+
+`RawEditHighlight` has a parser of its own for GitHub's Markdown, without dependencies. It makes
+two steps: the blocks of the whole text, then what is inside of a line, only for the blocks that
+are asked for. Every part knows the bytes that it was made from:
+
+```swift
+let document = MarkdownDocument(bytes)
+var budget = document.nameBudget  // the same variable for all the blocks
+for (index, block) in document.blocks.enumerated() where block.kind.hasInlines {
+	let inlines = document.inlines(of: index, budget: &budget)
+	var next = inlines.first
+	while let one = next {
+		let part = inlines.parts[one]  // its kind; `firstChild` for what is in it
+		print(block.kind, part.kind, document.ranges(of: part.whole, in: index))
+		next = part.next
+	}
+}
+```
+
+It holds the whole text in memory (up to 2 GB). Raw HTML is recognized, but not interpreted.
