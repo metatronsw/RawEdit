@@ -15,6 +15,14 @@ public final class CoreTextRenderer: NSView, FrameRenderer {
 		didSet { if fontName != oldValue { loadFont() } }
 	}
 
+	public var cellShape: CellShape {
+		get { painter.cellShape }
+		set {
+			painter.cellShape = newValue
+			needsDisplay = true
+		}
+	}
+
 	public var palette: (_ isDark: Bool) -> EditorPalette = EditorPalette.system {
 		didSet { needsDisplay = true }
 	}
@@ -38,7 +46,9 @@ public final class CoreTextRenderer: NSView, FrameRenderer {
 	required init?(coder: NSCoder) { fatalError("not used") }
 
 	public override var isFlipped: Bool { true }
-	public override var isOpaque: Bool { true }
+	/// Not with paper that can be seen through: what is behind the view shows then.
+	public override var isOpaque: Bool { palette(isDark).paper.alpha >= 1 }
+	private var isDark: Bool { effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
 	/// Events go to the view this one sits in.
 	public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -67,8 +77,7 @@ public final class CoreTextRenderer: NSView, FrameRenderer {
 	public override func draw(_ dirtyRect: NSRect) {
 		guard let context = NSGraphicsContext.current?.cgContext else { return }
 		state.isCursorVisible = isCursorVisible
-		let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-		painter.draw(grid, in: context, dirty: dirtyRect, palette: palette(isDark), state: state)
+		painter.draw(grid, in: context, dirty: dirtyRect.intersection(bounds), palette: palette(isDark), state: state)
 	}
 }
 

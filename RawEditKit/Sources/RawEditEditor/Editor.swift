@@ -77,6 +77,8 @@ public final class Editor {
     public private(set) var width: Int
     public private(set) var height: Int
     public var clipboard: [UInt8] = []
+	/// Plain movement selects, for keyboards that do not report Shift (`toggleSelecting`).
+	public internal(set) var isSelecting = false
     /// Set when a command could not be carried out; the front end shows and clears it.
     public var notice: CodedText?
 

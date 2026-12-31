@@ -11,6 +11,24 @@ public enum CursorShape: Sendable {
 	case block
 }
 
+/// The size of the cells, where it should not come from the font alone.
+public struct CellShape: Equatable, Sendable {
+	/// The width as a part of the font size (1 = as wide as the font is high). With the same
+	/// value every program has the same columns, whatever its font is and however far it is
+	/// zoomed. Nil: as wide as the font's characters, made up to half a point.
+	public var width: CGFloat?
+	/// The height of a row in points; nil for the font's own.
+	public var height: CGFloat?
+	/// From the top of a row down to where the letters stand; nil puts them in the middle.
+	public var baseline: CGFloat?
+
+	public init(width: CGFloat? = nil, height: CGFloat? = nil, baseline: CGFloat? = nil) {
+		self.width = width
+		self.height = height
+		self.baseline = baseline
+	}
+}
+
 /// Draws a grid of cells into a graphics context with Core Text: every cell at its own
 /// place, glyph by glyph, in a fixed-width font (and whatever font has a character
 /// that one lacks). Knows nothing of views, so any system with Core Graphics can use it.
@@ -21,6 +39,11 @@ public final class GridPainter {
 	/// The font of the grid; a fixed-width one, or characters will overlap.
 	public var font: CTFont {
 		didSet { loadFont() }
+	}
+
+	/// The size of the cells, where the font's own is not wanted.
+	public var cellShape = CellShape() {
+		didSet { if cellShape != oldValue { measure() } }
 	}
 
 	/// What is drawn besides the cells.
@@ -40,6 +63,7 @@ public final class GridPainter {
 	/// The grid's font first, then its bold, italic and bold italic faces, then the fonts
 	/// found for characters that these do not have.
 	private var fonts: [CTFont] = []
+	/// From the top of a row to where the letters stand.
 	private var ascent: CGFloat = 12
 	/// For each character seen so far, with its face in the bits above it (and one more bit for
 	/// its form as an emoji): which font draws it and with which glyph (0 = none does).
@@ -55,17 +79,25 @@ public final class GridPainter {
 	private func loadFont() {
 		fonts = [font]
 		glyphs = [:]
+		loadFaces(measure())
+	}
+
+	/// Works out the cells, and returns how wide the font's characters are.
+	@discardableResult
+	private func measure() -> CGFloat {
 		let up = CTFontGetAscent(font).rounded(.up)
 		let down = CTFontGetDescent(font).rounded(.up)
 		let gap = CTFontGetLeading(font).rounded(.up)
-		ascent = up
 		var letter: [UniChar] = [0x4D]
 		var glyph: [CGGlyph] = [0]
 		CTFontGetGlyphsForCharacters(font, &letter, &glyph, 1)
 		let advance = CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, nil, 1)
 		// Whole half points, so that cells meet without seams on any screen.
-		cellSize = CGSize(width: max((advance * 2).rounded(.up) / 2, 1), height: max(up + down + gap, 1))
-		loadFaces(advance)
+		let width = cellShape.width.map { $0 * CTFontGetSize(font) } ?? (advance * 2).rounded(.up) / 2
+		let height = cellShape.height ?? up + down + gap
+		cellSize = CGSize(width: max(width, 1), height: max(height, 1))
+		ascent = cellShape.baseline ?? (cellShape.height == nil ? up : (height - up - down) / 2 + up)
+		return advance
 	}
 
 	/// The faces have to be as wide as the regular one; what the family lacks is made from it.
@@ -142,13 +174,50 @@ public final class GridPainter {
 		return token == .none ? 0 : 4 + Int(token.rawValue)
 	}
 
-	/// Draws the part of `grid` that lies in `dirty`. The context's y must grow
-	/// downwards (as in a flipped view), with the grid's top left corner at 0, 0.
+	/// Draws the grid of a box: `box` begins at 0, 0 of the context, whose y must grow
+	/// downwards. Nothing is drawn in the margins.
 	public func draw(
-		_ grid: Frame?, in context: CGContext, dirty: CGRect, palette: EditorPalette, state: State = State()
+		_ grid: Frame?, in context: CGContext, box: GridBox, dirty: CGRect = .infinite, palette: EditorPalette,
+		state: State = State(), clears: Bool = false
 	) {
-		context.setFillColor(palette.paper)
-		context.fill(dirty)
+		let area = box.content.intersection(dirty)
+		guard !area.isEmpty else { return }
+		context.saveGState()
+		defer { context.restoreGState() }
+		context.translateBy(x: box.margins.left, y: box.margins.top)
+		draw(
+			grid, in: context, dirty: area.offsetBy(dx: -box.margins.left, dy: -box.margins.top), palette: palette,
+			state: state, clears: clears)
+	}
+
+	/// The box for this font, with so much room.
+	public func box(size: CGSize, margins: GridMargins = GridMargins()) -> GridBox {
+		GridBox(size: size, margins: margins, cellSize: cellSize)
+	}
+
+	/// Draws the part of `grid` that lies in `dirty`, made up to whole pixels. The context's y
+	/// must grow downwards (as in a flipped view), with the grid's top left corner at 0, 0; it
+	/// may be zoomed and moved by any amount. The same frame always gives the same pixels,
+	/// drawn at once or in parts.
+	///
+	/// Paper that can be seen through is laid over what the context has there. `clears` wipes
+	/// that first: for drawing a part anew in a layer that belongs to the grid alone.
+	public func draw(
+		_ grid: Frame?, in context: CGContext, dirty: CGRect, palette: EditorPalette, state: State = State(),
+		clears: Bool = false
+	) {
+		context.saveGState()
+		defer { context.restoreGState() }
+		// Half a pixel would be painted over once more each time. (The little that is taken off
+		// is for areas that miss a whole number by the last digits.)
+		let pixels = context.convertToDeviceSpace(dirty).insetBy(dx: 0.001, dy: 0.001).integral
+		let dirty = context.convertToUserSpace(pixels)
+		context.clip(to: dirty)
+		if clears { context.clear(dirty) }
+		if palette.paper.alpha > 0 {
+			context.setFillColor(palette.paper)
+			context.fill(dirty)
+		}
 		guard let grid, grid.columns > 0, grid.rows > 0 else { return }
 
 		let width = cellSize.width
@@ -162,8 +231,9 @@ public final class GridPainter {
 			nil, isActive ? palette.selectionPaper : palette.inactiveSelectionPaper, palette.matchPaper,
 		]
 
-		let firstRow = max(Int(dirty.minY / height), 0)
-		let lastRow = min(Int(dirty.maxY / height), grid.rows - 1)
+		// Letters reach into the rows above and below theirs: one more on either side.
+		let firstRow = max(Int(dirty.minY / height) - 1, 0)
+		let lastRow = min(Int(dirty.maxY / height) + 1, grid.rows - 1)
 		guard firstRow <= lastRow else { return }
 		// y grows downwards; without this the glyphs would be upside down. Glyph
 		// positions go through the same matrix, so their y is given negated.

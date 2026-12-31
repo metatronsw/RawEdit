@@ -203,8 +203,10 @@ let sample = """
 
     var keys: [String: String] = [:]
     var count = 0
+	var titles: Set<String> = []
     func walk(_ menu: NSMenu) {
         for item in menu.items {
+			titles.insert(item.title)
             if let submenu = item.submenu {
                 walk(submenu)
                 continue
@@ -222,6 +224,8 @@ let sample = """
     }
     walk(bar)
     #expect(count > 40)
+	// Other programs build their menus from the list; here it has to say the same.
+	for listed in Command.list { #expect(titles.contains(listed.title.english), "\(listed.id) is not in the menus") }
 }
 
 /// Gives the main thread back for a while, so that sheets come up and the results

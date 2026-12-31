@@ -355,3 +355,63 @@ import Testing
 	try editor.select(.word, column: gutter + 5, row: 0, extend: true)
 	#expect(editor.selection == 4..<7, "not from the word picked before")
 }
+
+// MARK: The list of commands
+
+@Test func theListOfCommandsHasWhatMenusNeed() throws {
+	let ids = Command.list.map(\.id)
+	#expect(Set(ids).count == ids.count && ids.count > 40)
+	for listed in Command.list {
+		#expect(Command(id: listed.id) == listed.command)
+		#expect(listed.title.rawValue == "command." + listed.id && !listed.title.english.isEmpty)
+	}
+	#expect(Command(id: "nonsense") == nil && Command(id: "undo") == .undo && Command(id: "command.undo") == nil)
+	// Every choice there is.
+	for mode in WrapMode.allCases { #expect(Command.list.contains { $0.command == .setWrap(mode) }) }
+	for encoding in TextEncoding.allCases {
+		#expect(Command.list.contains { $0.command == .setEncoding(encoding) && $0.title.english == encoding.displayName })
+	}
+	// Every code of a command is of one in the list.
+	#expect(TextCode.allCases.filter { $0.rawValue.hasPrefix("command.") }.count == ids.count)
+}
+
+@Test func menusCanAskHowACommandStands() throws {
+	let document = Document(bytes: Array("one two\nthree\n".utf8))
+	let session = Session(document: document, editor: Editor(document: document))
+	session.start()
+	func state(_ id: String) -> CommandState { session.state(of: Command(id: id)!) }
+	#expect(!state("undo").isAvailable && !state("copy").isAvailable && state("save").isAvailable)
+	session.perform(.insert(text: "x"))
+	session.perform(.selectAll)
+	#expect(state("undo").isAvailable && !state("redo").isAvailable && state("copy").isAvailable)
+	// Each of them that switches something switches what it shows.
+	for listed in Command.list where !["lock", "journal"].contains(listed.id) {
+		guard let before = session.state(of: listed.command).isOn else { continue }
+		session.perform(listed.command)
+		if case .none = session.interaction {} else { continue }
+		let after = session.state(of: listed.command).isOn
+		switch listed.group {
+		case .wrap, .encoding: #expect(after == true, "\(listed.id)")
+		default: #expect(after == !before, "\(listed.id)")
+		}
+		if listed.command == .toggleHex {
+			#expect(!state("goToLine").isAvailable && !state("indent").isAvailable)
+			session.perform(.toggleHex)
+		}
+	}
+	session.isReadOnly = true
+	#expect(!state("undo").isAvailable && !state("paste").isAvailable && !state("indent").isAvailable)
+	#expect(state("find").isAvailable && state("copy").isAvailable)
+}
+
+@Test func anEditorAloneCarriesOutWhatIsItsOwn() throws {
+	let editor = Editor(document: TextBuffer(bytes: Array("one two\nthree\n".utf8)))
+	func text() throws -> String { String(decoding: try editor.document.bytes(in: 0..<editor.document.count), as: UTF8.self) }
+	#expect(try editor.perform(.selectLine) && editor.perform(.cut))
+	#expect(try text() == "three\n" && editor.clipboard == Array("one two\n".utf8))
+	#expect(try editor.perform(.move(.documentEnd)) && editor.perform(.pasteClipboard) && text() == "three\none two\n")
+	#expect(try editor.perform(.undo) && editor.perform(.undo) && text() == "one two\nthree\n")
+	#expect(try editor.perform(.undo) && editor.notice?.code == .nothingToUndo)
+	// Not its own: nothing happens.
+	for command in [Command.save, .find, .goTo, .toggleLock, .quit] { #expect(try !editor.perform(command)) }
+}

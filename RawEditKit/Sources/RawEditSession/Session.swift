@@ -13,110 +13,8 @@ public func humanSize(_ bytes: Int) -> String {
     return unit == 0 ? "\(bytes) B" : String(format: "%.1f %@", value, units[unit])
 }
 
-/// Something the user asked for. Front ends turn keys, menu items and mouse
-/// events into commands; what a command does is the same everywhere.
-public enum Command {
-    // Cursor and view
-    case move(Editor.Movement, extend: Bool = false)
-    /// Moves by a fraction of the document's size (0.01 = 1%).
-    case jump(byFraction: Double, extend: Bool = false)
-    case scrollRows(Int)
-    case scrollColumns(Int)
-    /// Puts the view at this byte offset (scroll bar).
-    case scrollTo(offset: Int)
-    /// A click (or, with `extend`, a drag or shift-click) at a cell of the editor's frame.
-    case click(column: Int, row: Int, extend: Bool = false)
-	/// A double or triple click there: the whole word or line. `extend` drags on by such.
-	case select(Editor.SelectionUnit, column: Int, row: Int, extend: Bool = false)
-
-    // Editing
-    case insert(text: String)
-    /// Text from outside (the system clipboard, a terminal paste). In the hex column
-    /// of the hex view it is read as hex digits.
-    case paste(bytes: [UInt8])
-    /// Bytes to put in exactly as they are.
-    case pasteRaw(bytes: [UInt8])
-    case newline
-    case tab
-	/// Shift-Tab: `outdent` in the text view, the other column in the hex view.
-	case backTab
-	/// The lines that the selection (or the cursor) touches, one level in or out (text
-	/// view only); see `Editor.indentText`.
-	case indent
-	case outdent
-    case deleteBackward
-    case deleteForward
-	/// Deletes what is selected; does nothing if nothing is.
-	case deleteSelection
-    case toggleOverwrite
-    case escape
-    case undo
-    case redo
-    case selectAll
-	/// The whole lines that the selection (or the cursor) touches.
-	case selectLine
-    case copy
-    case cut
-    /// Inserts what `copy` or `cut` last took (the editor's own clipboard).
-    case pasteClipboard
-    /// Selecting with plain movement keys (for terminals that do not report Shift).
-    case toggleSelecting
-
-    // File
-    case save
-    case saveAs(path: String)
-    /// Close this document; asks first if there are unsaved changes.
-    case quit
-
-    // Search
-    case find
-    case replace
-    case findNext
-    case findPrevious
-	/// Whether finding tells upper from lower case.
-	case toggleIgnoreCase
-	/// Whether what is searched for is read as a regular expression.
-	case toggleRegex
-
-    // Go to
-    case goTo
-    case goToByte
-    case goToLine
-    case goToColumn
-    case goToPercent
-
-    // View
-    case toggleHex
-    case toggleInvisibles
-    /// The column of line numbers in the text view, on or off.
-    case toggleLineNumbers
-	/// The `~` in front of rows past the end of the document, on or off.
-	case toggleEndMarks
-    case nextWrap
-    case setWrap(WrapMode)
-    case nextEncoding
-    case setEncoding(TextEncoding)
-
-    // Options (what the command line can also set)
-    /// Asks for the column to wrap at (nothing = the window's width).
-    case wrapColumn
-    /// Asks how many screens of text to keep ready around the view.
-    case bufferScreens
-    /// The exclusive lock on the file, taken or given up.
-    case toggleLock
-    /// Whether saves that have to move data write a new copy instead.
-    case toggleSafeSave
-    /// Every file is read into memory, or back to deciding by size.
-    case toggleMemoryAlways
-    /// No file is read into memory, or back to deciding by size.
-    case toggleMemoryNever
-    /// Asks for the largest file that is read into memory.
-    case memoryLimit
-    /// Syntax colours in the text view, on or off.
-    case toggleSyntaxColours
-    /// The edit journal (every edit written beside the file at once), on or off.
-    case toggleJournal
-}
+/// Commands belong to the editor (`RawEditEditor`); most programs only see the session.
+public typealias Command = RawEditEditor.Command
 
 /// One open document and everything that happens to it, independent of how it is
 /// shown: commands, questions to the user, background work, saving, changes made
@@ -234,7 +132,7 @@ public final class Session {
 	public var texts = TextTable.english
     /// The document was closed by the user.
     public private(set) var isFinished = false
-    public private(set) var isSelecting = false
+	public var isSelecting: Bool { editor.isSelecting }
 	/// Commands that would change the content are refused. `replaceContent` still
 	/// works: it is for the program that provides the content.
 	public var isReadOnly = false
@@ -728,7 +626,7 @@ public final class Session {
         guard case .none = interaction else { return }
         message = ""
 		defer { reportChange() }
-		if isReadOnly, changesContent(command) {
+		if isReadOnly, command.changesContent(in: editor.mode) {
 			say(.editReadOnly)
 			return
 		}
@@ -744,113 +642,32 @@ public final class Session {
         if message.isEmpty { _ = noteJournalProblem() }
     }
 
-	private func changesContent(_ command: Command) -> Bool {
-		switch command {
-		case .insert, .paste, .pasteRaw, .deleteBackward, .deleteForward, .deleteSelection, .undo, .redo, .cut,
-			.pasteClipboard, .replace, .toggleOverwrite:
-			return true
-		// In the hex view these two only move.
-		case .newline, .tab, .backTab, .indent, .outdent: return editor.mode == .text
-		default: return false
-		}
-	}
-
 	func reportChange() {
 		guard document.contentVersion != reportedContent else { return }
 		reportedContent = document.contentVersion
 		contentChanged()
 	}
 
-    private func run(_ command: Command) throws {
-        switch command {
-        case .move(let movement, let extend):
-            try editor.move(movement, extend: extend || isSelecting)
-        case .jump(let fraction, let extend):
-            try editor.jump(byFraction: fraction, extend: extend || isSelecting)
-        case .scrollRows(let rows):
-            try editor.scroll(rows: rows)
-        case .scrollColumns(let columns):
-            editor.scroll(columns: columns)
-        case .scrollTo(let offset):
-            try editor.scroll(toOffset: offset)
-        case .click(let column, let row, let extend):
-            try editor.click(column: column, row: row, extend: extend)
-		case .select(let unit, let column, let row, let extend):
-			try editor.select(unit, column: column, row: row, extend: extend)
-
-        case .insert(let text):
-            isSelecting = false
-            try editor.insert(text: text)
-        case .paste(let bytes):
-            if editor.mode == .hex, editor.hexPane == .hex {
-                try editor.insert(text: String(decoding: bytes, as: UTF8.self).filter { !$0.isWhitespace })
-            } else {
-                try editor.insert(bytes: bytes)
-            }
-        case .pasteRaw(let bytes):
-            try editor.insert(bytes: bytes)
-        case .newline:
-            isSelecting = false
-            if editor.mode == .text { try editor.insert(text: "\n") } else { try editor.move(.down) }
-        case .tab:
-            if editor.mode == .hex {
-                editor.hexPane = editor.hexPane == .hex ? .ascii : .hex
-            } else {
-                try editor.insert(text: "\t")
-            }
-		case .backTab:
-			if editor.mode == .hex {
-				editor.hexPane = editor.hexPane == .hex ? .ascii : .hex
-			} else {
-				try editor.shiftLines(outwards: true)
+	/// The editor carries out most of them; here is what takes more than the text and its view.
+	private func run(_ command: Command) throws {
+		switch command {
+		case .copy:
+			if let bytes = try editor.copy() {
+				copyToSystemClipboard(bytes)
+				say(.copied, ["bytes": .number(bytes.count)])
 			}
-		case .indent: try editor.shiftLines(outwards: false)
-		case .outdent: try editor.shiftLines(outwards: true)
-        case .deleteBackward:
-            isSelecting = false
-            try editor.deleteBackward()
-        case .deleteForward:
-            isSelecting = false
-            try editor.deleteForward()
-		case .deleteSelection:
-			isSelecting = false
-			try editor.deleteSelection()
-        case .toggleOverwrite:
-            editor.overwrite.toggle()
-        case .escape:
-            isSelecting = false
-            editor.clearSelection()
-        case .undo:
-            if try !editor.undo() { say(.nothingToUndo) }
-        case .redo:
-            if try !editor.redo() { say(.nothingToRedo) }
-        case .selectAll:
-            editor.selectAll()
-		case .selectLine:
-			if try !editor.selectLines() { say(.thisLineNotIndexed) }
-        case .copy:
-            if let bytes = try editor.copy() {
-                copyToSystemClipboard(bytes)
-                say(.copied, ["bytes": .number(bytes.count)])
-            }
-        case .cut:
-            if let bytes = try editor.copy() { copyToSystemClipboard(bytes) }
-            try editor.cut()
-        case .pasteClipboard:
-            try editor.paste()
-        case .toggleSelecting:
-            isSelecting.toggle()
-            if isSelecting { say(.selecting) } else { message = "" }
-            if !isSelecting { editor.clearSelection() }
+		case .cut:
+			if let bytes = try editor.copy() { copyToSystemClipboard(bytes) }
+			try editor.cut()
 
-        case .save: save()
-        case .saveAs(let path): saveAs(path)
-        case .quit: quit()
+		case .save: save()
+		case .saveAs(let path): saveAs(path)
+		case .quit: quit()
 
-        case .find: promptFind(thenReplace: false)
-        case .replace: promptFind(thenReplace: true)
-        case .findNext: startSearch(backward: false)
-        case .findPrevious: startSearch(backward: true)
+		case .find: promptFind(thenReplace: false)
+		case .replace: promptFind(thenReplace: true)
+		case .findNext: startSearch(backward: false)
+		case .findPrevious: startSearch(backward: true)
 		case .toggleIgnoreCase:
 			ignoresCase.toggle()
 			say(ignoresCase ? .ignoreCaseOn : .ignoreCaseOff)
@@ -858,72 +675,68 @@ public final class Session {
 			searchSyntax = searchSyntax == .plain ? .regularExpression : .plain
 			say(searchSyntax == .plain ? .regexOff : .regexOn)
 
-        case .goTo: promptGoTo()
-        case .goToByte: promptGoToByte()
-        case .goToLine: promptGoToLine()
-        case .goToColumn: promptGoToColumn()
-        case .goToPercent: promptGoToPercent()
+		case .goTo: promptGoTo()
+		case .goToByte: promptGoToByte()
+		case .goToLine: promptGoToLine()
+		case .goToColumn: promptGoToColumn()
+		case .goToPercent: promptGoToPercent()
 
-        case .toggleHex:
-            try editor.setMode(editor.mode == .text ? .hex : .text)
-            // Hex editing starts in overwrite mode so the file length is not changed by accident.
-            editor.overwrite = editor.mode == .hex
-        case .toggleInvisibles:
-            editor.showInvisibles.toggle()
-            say(editor.showInvisibles ? .signsShown : .dotsShown)
-        case .toggleLineNumbers:
-            editor.showLineNumbers.toggle()
-            try editor.reveal()
-            say(editor.showLineNumbers ? .lineNumbersOn : .lineNumbersOff)
-		case .toggleEndMarks:
-			editor.showEndMarks.toggle()
-			say(editor.showEndMarks ? .endMarksOn : .endMarksOff)
-        case .nextWrap:
-            let modes = WrapMode.allCases
-            try setWrap(modes[(modes.firstIndex(of: editor.wrap)! + 1) % modes.count])
-        case .setWrap(let mode):
-            try setWrap(mode)
-        case .nextEncoding:
-            let all = TextEncoding.allCases
-            try setEncoding(all[(all.firstIndex(of: editor.encoding)! + 1) % all.count])
-        case .setEncoding(let encoding):
-            try setEncoding(encoding)
+		case .wrapColumn: promptWrapColumn()
+		case .bufferScreens: promptBufferScreens()
+		case .toggleLock:
+			do {
+				try document.setLocked(!document.isLocked)
+				say(document.isLocked ? .locked : .unlocked)
+			} catch {
+				say(.cannotLock, ["error": .error(error)])
+			}
+		case .toggleSafeSave:
+			saveMode = saveMode == .inPlace ? .safeRewrite : .inPlace
+			say(saveMode == .safeRewrite ? .safeSaveOn : .safeSaveOff)
+		case .toggleMemoryAlways:
+			document.setMemory(document.options.memory == .always ? .automatic : .always)
+			say(memoryText)
+		case .toggleMemoryNever:
+			document.setMemory(document.options.memory == .never ? .automatic : .never)
+			say(memoryText)
+		case .memoryLimit: promptMemoryLimit()
+		case .toggleSyntaxColours:
+			editor.usesSyntaxColours.toggle()
+			editor.chooseLanguage(forPath: document.path)
+			say(editor.usesSyntaxColours ? .coloursOn : .coloursOff)
+		case .toggleJournal:
+			document.setJournaling(!document.isJournaling)
+			reportedJournalProblem = nil
+			if document.isJournaling {
+				if !noteJournalProblem() {
+					say(.journalOn)
+				}
+			} else {
+				say(.journalOff)
+			}
+		default:
+			let isDone = try editor.perform(command)
+			assert(isDone, "nobody carries out \(command)")
+		}
+	}
 
-        case .wrapColumn: promptWrapColumn()
-        case .bufferScreens: promptBufferScreens()
-        case .toggleLock:
-            do {
-                try document.setLocked(!document.isLocked)
-                say(document.isLocked ? .locked : .unlocked)
-            } catch {
-                say(.cannotLock, ["error": .error(error)])
-            }
-        case .toggleSafeSave:
-            saveMode = saveMode == .inPlace ? .safeRewrite : .inPlace
-            say(saveMode == .safeRewrite ? .safeSaveOn : .safeSaveOff)
-        case .toggleMemoryAlways:
-            document.setMemory(document.options.memory == .always ? .automatic : .always)
-            say(memoryText)
-        case .toggleMemoryNever:
-            document.setMemory(document.options.memory == .never ? .automatic : .never)
-            say(memoryText)
-        case .memoryLimit: promptMemoryLimit()
-        case .toggleSyntaxColours:
-            editor.usesSyntaxColours.toggle()
-            editor.chooseLanguage(forPath: document.path)
-            say(editor.usesSyntaxColours ? .coloursOn : .coloursOff)
-        case .toggleJournal:
-            document.setJournaling(!document.isJournaling)
-            reportedJournalProblem = nil
-            if document.isJournaling {
-                if !noteJournalProblem() {
-                    say(.journalOn)
-                }
-            } else {
-                say(.journalOff)
-            }
-        }
-    }
+	/// How a menu shows a command at the moment.
+	public func state(of command: Command) -> CommandState {
+		var state = editor.state(of: command)
+		switch command {
+		case .toggleIgnoreCase: state.isOn = ignoresCase
+		case .toggleRegex: state.isOn = searchSyntax == .regularExpression
+		case .toggleSafeSave: state.isOn = saveMode == .safeRewrite
+		case .toggleLock: state.isOn = document.isLocked
+		case .toggleMemoryAlways: state.isOn = document.options.memory == .always
+		case .toggleMemoryNever: state.isOn = document.options.memory == .never
+		case .memoryLimit: state.isOn = document.options.memory == .automatic
+		case .toggleJournal: state.isOn = document.isJournaling
+		default: break
+		}
+		if isReadOnly, command.changesContent(in: editor.mode) { state.isAvailable = false }
+		return state
+	}
 
     /// True when a save in place would be announced in the journal first.
     private var savesAreProtected: Bool { document.isJournaling && document.journalProblem == nil }
@@ -986,18 +799,6 @@ public final class Session {
             editor.bufferScreens = screens
             say(.bufferScreens, ["count": .number(screens)])
         }
-    }
-
-    private func setWrap(_ mode: WrapMode) throws {
-        editor.wrap = mode
-        try editor.reveal()
-        say(.wrapMode, ["mode": .plain(mode.rawValue)])
-    }
-
-    private func setEncoding(_ encoding: TextEncoding) throws {
-        editor.encoding = encoding
-        try editor.reveal()
-        say(.encoding, ["name": .plain(encoding.displayName)])
     }
 
     // MARK: Search and go to

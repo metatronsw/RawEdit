@@ -67,12 +67,28 @@ public final class Trial {
 
 	/// One random change (or a move and a change), then what is on the screen goes into the mark.
 	public func step() throws {
-		let count = document.count
+		var count = document.count
 		if dice.roll(6) == 0 { try editor.goTo(offset: dice.roll(count + 1)) }
 		if dice.roll(3) == 0 {
 			let moves: [Editor.Movement] = [.left, .right, .up, .down, .lineStart, .lineEnd, .pageUp, .pageDown, .wordLeft, .wordRight]
 			try editor.move(moves[dice.roll(moves.count)], extend: dice.roll(3) == 0)
 		}
+		// Any command of a menu, by its id; the hex view and other encodings only for a moment.
+		if dice.roll(8) == 0 {
+			let listed = Command.list[dice.roll(Command.list.count)]
+			if let command = Command(id: listed.id) {
+				let state = editor.state(of: command)
+				mark.add((state.isAvailable ? 1 : 0) + (state.isOn == true ? 2 : 0))
+				mark.add(try editor.perform(command) ? 1 : 0)
+				if let notice = editor.notice { for byte in notice.code.rawValue.utf8 { mark.add(Int(byte)) } }
+				editor.notice = nil
+				frame = try editor.render()
+				try look()
+				if editor.mode == .hex { try editor.perform(.toggleHex) }
+				editor.encoding = .utf8
+			}
+		}
+		count = document.count
 		// Long stretches selected and typed over would soon leave nothing to try.
 		if let selected = editor.selection, selected.count > min(3000, count / 50) { editor.clearSelection() }
 		switch dice.roll(20) {

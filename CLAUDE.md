@@ -16,8 +16,8 @@ jelenleg a terminálos és a macOS-es (AppKit) felület létezik.
 - **Ami a terminálban `--kapcsolóval` elérhető, annak a macOS appban a
   menüben is ott kell lennie** (2026-12-28-i kérés): ami a megjelenésé, az a View-ban, a
   többi az Options-ben (2026-12-29-i kérés). Új kapcsolónál: a
-  `LaunchOptions.usage`-be és a feldolgozásba, a `Session`-be parancsként (hogy
-  futás közben is állítható legyen, minden felületen), és az `AppDelegate`
+  `LaunchOptions.usage`-be és a feldolgozásba, a `Command`-ba és a `Command.list`-be (hogy
+  futás közben is állítható legyen, minden felületen; `state(of:)`-ben az állapota), és az `AppDelegate`
   View vagy Options menüjébe olyan menüpontként, amelynek `representedObject`-je a kapcsoló
   neve. Az `everyMenuCommandHasAReceiverAndItsOwnKey` teszt elbukik, ha a két lista
   eltér.
@@ -134,6 +134,9 @@ Rétegek, lefelé függnek:
   sorgyorsítótár (`[Row]`), előtöltés, állapotsor adatai (`status()`), szöveg- és
   hexrajzolás.
 - `TextLayout.swift`: tiszta elrendező függvények (`rows`, `advance`, `window`).
+- `Commands.swift`: a `Command`, a menüknek való lista azonosítókkal (`Command.list`, a címek a
+  `Texts.swift`-ben `command.…` kóddal), `state(of:)`, és az `Editor.perform`: minden, amihez nem
+  kell fájl, kérdés vagy keresés (a `Session` csak a többit végzi). Az azonosítók nem változhatnak.
 - `Grid.swift`: `Cell`, `CellStyle` (selected, gutter, control, match, dim,
   underline), `Frame`, `Row`, `LayoutParams`, `WrapMode`.
 - `TextEncoding.swift`: UTF-8, Latin-1, Latin-2, Windows-1250, Windows-1252;
@@ -159,11 +162,17 @@ Rétegek, lefelé függnek:
 - `main.swift`: indítás.
 
 ### RawEditViews
-- `EditorPanel.swift`: a `Session` és a rács összekötése ablak nélkül: `wake`/`drain`,
-  `tick`, villogás, görgetősáv (bájtban), vágólap, betű, paletta. A befogadó az
-  `EditorPanelDelegate`-en át kap jelzést (minden metódusa elhagyható).
+- `EditorController.swift` (2026-12-31): a `Session` futtatása a főszálon, nézet és AppKit nélkül (iOS-re is
+  fordul): `wake`/`drain`, `tick`, villogás, a frissítés és az értesítések sorrendje, a beillesztés szabályai.
+  A megjelenítés helye az `EditorSurface`. **Ami nem AppKit, az ide kerül, ne a panelbe.**
+- `EditorPanel.swift`: vékony AppKit-nézet a vezérlő körül: görgetősáv, vágólap, betű, paletta, margó,
+  `cellShape`. A befogadó az `EditorPanelDelegate`-en át kap jelzést (minden metódusa elhagyható).
+- `GridBox.swift`: cellák száma és helye egy margós dobozban.
 - `GridPainter.swift`: a rajz `CGContext`-be, nézet nélkül (iOS-re is fordul):
-  cellánként, betűnként; ami a betűből hiányzik, ahhoz a rendszer keres másikat.
+  cellánként, betűnként; ami a betűből hiányzik, ahhoz a rendszer keres másikat. A részlet
+  egész képpontra kerekül, és egy-egy szomszéd sor is újrarajzolódik (a betűk kilógnak): ettől
+  azonos a dobozba festett kép nyugalomban és szerkesztve; a `BoxTests` őrzi. `CellShape`: a
+  cella mérete kívülről (alapból a betűé; a ThinkNodes 1266 / 2048 em-et kér).
 - `EditorPalette.swift`: a színek; a megjelenítő minden rajzoláskor elkéri.
 - `FrameRenderer.swift`: a cserélhető megjelenítő protokollja. **A leendő Metal
   megjelenítő ezt valósítja meg**; `EditorPanel.renderer` cseréli.
@@ -549,7 +558,7 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 219 teszt (Swift Testing) tíz tesztcélban (2026-12-31, macOS). Az
+- `make test`: 229 teszt (Swift Testing) tíz tesztcélban (2026-12-31, macOS). Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az

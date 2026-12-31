@@ -1,6 +1,6 @@
 # PLAN-NATIVE: közös szövegmag, Apple-felület és saját Markdown-nézet
 
-2026-12-31. **Az irány elfogadva (9. fejezet), az 1. (`100ff6f`), a 2. (a két próba) és a 3. lépés (szövegmag) kész; a többi
+2026-12-31. **Az irány elfogadva (9. fejezet), az 1. (`100ff6f`), a 2. (a két próba), a 3. (szövegmag) és a 4. lépés (`EditorController`, rajz a dobozban) kész; a többi
 még nem indulhat, a kódoláshoz külön engedély kell.** Átdolgozva ugyanaznap a ThinkNodes közös
 szerkesztője miatt (12. fejezet): új a sorrend, és a szövegmag WASM-ra is készül. Kinek szól: a
 RawEdit következő munkameneteinek és a ThinkNodesnak (nekik főleg az 1., a 7–9. és a 12. fejezet).
@@ -244,7 +244,7 @@ Mindegyik önmagában kész állapotot ad; a terminál és a Mac app közben vé
 | 1 | Félkövér, dőlt, aláhúzott: mag, terminál, Mac. **Kész** | S–M | – |
 | 2 | **Két próba, éles kód nélkül.** P1: a rács rajza idegen felületen, nagyítva, eltolva, képpontra azonos-e nyugalomban és szerkesztve. P3: a szövegmag WASM-ban, 1 MB-os szöveggel. **Kész, mindkettő járható** (12.6) | S–M | – |
 | 3 | **Szövegmag** leválasztása (12.2), a módosítások kiadása, bevezetése és összehangolása (12.3), a rács szabályai és a közös szélességtábla (12.1). **Kész** (12.9) | L | 2 |
-| 4 | `EditorController`, dobozba ágyazás, pontos cellaszélesség, parancslista (12.1) | L | 3, P1 |
+| 4 | `EditorController`, dobozba ágyazás, pontos cellaszélesség, parancslista (12.1). **Kész** (12.10) | L | 3, P1 |
 | 5 | Blokkindex; Markdown-színezés bármekkora fájlban | L | 3 |
 | 6 | Saját Markdown-elemző, HTML-kimenettel, összevetve a cmarkkal | L | 5 |
 | 7 | Közös tördelő (külön, előbb átadva), majd natív nézet macOS-en, a WebKites mellett, kapcsolóval | L | 4, 6, a ThinkNodes P2 próbája |
@@ -638,3 +638,33 @@ eltolódnak, a sor vége pedig a sorindexből jön. A lapozás 2–10%-kal lassa
 
 **Nincs kipróbálva**: Linux, böngésző ezzel a változattal (csak Node), iOS-en futás (lefordul), a
 ThinkNodes valódi szinkronja.
+
+### 12.10 A 4. lépés eredménye (2026-12-31)
+
+**`EditorController`** (`RawEditViews`, nézet és AppKit nélkül, iOS-re is fordul): `wake`/`drain`, időzítők,
+villogás, a frissítés és az értesítések sorrendje, vágólap-szabályok. A helyet, ahol a rács látszik, az
+`EditorSurface` protokoll írja le (cellaszám, képkocka, görgetés, vágólap). Az `EditorPanel` erre épülő
+vékony AppKit-nézet; nyilvános neve és hívásai megmaradtak.
+
+**Rajz a dobozban**:
+- `CellShape`: cellaszélesség a betűméret arányában (a ThinkNodesé 1266 / 2048), sormagasság, alapvonal.
+  Alapból a betűé, a RawEdité nem változott.
+- `GridBox`, `GridMargins`: hány cella fér el, melyik hol van; `GridPainter.draw(_:in:box:…)` a margót
+  érintetlenül hagyja. Átlátszó papírnál a háttér látszik.
+- Az újrafestett terület egész képpontra kerekül, és a fölötte-alatta lévő sor is újrarajzolódik (a P1 két
+  feltétele). `clears`: saját rétegben a rajz előtt letörli a területet.
+- `EditorPanel`: `cellShape`, `margins`, `showsScroller`, átlátszó papír.
+
+**Parancslista** (`RawEditEditor/Commands.swift`, WASM-ban is): `Command.list`: 49 parancs azonosítóval,
+csoporttal és lefordítható címmel (`Texts/en.json`, `command.…`); `Command(id:)`; `state(of:)` mondja meg,
+elérhető-e és be van-e kapcsolva. A `Command` az `Editor`-hoz került, és amihez nem kell fájl vagy kérdés, azt
+az `Editor.perform` maga végrehajtja, tehát a böngészőben is. A mozgás és a gépelés nincs a listán. A Mac app
+menüi ugyanezt az állapotot kérdezik, a címeik egyezését teszt őrzi.
+
+**Próbák [E]**: 24 beállítás (három cellaméret, négy nagyítás és eltolás, fedő és átlátszó papír): részletekben
+újrafestve 0 eltérő képpont; ha a két feltétel bármelyike kimarad, a teszt elbukik. A panel képe 1, 1,5 és
+2-szeres felbontásban képpontra azonos a nézet nélkül rajzolttal. A WASM-próba a parancsokkal is egyezik
+(905 KB, tömörítve 318 KB). Rajz és gépelés ideje változatlan: egy képernyő 2,3 ms, egy leütés 0,36 ms.
+
+**Nincs kipróbálva**: iOS-en futás, a ThinkNodes valódi vászna, élő képernyőn nagyított (átméretezett) nézet.
+**Marad**: a doboz alján csak egész sor látszik; a félig látszó sor a képpontos görgetéssel jön (8. lépés).

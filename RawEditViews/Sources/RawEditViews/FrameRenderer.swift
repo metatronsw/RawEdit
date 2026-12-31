@@ -16,6 +16,8 @@ public protocol FrameRenderer: AnyObject {
 	var fontSize: CGFloat { get set }
 	/// The name of a fixed-width font or family; nil for the system's own.
 	var fontName: String? { get set }
+	/// The size of the cells, where the font's own is not wanted.
+	var cellShape: CellShape { get set }
 	/// Asked for the colours each time something is drawn, with the view's appearance
 	/// (light or dark) in effect.
 	var palette: (_ isDark: Bool) -> EditorPalette { get set }

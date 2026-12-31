@@ -90,6 +90,14 @@ that and compares it with the native build; `Tests/Wasm/prepare.py` is what the 
 before (named error types, which Swift 5.9 does not know). For the rows that a browser would
 make, set `editor.gridRules = .browser`; `GridRules.rowStarts` gives them without an editor.
 
+### Menus
+
+`Command.list` has the commands that belong into a menu, each with a group, a title (a
+`TextCode`, translated like every other text) and an `id` that stays the same: keep that, and
+`Command(id:)` gives the command back. `session.state(of:)` tells whether it is available
+and, for a switch, whether it is on. An `Editor` without a session has `state(of:)` and
+`perform(_:)` too, for all that needs no file, question or search.
+
 ### Other languages
 
 Every message, question and error has a code (`TextCode`). Translate `Texts/en.json`,

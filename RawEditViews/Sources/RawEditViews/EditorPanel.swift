@@ -37,49 +37,47 @@ extension EditorPanelDelegate {
 	public func editorPanel(_ panel: EditorPanel, handles command: Command) -> Bool { false }
 }
 
-/// An editor to put into any window: a session's grid with its scroll bar, keyboard,
-/// mouse, pasteboard and timers. Windows, menus, dialogs, a status line and settings
-/// are up to the program around it (see `EditorPanelDelegate`).
+/// An editor to put into any window: an `EditorController` with AppKit around it: the grid with
+/// its scroll bar, keyboard, mouse and pasteboard. Windows, menus, dialogs, a status line and
+/// settings are up to the program around it (see `EditorPanelDelegate`).
 ///
 /// Call `stop()` when it is no longer needed.
-public final class EditorPanel: NSView, GridViewDelegate, NSMenuItemValidation {
-	public let session: Session
+public final class EditorPanel: NSView, EditorSurface, EditorControllerDelegate, GridViewDelegate, NSMenuItemValidation {
+	/// What the panel does that has nothing to do with AppKit.
+	public let controller: EditorController
 	public let gridView: GridView
 	public weak var delegate: EditorPanelDelegate?
 	/// Is told of drawing, edits and scrolling besides the delegate (and before it), but is
 	/// asked nothing: for a view that goes along with this one, such as a preview.
 	public weak var companion: EditorPanelDelegate?
 
-	/// Copying also puts the bytes themselves on the pasteboard, and pasting prefers
-	/// them to the text: right for a file that must keep every byte. Off, only text is
-	/// exchanged, so nothing that is invalid in the encoding can get in.
-	public var exchangesRawBytes = true
+	public var session: Session { controller.session }
 
-	/// What becomes of the line ends in pasted text.
-	public enum PastedLineEnds: Sendable {
-		case unchanged
-		/// CR LF and CR become LF.
-		case lineFeed
-		/// LF and CR become CR LF.
-		case carriageReturnLineFeed
+	/// See `EditorController.exchangesRawBytes`.
+	public var exchangesRawBytes: Bool {
+		get { controller.exchangesRawBytes }
+		set { controller.exchangesRawBytes = newValue }
 	}
-	public var pastedLineEnds = PastedLineEnds.unchanged
 
-	private static let rawType = NSPasteboard.PasteboardType("org.rawedit.bytes")
+	public typealias PastedLineEnds = EditorController.PastedLineEnds
+	/// What becomes of the line ends in pasted text.
+	public var pastedLineEnds: PastedLineEnds {
+		get { controller.pastedLineEnds }
+		set { controller.pastedLineEnds = newValue }
+	}
+
+	private static let rawType = NSPasteboard.PasteboardType(EditorController.rawType)
 	private let scroller = NSScroller(frame: NSRect(x: 0, y: 0, width: 16, height: 200))
-	private var tickTimer: Timer?
-	private var blinkTimer: Timer?
-	/// The interaction the delegate was last told about (0 = none).
-	private var shownInteraction = 0
-	private var shownTop = 0
-	private var isStopped = false
+	private var scrollerWidth = NSLayoutConstraint()
+	private var top = NSLayoutConstraint(), left = NSLayoutConstraint()
+	private var bottom = NSLayoutConstraint(), right = NSLayoutConstraint()
 
 	private var editor: Editor { session.editor }
 
 	/// Shows `session`, which must not have been started yet. The renderer is Core
 	/// Text's unless another one is given.
 	public init(session: Session, fontSize: CGFloat = 13, renderer: FrameRenderer? = nil) {
-		self.session = session
+		controller = EditorController(session: session)
 		gridView = GridView(renderer: renderer ?? CoreTextRenderer(fontSize: fontSize))
 		super.init(frame: .zero)
 
@@ -90,66 +88,32 @@ public final class EditorPanel: NSView, GridViewDelegate, NSMenuItemValidation {
 			view.translatesAutoresizingMaskIntoConstraints = false
 			addSubview(view)
 		}
+		right = scroller.leadingAnchor.constraint(equalTo: gridView.trailingAnchor)
+		bottom = bottomAnchor.constraint(equalTo: gridView.bottomAnchor)
+		left = gridView.leadingAnchor.constraint(equalTo: leadingAnchor)
+		top = gridView.topAnchor.constraint(equalTo: topAnchor)
 		// A panel that has no room yet is no reason to complain about these.
-		let across = gridView.trailingAnchor.constraint(equalTo: scroller.leadingAnchor)
-		let down = gridView.bottomAnchor.constraint(equalTo: bottomAnchor)
-		across.priority = .defaultHigh
-		down.priority = .defaultHigh
+		right.priority = .defaultHigh
+		bottom.priority = .defaultHigh
+		scrollerWidth = scroller.widthAnchor.constraint(equalToConstant: 0)
 		NSLayoutConstraint.activate([
 			scroller.trailingAnchor.constraint(equalTo: trailingAnchor),
 			scroller.topAnchor.constraint(equalTo: topAnchor),
 			scroller.bottomAnchor.constraint(equalTo: bottomAnchor),
-			scroller.widthAnchor.constraint(
-				equalToConstant: NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)),
-			gridView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-			gridView.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-			across, down,
+			scrollerWidth, top, left, bottom, right,
 		])
+		placeScroller()
+		placeGrid()
 		gridView.delegate = self
-
-		session.wake = { [weak self] in
-			Task { @MainActor [weak self] in self?.backgroundWorkArrived() }
-		}
-		session.copyToSystemClipboard = { [weak self] bytes in self?.copyToPasteboard(bytes) }
-		session.showProgress = { [weak self] text in
-			guard let self else { return }
-			self.delegate?.editorPanel(self, showProgress: text)
-		}
-		session.contentChanged = { [weak self] in
-			guard let self else { return }
-			self.companion?.editorPanelDidEdit(self)
-			self.delegate?.editorPanelDidEdit(self)
-		}
-		session.start()
-
-		tickTimer = repeating(1) { $0.tick() }
-		blinkTimer = repeating(0.55) { $0.blink() }
+		controller.delegate = self
+		controller.start(on: self)
 	}
 
 	@available(*, unavailable)
 	public required init?(coder: NSCoder) { fatalError("not used") }
 
-	private func repeating(_ interval: TimeInterval, _ body: @escaping @MainActor (EditorPanel) -> Void) -> Timer {
-		let timer = Timer(timeInterval: interval, repeats: true) { [weak self] timer in
-			// The panel is gone without having been stopped.
-			if self == nil { timer.invalidate() }
-			onMainThread { if let self { body(self) } }
-		}
-		RunLoop.main.add(timer, forMode: .common)
-		return timer
-	}
-
 	/// Ends the timers and lets go of the session. The panel shows nothing new after this.
-	public func stop() {
-		guard !isStopped else { return }
-		isStopped = true
-		tickTimer?.invalidate()
-		blinkTimer?.invalidate()
-		session.wake = {}
-		session.contentChanged = {}
-		session.copyToSystemClipboard = { _ in }
-		session.showProgress = { _ in }
-	}
+	public func stop() { controller.stop() }
 
 	// MARK: Look
 
@@ -170,8 +134,40 @@ public final class EditorPanel: NSView, GridViewDelegate, NSMenuItemValidation {
 		}
 	}
 
+	/// The size of the cells, where the font's own is not wanted.
+	public var cellShape: CellShape {
+		get { gridView.renderer.cellShape }
+		set {
+			gridView.renderer.cellShape = newValue
+			refresh()
+		}
+	}
+
+	/// Room around the grid. Nothing is drawn there; a click there counts for the nearest cell.
+	public var margins = GridMargins(top: 2, left: 4) {
+		didSet { if margins != oldValue { placeGrid() } }
+	}
+
+	private func placeGrid() {
+		top.constant = margins.top
+		left.constant = margins.left
+		bottom.constant = margins.bottom
+		right.constant = margins.right
+	}
+
+	/// Off for a box that has a scroll bar of its own, or none.
+	public var showsScroller = true {
+		didSet { if showsScroller != oldValue { placeScroller() } }
+	}
+
+	private func placeScroller() {
+		scroller.isHidden = !showsScroller
+		scrollerWidth.constant = showsScroller ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+	}
+
 	/// Asked for the colours each time something is drawn, with the view's appearance
-	/// in effect. Assign it again (or call `refresh()`) when the colours change.
+	/// in effect. Assign it again (or call `refresh()`) when the colours change. With paper
+	/// that can be seen through, what is behind the panel shows.
 	public var palette: (_ isDark: Bool) -> EditorPalette {
 		get { gridView.renderer.palette }
 		set { gridView.renderer.palette = newValue }
@@ -196,74 +192,41 @@ public final class EditorPanel: NSView, GridViewDelegate, NSMenuItemValidation {
 
 	/// 1-based number of the line at the top of the view; nil while the line index of
 	/// a big file has not got there.
-	public var topLine: Int? { editor.topLine }
+	public var topLine: Int? { controller.topLine }
 
 	/// The same with the part of a wrapped line that has gone past the top (12.5).
-	public var topLinePosition: Double? { editor.topLinePosition }
+	public var topLinePosition: Double? { controller.topLinePosition }
 
 	/// The end of the text is in view.
-	public var isAtEnd: Bool { editor.visibleEnd >= session.document.count }
+	public var isAtEnd: Bool { controller.isAtEnd }
 
 	/// Brings everything on screen in line with the session. Call it after using the
 	/// session or its editor directly.
-	public func refresh() { refresh(syncScroller: true) }
+	public func refresh() { controller.refresh() }
 
-	private func refresh(syncScroller: Bool) {
-		guard !isStopped else { return }
-		gridView.isEditable = !session.isReadOnly
-		let size = gridView.gridSize
-		editor.resize(columns: size.columns, rows: size.rows)
-		// The status first: counting the line's characters can settle an estimate that
-		// the view is positioned by.
-		let status = session.statusInfo()
-		do {
-			let frame = try editor.render()
-			renderer.isCursorVisible = true
-			renderer.show(frame, cursor: editor.overwrite ? .block : .bar, isActive: isActive)
-		} catch {
-			session.report(error)
-		}
-		if syncScroller { updateScroller() }
-		var text = session.message
-		if case .busy(_, let busy) = session.interaction { text = busy }
-		companion?.editorPanel(self, didRefresh: status, text: text)
-		delegate?.editorPanel(self, didRefresh: status, text: text)
+	public var gridSize: (columns: Int, rows: Int) { gridView.gridSize }
 
-		let interaction = session.interaction
-		let id = interaction.id ?? 0
-		if id != shownInteraction {
-			shownInteraction = id
-			delegate?.editorPanel(self, interactionChanged: interaction)
-		}
-		if editor.topOffset != shownTop {
-			shownTop = editor.topOffset
-			companion?.editorPanelDidScroll(self)
-			delegate?.editorPanelDidScroll(self)
-		}
-		if !isStopped { session.scheduleBackgroundWork() }
+	public var isCursorVisible: Bool {
+		get { renderer.isCursorVisible }
+		set { renderer.isCursorVisible = newValue }
 	}
 
-	private func updateScroller() {
-		guard let extent = try? editor.scrollExtent(), extent.lastTop > 0 else {
-			scroller.isEnabled = false
-			scroller.knobProportion = 1
-			scroller.doubleValue = 0
-			return
-		}
-		scroller.isEnabled = true
+	public func show(_ frame: Frame, cursor: CursorShape, isActive: Bool) {
+		renderer.show(frame, cursor: cursor, isActive: isActive)
+	}
+
+	public func show(scroll: EditorController.Scroll?) {
+		scroller.isEnabled = scroll != nil
 		// Not smaller than can be taken hold of, however big the file is.
-		scroller.knobProportion = CGFloat(max(Double(extent.visible) / Double(extent.lastTop + extent.visible), 0.05))
-		scroller.doubleValue = min(Double(editor.topOffset) / Double(extent.lastTop), 1)
+		scroller.knobProportion = CGFloat(max(scroll?.proportion ?? 1, 0.05))
+		scroller.doubleValue = scroll?.position ?? 0
 	}
 
 	@objc private func scrolled(_ sender: NSScroller) {
 		let rows = max(gridView.gridSize.rows - 1, 1)
 		switch sender.hitPart {
-		case .knob, .knobSlot:
-			let lastTop = (try? editor.scrollExtent().lastTop) ?? 0
-			session.perform(.scrollTo(offset: Int((sender.doubleValue * Double(lastTop)).rounded())))
-			// The knob stays where the user holds it.
-			refresh(syncScroller: false)
+		// The knob stays where the user holds it.
+		case .knob, .knobSlot: controller.scroll(to: sender.doubleValue)
 		case .decrementPage: perform(.scrollRows(-rows))
 		case .incrementPage: perform(.scrollRows(rows))
 		case .decrementLine: perform(.scrollRows(-1))
@@ -272,37 +235,41 @@ public final class EditorPanel: NSView, GridViewDelegate, NSMenuItemValidation {
 		}
 	}
 
+	// MARK: What the controller tells
+
+	public func editorController(_ controller: EditorController, didRefresh status: Session.StatusInfo, text: String) {
+		gridView.isEditable = !session.isReadOnly
+		companion?.editorPanel(self, didRefresh: status, text: text)
+		delegate?.editorPanel(self, didRefresh: status, text: text)
+	}
+	public func editorController(_ controller: EditorController, interactionChanged interaction: Session.Interaction) {
+		delegate?.editorPanel(self, interactionChanged: interaction)
+	}
+	public func editorControllerDidEdit(_ controller: EditorController) {
+		companion?.editorPanelDidEdit(self)
+		delegate?.editorPanelDidEdit(self)
+	}
+	public func editorControllerDidScroll(_ controller: EditorController) {
+		companion?.editorPanelDidScroll(self)
+		delegate?.editorPanelDidScroll(self)
+	}
+	public func editorController(_ controller: EditorController, showProgress text: String) {
+		delegate?.editorPanel(self, showProgress: text)
+	}
+	public func editorController(_ controller: EditorController, handles command: Command) -> Bool {
+		delegate?.editorPanel(self, handles: command) ?? false
+	}
+
 	// MARK: Events
 
 	/// Carries out a command, from a key or from the program's own menus, and shows the result.
-	public func perform(_ command: Command) {
-		if delegate?.editorPanel(self, handles: command) == true { return }
-		if case .busy = session.interaction {
-			// Only Esc gets through while something slow is running.
-			if case .escape = command { session.cancelBusy() }
-		} else {
-			session.perform(command)
-		}
-		refresh()
-	}
+	/// `pasteClipboard` pastes what the system's pasteboard has.
+	public func perform(_ command: Command) { controller.perform(command) }
 
-	private func backgroundWorkArrived() {
-		guard !isStopped else { return }
-		if session.drain() {
-			refresh()
-		} else {
-			session.scheduleBackgroundWork()
-		}
-	}
-
-	private func tick() {
-		guard !isStopped else { return }
-		if session.tick() { refresh() }
-	}
-
-	private func blink() {
-		guard !isStopped, isActive else { return }
-		renderer.isCursorVisible.toggle()
+	/// The margins belong to the grid.
+	public override func hitTest(_ point: NSPoint) -> NSView? {
+		let hit = super.hitTest(point)
+		return hit === self ? gridView : hit
 	}
 
 	/// The keyboard goes to the grid.
@@ -338,39 +305,24 @@ public final class EditorPanel: NSView, GridViewDelegate, NSMenuItemValidation {
 		delegate?.editorPanel(self, droppedFiles: paths)
 	}
 	public func gridViewShowHelp(_ view: GridView) { delegate?.editorPanelShowHelp(self) }
-	public func gridViewPaste(_ view: GridView) { pasteFromPasteboard() }
+	public func gridViewPaste(_ view: GridView) { controller.pasteFromPasteboard() }
 
 	// MARK: Pasteboard
 
-	private func copyToPasteboard(_ bytes: [UInt8]) {
+	public func copy(text: String, raw: [UInt8]?) {
 		let pasteboard = NSPasteboard.general
 		pasteboard.clearContents()
-		pasteboard.setString(editor.encoding.string(from: bytes), forType: .string)
-		if exchangesRawBytes { pasteboard.setData(Data(bytes), forType: EditorPanel.rawType) }
+		pasteboard.setString(text, forType: .string)
+		if let raw { pasteboard.setData(Data(raw), forType: EditorPanel.rawType) }
+	}
+
+	public func pasteboard() -> (text: String?, raw: [UInt8]?) {
+		let pasteboard = NSPasteboard.general
+		return (pasteboard.string(forType: .string), pasteboard.data(forType: EditorPanel.rawType).map { [UInt8]($0) })
 	}
 
 	/// Pastes what is on the system's pasteboard.
-	public func pasteFromPasteboard() {
-		let pasteboard = NSPasteboard.general
-		let text = pasteboard.string(forType: .string)
-		if exchangesRawBytes, let raw = pasteboard.data(forType: EditorPanel.rawType) {
-			// Copied in this app: the bytes themselves, whatever the encoding makes of them.
-			// (Except into the hex column, where text is read as hex digits.)
-			if editor.mode == .hex, editor.hexPane == .hex, let text, editor.pattern(from: text) != nil,
-				text.unicodeScalars.allSatisfy({ $0 == " " || $0.properties.isASCIIHexDigit })
-			{
-				perform(.paste(bytes: Array(text.utf8)))
-			} else {
-				perform(.pasteRaw(bytes: [UInt8](raw)))
-			}
-		} else if let text {
-			if editor.mode == .hex, editor.hexPane == .hex {
-				perform(.paste(bytes: Array(text.utf8)))
-			} else {
-				perform(.paste(bytes: editor.encoding.encode(pastedLineEnds.applied(to: text))))
-			}
-		}
-	}
+	public func pasteFromPasteboard() { controller.pasteFromPasteboard() }
 
 	// MARK: The Edit menu's standard items
 
@@ -378,7 +330,7 @@ public final class EditorPanel: NSView, GridViewDelegate, NSMenuItemValidation {
 	@objc public func redo(_ sender: Any?) { perform(.redo) }
 	@objc public func cut(_ sender: Any?) { perform(.cut) }
 	@objc public func copy(_ sender: Any?) { perform(.copy) }
-	@objc public func paste(_ sender: Any?) { pasteFromPasteboard() }
+	@objc public func paste(_ sender: Any?) { controller.pasteFromPasteboard() }
 	public override func selectAll(_ sender: Any?) { perform(.selectAll) }
 	public override func selectLine(_ sender: Any?) { perform(.selectLine) }
 	/// Deletes the selection.
@@ -386,32 +338,14 @@ public final class EditorPanel: NSView, GridViewDelegate, NSMenuItemValidation {
 
 	public func validateMenuItem(_ item: NSMenuItem) -> Bool {
 		switch item.action {
-		case #selector(undo(_:)): return session.document.canUndo && !session.isReadOnly
-		case #selector(redo(_:)): return session.document.canRedo && !session.isReadOnly
-		case #selector(cut(_:)), #selector(delete(_:)): return editor.selection != nil && !session.isReadOnly
-		case #selector(copy(_:)): return editor.selection != nil
-		case #selector(paste(_:)): return !session.isReadOnly
+		case #selector(undo(_:)): return session.state(of: .undo).isAvailable
+		case #selector(redo(_:)): return session.state(of: .redo).isAvailable
+		case #selector(cut(_:)): return session.state(of: .cut).isAvailable
+		case #selector(copy(_:) as (Any?) -> Void): return session.state(of: .copy).isAvailable
+		case #selector(paste(_:)): return session.state(of: .pasteClipboard).isAvailable
+		case #selector(delete(_:)): return session.state(of: .deleteSelection).isAvailable
 		default: return true
 		}
-	}
-}
-
-extension EditorPanel.PastedLineEnds {
-	func applied(to text: String) -> String {
-		guard self != .unchanged, text.utf8.contains(where: { $0 == 0x0D || $0 == 0x0A }) else { return text }
-		var out = String.UnicodeScalarView()
-		var afterReturn = false
-		for scalar in text.unicodeScalars {
-			defer { afterReturn = scalar == "\r" }
-			guard scalar == "\r" || scalar == "\n" else {
-				out.append(scalar)
-				continue
-			}
-			if scalar == "\n", afterReturn { continue }  // the second half of a pair
-			if self == .carriageReturnLineFeed { out.append("\r") }
-			out.append("\n")
-		}
-		return String(out)
 	}
 }
 #endif

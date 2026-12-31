@@ -1,10 +1,11 @@
 # RawEditViews
 
 RawEdit's editor as a view for other Mac programs: the grid, what draws it, and
-`EditorPanel`, which connects them to a session of `RawEditKit`. No windows, menus,
+`EditorPanel`, which connects them to a session of `RawEditKit`; `EditorController` does the
+same for any other surface. No windows, menus,
 dialogs or settings: those belong to the program around it. macOS 13; compiles with
-Swift 5.9 and later (the tests need Swift 6). `GridPainter` and `EditorPalette` need
-only Core Graphics and Core Text and compile for iOS too, where there is no view yet.
+Swift 5.9 and later (the tests need Swift 6). `EditorController`, `GridPainter`, `GridBox` and
+`EditorPalette` need no AppKit and compile for iOS too, where there is no view yet.
 
 ```swift
 dependencies: [.package(path: "../RawEdit/RawEditKit"), .package(path: "../RawEdit/RawEditViews")]
@@ -47,6 +48,31 @@ panel.palette = { isDark in EditorPalette(paper: …, ink: …) }
 - **Read-only**: `session.isReadOnly`.
 - **Crashes**: `Document(bytes:journalPath:name:)` writes every edit to a journal; see
   the README of `RawEditKit`.
+
+## In a box of your own drawing
+
+`GridPainter` draws a frame of cells into any `CGContext`, zoomed and moved as you like (y
+has to grow downwards). The same painter with the same settings draws the box at rest and
+while it is edited, and both give the same pixels.
+
+```swift
+let painter = GridPainter(font: font)
+painter.cellShape = CellShape(width: 1266.0 / 2048, height: 18)  // the same columns everywhere
+let box = painter.box(size: size, margins: GridMargins(top: 8, left: 10, bottom: 8, right: 20))
+editor.resize(columns: box.columns, rows: box.rows)
+painter.draw(try editor.render(), in: context, box: box, palette: palette, state: .init(isCursorVisible: false))
+```
+
+Paper with an alpha of 0 leaves what is behind the box as it is. When only a part is drawn
+anew in a layer of its own, give that part as `dirty` and `clears: true`.
+
+To edit in the box, either lay a panel over it, with the same `cellShape` and `margins`,
+`showsScroller = false` and the same palette; or write an `EditorSurface` (how many cells
+fit, showing a frame, the pasteboard) and run it with an `EditorController`, which has the
+timers, background work and notifications of the panel without its view. Only whole rows
+are shown.
+
+## Going along with the panel
 
 A view that goes along with the panel, such as the Markdown preview of `RawEditMarkdown`,
 is its `companion`: it is told of drawing, edits and scrolling besides the delegate.

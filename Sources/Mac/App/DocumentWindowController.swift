@@ -381,45 +381,59 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
     @objc func toggleSyntaxColours(_ sender: Any?) { perform(.toggleSyntaxColours) }
     @objc func toggleJournal(_ sender: Any?) { perform(.toggleJournal) }
 
-    func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        switch item.action {
-        case #selector(undo(_:)): return session.document.canUndo
-        case #selector(redo(_:)): return session.document.canRedo
-		case #selector(cut(_:)), #selector(copy(_:)), #selector(delete(_:)): return editor.selection != nil
-        case #selector(toggleOverwrite(_:)): item.state = editor.overwrite ? .on : .off
-        case #selector(toggleHex(_:)): item.state = editor.mode == .hex ? .on : .off
-        case #selector(switchHexColumn(_:)): return editor.mode == .hex
-        case #selector(toggleInvisibles(_:)): item.state = editor.showInvisibles ? .on : .off
-        case #selector(toggleLineNumbers(_:)): item.state = editor.showLineNumbers ? .on : .off
-		case #selector(toggleEndMarks(_:)): item.state = editor.showEndMarks ? .on : .off
-        case #selector(chooseWrap(_:)): item.state = WrapMode.allCases[item.tag] == editor.wrap ? .on : .off
-        case #selector(chooseEncoding(_:)):
-            item.state = TextEncoding.allCases[item.tag] == editor.encoding ? .on : .off
+	/// The command of a menu item, where the item's action is no more than that.
+	private func command(of item: NSMenuItem) -> Command? {
+		switch item.action {
+		case #selector(undo(_:)): return .undo
+		case #selector(redo(_:)): return .redo
+		case #selector(cut(_:)): return .cut
+		case #selector(copy(_:)): return .copy
+		case #selector(delete(_:)): return .deleteSelection
+		case #selector(indentLines(_:)): return .indent
+		case #selector(outdentLines(_:)): return .outdent
+		case #selector(toggleOverwrite(_:)): return .toggleOverwrite
+		case #selector(toggleIgnoreCase(_:)): return .toggleIgnoreCase
+		case #selector(toggleRegex(_:)): return .toggleRegex
+		case #selector(goToLine(_:)): return .goToLine
+		case #selector(goToColumn(_:)): return .goToColumn
+		case #selector(toggleHex(_:)): return .toggleHex
+		case #selector(toggleInvisibles(_:)): return .toggleInvisibles
+		case #selector(toggleLineNumbers(_:)): return .toggleLineNumbers
+		case #selector(toggleEndMarks(_:)): return .toggleEndMarks
+		case #selector(toggleSyntaxColours(_:)): return .toggleSyntaxColours
+		case #selector(chooseWrap(_:)): return .setWrap(WrapMode.allCases[item.tag])
+		case #selector(chooseWrapColumn(_:)): return .wrapColumn
+		case #selector(chooseEncoding(_:)): return .setEncoding(TextEncoding.allCases[item.tag])
+		case #selector(toggleLock(_:)): return .toggleLock
+		case #selector(toggleSafeSave(_:)): return .toggleSafeSave
+		case #selector(toggleMemoryAlways(_:)): return .toggleMemoryAlways
+		case #selector(toggleMemoryNever(_:)): return .toggleMemoryNever
+		case #selector(chooseMemoryLimit(_:)): return .memoryLimit
+		case #selector(toggleJournal(_:)): return .toggleJournal
+		default: return nil
+		}
+	}
+
+	func validateMenuItem(_ item: NSMenuItem) -> Bool {
+		// Items that show a value as well.
+		switch item.action {
 		case #selector(chooseMarkdownMode(_:)):
 			item.state = isMarkdown && MarkdownSplitPanel.Mode.allCases[item.tag] == split.mode ? .on : .off
 			return isMarkdown
-        case #selector(toggleSafeSave(_:)): item.state = session.saveMode == .safeRewrite ? .on : .off
-        case #selector(toggleLock(_:)): item.state = session.document.isLocked ? .on : .off
-        case #selector(chooseWrapColumn(_:)):
-            item.state = editor.wrapColumn == nil ? .off : .on
-            item.title = "Wrap at Column" + (editor.wrapColumn.map { " \($0)" } ?? "") + "…"
-            return editor.mode == .text
-        case #selector(chooseBufferScreens(_:)):
-            item.title = "Screens Kept Ready (\(editor.bufferScreens))…"
-        case #selector(toggleMemoryAlways(_:)): item.state = session.document.options.memory == .always ? .on : .off
-        case #selector(toggleMemoryNever(_:)): item.state = session.document.options.memory == .never ? .on : .off
-        case #selector(chooseMemoryLimit(_:)):
-            item.state = session.document.options.memory == .automatic ? .on : .off
-            item.title = "Largest File Read into Memory (\(LaunchOptions.sizeText(session.document.options.memoryLimit)))…"
-        case #selector(toggleSyntaxColours(_:)): item.state = editor.usesSyntaxColours ? .on : .off
-        case #selector(toggleJournal(_:)): item.state = session.document.isJournaling ? .on : .off
-		case #selector(toggleIgnoreCase(_:)): item.state = session.ignoresCase ? .on : .off
-		case #selector(toggleRegex(_:)): item.state = session.searchSyntax == .regularExpression ? .on : .off
-        case #selector(goToLine(_:)), #selector(goToColumn(_:)), #selector(indentLines(_:)), #selector(outdentLines(_:)): return editor.mode == .text
-        default: break
-        }
-        return true
-    }
+		case #selector(switchHexColumn(_:)): return editor.mode == .hex
+		case #selector(chooseWrapColumn(_:)):
+			item.title = "Wrap at Column" + (editor.wrapColumn.map { " \($0)" } ?? "") + "…"
+		case #selector(chooseBufferScreens(_:)):
+			item.title = "Screens Kept Ready (\(editor.bufferScreens))…"
+		case #selector(chooseMemoryLimit(_:)):
+			item.title = "Largest File Read into Memory (\(LaunchOptions.sizeText(session.document.options.memoryLimit)))…"
+		default: break
+		}
+		guard let command = command(of: item) else { return true }
+		let state = session.state(of: command)
+		if let isOn = state.isOn { item.state = isOn ? .on : .off }
+		return state.isAvailable
+	}
 
     // MARK: Closing
 

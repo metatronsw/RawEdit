@@ -86,8 +86,8 @@ public final class GridView: NSView {
 
     /// How many whole cells fit.
     public var gridSize: (columns: Int, rows: Int) {
-        let cell = renderer.cellSize
-        return (max(Int(bounds.width / cell.width), 1), max(Int(bounds.height / cell.height), 1))
+		let box = GridBox(size: bounds.size, cellSize: renderer.cellSize)
+		return (box.columns, box.rows)
     }
 
     public override func layout() {
@@ -267,9 +267,7 @@ public final class GridView: NSView {
     // MARK: Mouse
 
     private func cell(at event: NSEvent) -> (column: Int, row: Int) {
-        let point = convert(event.locationInWindow, from: nil)
-        let cell = renderer.cellSize
-        return (Int((point.x / cell.width).rounded(.down)), Int((point.y / cell.height).rounded(.down)))
+		GridBox(size: bounds.size, cellSize: renderer.cellSize).cell(at: convert(event.locationInWindow, from: nil))
     }
 
     public override func mouseDown(with event: NSEvent) {
