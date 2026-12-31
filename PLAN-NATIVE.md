@@ -182,7 +182,7 @@ görgetése, képek betöltése és átméretezése, nyomtatás. Ez a munka nagy
 ### 6.4 A helyesség őre
 
 A szabvány 672 és a GitHub-bővítések 30 példája, valamint a ThinkNodes mintái már a tárban vannak.
-A saját elemző fájából a **teszt** HTML-t ír, és ezt a cmark kimenetével veti össze. Így a natív
+A saját elemző HTML-kimenetét a teszt a cmarkéval veti össze. Így a natív
 nézet és a ThinkNodes webes nézete ugyanazt mutatja. A szándékos eltéréseket listában vezetjük.
 
 ### 6.5 Csomagok
@@ -193,8 +193,7 @@ nézet és a ThinkNodes webes nézete ugyanazt mutatja. A szándékos eltérése
   sem tudja. A rendszer többi része nem függhet tőle.
 - `RawEditMarkdownEngine` (cmark, HTML): változatlan. A ThinkNodes szervere, WASM-modulja és
   SVG-rajzolója is erre épül.
-- **Később mérlegelhető**: ha a saját elemző bájtra egyező HTML-t ad, a cmark mindenhol kiváltható.
-  Ez külön döntés, a natív nézethez nem kell.
+- Ha a saját elemző minden mintán bájtra egyező HTML-t ad, a cmark mindenhol kiváltható (9.7).
 
 ## 7. A ThinkNodes és más programok
 
@@ -244,11 +243,11 @@ Mindegyik önmagában kész állapotot ad; a terminál és a Mac app közben vé
 |---|---|---|---|
 | 1 | Félkövér, dőlt, aláhúzott: mag, terminál, Mac. **Kész** | S–M | – |
 | 2 | **Két próba, éles kód nélkül.** P1: a rács rajza idegen felületen, nagyítva, eltolva, képpontra azonos-e nyugalomban és szerkesztve. P3: a szövegmag WASM-ban, 1 MB-os szöveggel | S–M | – |
-| 3 | **Szövegmag** leválasztása (12.2), a módosítások kiadása és bevezetése (12.3) | L | 2 |
-| 4 | `EditorController`, dobozba ágyazás, a betűrács beállításai, parancslista (12.1) | L | 3, P1 |
+| 3 | **Szövegmag** leválasztása (12.2), a módosítások kiadása, bevezetése és összehangolása (12.3), a rács szabályai és a közös szélességtábla (12.1) | L | 2 |
+| 4 | `EditorController`, dobozba ágyazás, pontos cellaszélesség, parancslista (12.1) | L | 3, P1 |
 | 5 | Blokkindex; Markdown-színezés bármekkora fájlban | L | 3 |
-| 6 | Saját Markdown-elemző, összevetve a cmarkkal | L | 5 |
-| 7 | Közös tördelő; natív nézet macOS-en, a WebKites mellett, kapcsolóval | L | 4, 6, a ThinkNodes P2 próbája |
+| 6 | Saját Markdown-elemző, HTML-kimenettel, összevetve a cmarkkal | L | 5 |
+| 7 | Közös tördelő (külön, előbb átadva), majd natív nézet macOS-en, a WebKites mellett, kapcsolóval | L | 4, 6, a ThinkNodes P2 próbája |
 | 8 | Képpontos görgetés és a szerkesztés alatti szöveg (Mac) | M | 4 |
 | 9 | Natív Markdown-nézet iOS-en | M | 7 |
 | 10 | UIKites szerkesztő, a 3.4 javításaival | L | 4, 8 |
@@ -297,11 +296,14 @@ Elfogadva (2026-12-31):
 5. **A saját elemző első változata csak az alapkészletet tudja** (11.2), pontosan a szabvány és a
    GitHub-bővítések szerint.
 6. **Nyers HTML-címke egyelőre nem látszik** a natív nézetben, a `<br>` és az `<u>` sem; később dönthető.
-7. **HTML-t később írhat az elemző**, ha a natív nézet kész; addig a cmark marad. Úgy kell megírni,
-   hogy ez lehetséges legyen. A ThinkNodes előbbre kéri; lásd 12.8.
+7. **Az elemző a 6. lépésben HTML-t is ír**; ha minden mintán egyezik, a cmark kiváltható. (Korábban a
+   natív nézet utánra szólt; módosítva 2026-12-31, mert a ThinkNodes webes átállása erre épül.)
 8. **A szövegmag WASM-ra is forduljon.** (Korábban nem volt cél; módosítva 2026-12-31.)
 9. **A RawEdit app és a terminál tördelése és cellaszélessége marad a mai**; a ThinkNodes
    beállításként kéri a sajátját (12.1).
+10. **A jelek szélessége a Unicode szabványa szerint**, egy közös táblából; ez a RawEdit appot és a
+    terminált is érinti (12.1).
+11. **A mag összehangolja az egyidejű módosításokat** (12.3).
 
 ## 10. Mi nem lett ellenőrizve
 
@@ -317,7 +319,7 @@ Elfogadva (2026-12-31):
 
 ### 11.1 Feladata
 
-Bájtokból blokkok és szövegrészek listája, bájthelyekkel. Nem rajzol és nem ír HTML-t. Három
+Bájtokból blokkok és szövegrészek listája, bájthelyekkel. Nem rajzol; HTML-t külön író készít belőle. Három
 felhasználója van: a natív nézet, a rács kiemelése (a mostani `MarkdownStyles` ebbe olvad bele) és a
 címsorok listája.
 
@@ -374,7 +376,7 @@ mindkét munkamenet csak a saját tárát írja.
 | Kérés | Válasz | Mi hiányzik nálunk |
 |---|---|---|
 | Rajz a vászon dobozában | igen, 4. lépés | A `GridPainter` már `CGContext`-be fest, nézet nélkül. Kell: átlátszó háttér (ma kitölti a területet), kívülről adott cellaszélesség, margó **[K]**. |
-| Közös betűrács | igen, **beállításként**, 4. lépés | Az eltérések lejjebb. A RawEdit és a terminál a maiét tartja. |
+| Közös betűrács | igen, **beállításként**: a szabályok a 3., a cellaszélesség a 4. lépésben | Az eltérések lejjebb. A RawEdit és a terminál a maiét tartja. |
 | Szövegmag Foundation nélkül | igen, 3. lépés | 12.2 |
 | Módosítások ki és be | igen, 3. lépés | 12.3 |
 | A Markdown-jelek bájthelye | igen, 6. lépés | már a 11.3 is így írja |
@@ -391,10 +393,17 @@ mindkét munkamenet csak a saját tárát írja.
 | Nulla széles jel | a Unicode kategóriája szerint | rövid lista |
 | A szöveget záró sorvég után | van üres sor | ma nincs; **átállnak a miénkre** |
 
-**Szélességek**: a törési szabály és a cellaszélesség beállítás, a jelek szélessége viszont legyen
-**egyetlen közös tábla**. Javaslat: a Unicode adataiból előállított tömör tábla a magban, amely a
-mostani `columnWidth` értékeit adja; így WASM-ban sem kell Unicode-kategória, és a pótpárok közül
-csak a valóban széles jelek kapnak két cellát.
+**Szélességek**: a törési szabály és a cellaszélesség beállítás, a jelek szélessége viszont **egyetlen
+közös tábla**, a Unicode adataiból előállítva, mindkét programnak és a terminálnak is:
+
+- U+0300 alatt minden jel 1 cella; a tabulátort a rács kezeli.
+- `Mn`, `Me`, `Cf` kategória: 0. East Asian Width `W` és `F`: 2. Minden más: 1.
+- **Összetett emodzsi**: minden jel a saját szélességét kapja, az összekötő (U+200D) és a színező jel
+  (U+FE0F) nullát. A szélesség így nem függ a szomszédos jelektől; az összefűzött emodzsi részei külön
+  látszanak, mint ma. (Javaslat, a ThinkNodes még nem látta.)
+- **Mi változik nálunk [E]**: a ✅ ❌ ⭐ ⚡ 🟢 ma 1, helyesen 2; a 🌶 ma 2, helyesen 1. A Unicode 13
+  adataival mintegy 8600 jel tér el, szinte mind emodzsi és ritka írás; a betűk és az általános
+  írásjelek nem. A tábla készítésekor a legfrissebb Unicode kell, és a változata legyen beleírva.
 
 **Közös minták** (szöveg, oszlopszám, sorkezdetek bájtban): a ThinkNodes írja, mindkét tárban teszt
 lesznek. Még nem készültek el.
@@ -428,7 +437,9 @@ public final class TextBuffer {                  // szöveg, módosítás, vissz
 	public func undo() -> Range<Int>?
 	public func redo() -> Range<Int>?
 
+	public var collectsChanges: Bool             // alapból nem; csak a szinkronhoz kell
 	public func takeChanges() -> ChangeBatch     // ami az előző hívás óta történt, összevonva
+	public func acknowledge(upTo version: Int)   // eddig a szerver is megkapta
 }
 
 public struct TextChange: Sendable {             // UTF-8 bájtokban
@@ -470,12 +481,24 @@ darabok **[K]**. Javaslat:
   szövegéhez kötve marad; ha a helye törlődött, a törlés helyére kerül.
 - A `replaceContent` megmarad, változatlanul a saját visszavonásba dolgozik.
 
+**Egyidejű módosítások.** Ha külső változás érkezik, miközben van még ki nem adott, vagy kiadott, de a
+szerver által nem nyugtázott saját módosítás, a külső változás egy korábbi szövegre vonatkozik. A mag
+ezt is átszámolja, a fenti szabállyal: a bejövőt a függő sajátokra, a függő sajátokat a bejövőre.
+
+- **Ugyanarra a helyre írva** a szerver által előbb elfogadott szöveg áll elöl, ezért minden kliensen
+  ugyanaz a sorrend jön ki.
+- A magnak tudnia kell, meddig nyugtázták a sajátokat: a felület kap erre egy hívást. A változatszám
+  helyi; a szerveréhez a ThinkNodes rendeli hozzá.
+- **Önálló használatnál nem fut**: ha senki nem kéri a módosításokat, a mag nem gyűjti őket, tehát a
+  RawEdit sebessége és memóriája nem változik.
+
 **A naplóban**: új rekordfajta a kívülről jött változásnak, hogy az összeomlás utáni visszajátszás
 ugyanazt a szöveget és ugyanazt a visszavonási sort adja. A régi naplók olvashatók maradnak. Előtte
 meg kell nézni, mit tesz egy régebbi RawEdit az ismeretlen rekorddal: nem szabad csendben kihagynia.
 
 **Helyesség**: véletlen saját és kívülről jött módosítások, minden visszavonással és újrával; két
-példány a kiadott különbségekből bájtra ugyanazt a szöveget kapja, naplóból visszaállítva is.
+példány a kiadott különbségekből bájtra ugyanazt a szöveget kapja, naplóból visszaállítva is, és
+akkor is, ha a módosítások késve, egymást keresztezve érkeznek.
 
 ### 12.4 Közös tördelő a formázott szöveghez
 
@@ -489,6 +512,10 @@ RawEdit: P1, P3, szövegmag, szerkesztési szabályok, rács, elemző, tördelő
 ThinkNodes: P2, a WASM-modul és betöltője, a böngésző eseményei, a szinkron és a szerver, a doboz és
 a menük. Az ő különbség alapú szinkronjuk tőlünk függetlenül indulhat.
 
+A közös munkát a ThinkNodes munkamenete fogja össze (közös terv, követelmények, átvétel). A mag
+belső felépítéséről, a RawEdit appról és a terminálról itt döntünk; vitás kérdésben a felhasználó
+dönt. A gépen egyszerre csak egy fordítás fusson.
+
 ### 12.6 A két próba
 
 Éles kód egyik tárban sem változik; a számok javaslatok, a próba pontosíthatja őket.
@@ -496,8 +523,8 @@ a menük. Az ő különbség alapú szinkronjuk tőlünk függetlenül indulhat.
 | | P1: rajz a dobozban | P3: szövegmag a böngészőben |
 |---|---|---|
 | **Kérdés** | Ugyanaz a rajzoló idegen `CGContext`-ben, nagyítva és eltolva, ugyanazt a képet adja-e nyugalomban és szerkesztve? | Lefordul és fut-e a szövegmag és az `Editor` Embedded Swiftben, és elég gyors-e? |
-| **Mivel** | `GridPainter`, kód, magyar szöveg, kétcellás és kombinált jelek; 1, 1,25, 2 és 3-szoros nagyítás, tört képpontos eltolás | 1 MB szöveg, kód és Markdown; Node, a mostani `Tests/Wasm` mintájára |
-| **Sikeres, ha** | 0 eltérő képpont a nyugalmi és a kurzor, kijelölés nélküli szerkesztési kép között; egészben és részletekben festve is; átlátszó háttérrel is | 10 000 véletlen módosítás, visszavonás és újra után bájtra és soronként azonos a natívval; egy leütéstől a látható sorokig 5 ms alatt; a natív `PerformanceTests` nem romlik |
+| **Mivel** | `GridPainter`, kód, magyar szöveg, kétcellás és kombinált jelek; 1, 1,25, 2 és 3-szoros nagyítás, tört képpontos eltolás | 1 MB szöveg, kód, Markdown, és egyetlen 1 MB-os sorból álló JSON; Node, Chrome és WebKit, a mostani `Tests/Wasm` mintájára |
+| **Sikeres, ha** | 0 eltérő képpont a nyugalmi és a kurzor, kijelölés nélküli szerkesztési kép között; egészben és részletekben festve is; átlátszó háttérrel is | 10 000 véletlen módosítás, visszavonás és újra után bájtra és soronként azonos a natívval; egy leütéstől a látható sorokig 5 ms alatt (a mediánt és a legrosszabb értéket is kiírva); a natív `PerformanceTests` nem romlik |
 | **Ha nem** | a dobozba ágyazás nyugalomban is a szerkesztő rétegét használja | a mag kisebb része megy át: szöveg, módosítás, visszavonás, rács; az `Editor` többi része natív marad |
 
 A P3 méri a modul méretét is; arra előre nem mondunk számot.
@@ -508,20 +535,14 @@ A P3 méri a modul méretét is; arra előre nem mondunk számot.
 |---|---|
 | 1. (kész, `100ff6f`) | félkövér és dőlt a rácson, a Mac-appban |
 | 2. | semmi; az eredmény leírása és a mérések |
-| 3. | szövegmag és `Editor` natívan és WASM-ra, `takeChanges`, `apply`; közös szélességtábla |
-| 4. | dobozba ágyazható rajz, `EditorController`, a pontos cellaszélesség és a `MonoRows` szabálya beállításként, parancslista |
+| 3. | szövegmag és `Editor` natívan és WASM-ra; módosítások ki és be, összehangolva; a rács szabályai (`GridRules`) és a közös szélességtábla. A böngészős rácshoz ez elég. |
+| 4. | dobozba ágyazható rajz, `EditorController`, a pontos cellaszélesség beállításként, parancslista |
 | 5. | Markdown-színezés 256 KB fölött is, címsorok listája |
-| 6. | saját elemző jelhelyekkel; HTML-lel, ha úgy döntünk |
-| 7. | közös tördelő (WASM-ra is), natív Markdown-nézet macOS-re |
+| 6. | saját elemző jelhelyekkel és HTML-kimenettel |
+| 7. | előbb a közös tördelő (WASM-ra is), utána a natív Markdown-nézet macOS-re |
 | 9., 10. | natív Markdown-nézet, illetve szerkesztő iPaden és iPhone-on |
-
-A közös törési szabály a tördelő kódjában van, ezért ha a böngészős rács hamarabb kell, a 4. lépésnek
-ez a része külön, előbb is átadható.
 
 ### 12.8 Nyitott kérdések
 
-- Mikor írjon HTML-t az elemző? A ThinkNodes a 6. lépésben kéri; a 9.7 döntés szerint a natív nézet
-  után jön. A teszt miatt (6.4) az írója úgyis elkészül, ezért előrehozható.
-- A 12.3 szabálya egymásba érő módosításoknál: javaslat, a ThinkNodes véleménye kell hozzá.
-- A közös szélességtábla (12.1): elfogadják-e.
+- Az összetett emodzsi szélessége (12.1): elfogadják-e a javaslatot.
 - 1 MB fölötti fájl a böngészőben, darabokban: külön terv, később.
