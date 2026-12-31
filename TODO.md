@@ -55,24 +55,34 @@ szerkesztés közben lépi át a határt; a felület jelzi, hogy a lap részlege
   256 KB fölött már érezhető lehet; a határig is az utolsó biztonságos kezdőponttól
   folytassa.
 
-- [ ] **Biztonságos kezdőpont**: üres sor utáni, nem behúzott sor, kódblokkon kívül. A
-  színezés és az előnézet ugyanezt használja.
+- [ ] **Blokkok**: üres sortól a következő üres sorig, legfeljebb egy megadott méretig. Nem
+  határ az üres sor kódblokkon belül, és ha utána behúzott vagy listajellel kezdődő sor
+  jön (a lista folytatódik). A blokk eleje a biztonságos kezdőpont; a színezés és az
+  előnézet ugyanezt használja.
 - [ ] **Kódblokkok határai**: a kerítések (` ``` `, `~~~`) helyét a háttérben gyűjteni, mint a
   sorindexet, korlátos memóriával; szerkesztés után csak az érintett rész készüljön újra.
   Amíg az index nem ért oda, becslés.
 - [ ] **Színezés a határ fölött**: a Markdown elemzője legyen újrakezdhető
   (`isRestartable`), a kezdőponttól a kép végéig.
-- [ ] **Részleges előnézet**: a látható rész körüli néhány száz KB-ból készül, görgetéskor
-  új részre vált, ugrás és villanás nélkül. A forrássorokhoz a rész első sorának száma
-  hozzáadódik; a `html` függvény (és így a ThinkNodes csatlakozása) nem változik.
+- [ ] **Előnézet blokkonként**, a mostani WebKites nézettel: csak a látható rész körüli
+  blokkok vannak a lapon, görgetéskor a szélein cserélődnek, ugrás és villanás nélkül;
+  gépeléskor csak a megváltozott blokk készül újra.
+- [ ] **Mindez a `RawEditMarkdown` csomagban**, hogy a ThinkNodes Mac-változata a kódja
+  módosítása nélkül megkapja: a befogadó `html` függvénye ugyanaz marad, csak a teljes
+  szöveg helyett darabokat kap. A csomag dolga:
+  - a darab első sorának számát hozzáadni a forrássorokhoz;
+  - kódblokk közepén kezdődő darab elé a nyitó kerítést tenni;
+  - a háttérben összegyűjtött `[név]: cím` sorokat a darab végére tenni;
+  - a lábjegyzeteket összevonni vagy elrejteni, mert a motor minden darab végére külön
+    lábjegyzetrészt tenne (a legkényesebb pont).
 - [ ] **Egyetlen óriási blokk vagy sor** (nincs biztonságos kezdőpont a közelben): korlátos
   darab, becsült kezdéssel; soha nem olvas korlátlanul.
 - [ ] Mérés 10 és 100 GB-os fájlon: megnyitás, gépelés, görgetés, ugrás a végére.
 
 Ami a részleges módban becslés vagy hiány marad:
 
-- a részen kívüli `[név]: cím` linkek és lábjegyzetek feloldatlanok (később a háttérben
-  ezek is gyűjthetők);
+- a `[név]: cím` linkek és a lábjegyzetek feloldatlanok, amíg a háttérben futó gyűjtés
+  oda nem ér;
 - a címsorok listája csak a betöltött részt mutatja;
 - az előnézet saját görgetősávja csak a részt jelenti; a követés a szöveg felől teljes.
 
