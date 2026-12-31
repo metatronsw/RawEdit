@@ -20,11 +20,17 @@ struct MarkdownLanguage: CodeLanguage {
         return nil
     }
 
-    func scan(_ scanner: inout CodeScanner) {
+    func scan(_ scanner: inout CodeScanner) { scan(&scanner, in: nil) }
+
+	/// RawEdit: from the start of a line inside a block of code, or outside of any.
+	func scan(_ scanner: inout CodeScanner, in code: MarkdownState.Code?) {
+		if let code { Self.codeContent(&scanner, code) }
         while scanner.position < scanner.end {
             let start = scanner.position, stop = Self.lineEnd(scanner, start)
             if let fence = Self.openingFence(scanner, start, stop) {
-                Self.codeBlock(&scanner, fence, start, stop)
+                Self.put(&scanner, .punctuation, fence.at, Self.trimEnd(scanner, fence.at, stop))
+                scanner.position = min(stop + 1, scanner.end)
+                Self.codeContent(&scanner, fence.code)
                 continue
             }
             Self.line(&scanner, start, stop)
@@ -32,7 +38,16 @@ struct MarkdownLanguage: CodeLanguage {
         }
     }
 
-    private struct Fence { var unit: UInt8, length: Int, at: Int, info: [UInt8] }
+    private struct Fence { var code: MarkdownState.Code, at: Int }
+
+	/// RawEdit: which block of code is open after the line, by the same rules as the scan.
+	static func follow(_ code: inout MarkdownState.Code?, _ scanner: CodeScanner, _ start: Int, _ stop: Int) {
+		if let open = code {
+			if closingFence(scanner, open, start, stop) >= 0 { code = nil }
+		} else {
+			code = openingFence(scanner, start, stop)?.code
+		}
+	}
 
     private static let newline = UInt8(ascii: "\n"), space = UInt8(ascii: " "), tab = UInt8(ascii: "\t"), cr = UInt8(ascii: "\r")
     private static let hash = UInt8(ascii: "#"), gt = UInt8(ascii: ">"), lt = UInt8(ascii: "<"), star = UInt8(ascii: "*"), underscore = UInt8(ascii: "_")
@@ -99,26 +114,27 @@ struct MarkdownLanguage: CodeLanguage {
         var infoEnd = infoStart
         if byte == backtick, (at + length..<max(at + length, stop)).contains(where: { unit(scanner, $0) == backtick }) { return nil }
         while infoEnd < stop, !isBlank(unit(scanner, infoEnd)), unit(scanner, infoEnd) != lbrace { infoEnd += 1 }
-        return Fence(unit: byte, length: length, at: at, info: asciiLowercased(scanner.bytes[infoStart..<infoEnd]))
+        let language = fenceLanguage(asciiLowercased(scanner.bytes[infoStart..<infoEnd]))
+        return Fence(code: MarkdownState.Code(unit: byte, length: Int32(clamping: length), language: language), at: at)
     }
     /// Záró kerítés: a nyitó jelből legalább ugyanannyi, utána csak üres egység. A jelek eleje, vagy -1.
-    private static func closingFence(_ scanner: CodeScanner, _ fence: Fence, _ start: Int, _ stop: Int) -> Int {
-        let at = indent(scanner, start, stop), length = run(scanner, at, stop, fence.unit)
-        if length < fence.length || skipBlanks(scanner, at + length, stop) < stop { return -1 }
+    private static func closingFence(_ scanner: CodeScanner, _ code: MarkdownState.Code, _ start: Int, _ stop: Int) -> Int {
+        let at = indent(scanner, start, stop), length = run(scanner, at, stop, code.unit)
+        if length < code.length || skipBlanks(scanner, at + length, stop) < stop { return -1 }
         return at
     }
 
-    private static func codeBlock(_ scanner: inout CodeScanner, _ fence: Fence, _ start: Int, _ stop: Int) {
-        put(&scanner, .punctuation, fence.at, trimEnd(scanner, fence.at, stop))
-        let contentStart = min(stop + 1, scanner.end)
+    /// A kódblokk tartalma az olvasó helyétől, a záró kerítéssel együtt.
+    private static func codeContent(_ scanner: inout CodeScanner, _ code: MarkdownState.Code) {
+        let contentStart = scanner.position
         var line = contentStart, closing = -1, closingAt = -1, closingStop = scanner.end
         while line < scanner.end {
-            let end = lineEnd(scanner, line), at = closingFence(scanner, fence, line, end)
+            let end = lineEnd(scanner, line), at = closingFence(scanner, code, line, end)
             if at >= 0 { closing = line; closingAt = at; closingStop = end; break }
             line = end + 1
         }
         let contentEnd = closing >= 0 ? closing : scanner.end
-        if let language = fenceLanguage(fence.info), contentEnd > contentStart {
+        if let language = code.language, contentEnd > contentStart {
             scanner.position = contentStart
             scanner.scan(language, until: contentEnd)
         } else {

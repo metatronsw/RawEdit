@@ -98,6 +98,22 @@ make, set `editor.gridRules = .browser`; `GridRules.rowStarts` gives them withou
 and, for a switch, whether it is on. An `Editor` without a session has `state(of:)` and
 `perform(_:)` too, for all that needs no file, question or search.
 
+### Markdown of any size
+
+What is open (a code block, a list, a quote) is kept in an index, for a place about every 64 KB,
+so Markdown is coloured rightly anywhere in a file, and typing scans only what is near. A
+`Session` fills it in the background. An `Editor` on its own is given the time for it, in pieces
+of 16 MB at most, on any thread; until then, more than 256 KB into the text, colours are a guess:
+
+```swift
+while let job = editor.blockJob() {
+	if editor.apply(try job.run()) { /* a guess was set right: draw again */ }
+}
+```
+
+After an edit there is a small job again. `editor.outline()` has the headings and the addresses
+given by name (`[name]: address`) that were found on the way, up to 100 000 of both.
+
 ### Other languages
 
 Every message, question and error has a code (`TextCode`). Translate `Texts/en.json`,

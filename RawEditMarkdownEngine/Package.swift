@@ -16,6 +16,7 @@ let tests: [Target] = [
 		name: "RawEditMarkdownEngineTests",
 		dependencies: [
 			"RawEditMarkdownEngine", "CMarkGFM", .product(name: "RawEditHighlight", package: "RawEditKit"),
+			.product(name: "RawEditText", package: "RawEditKit"), .product(name: "RawEditEditor", package: "RawEditKit"),
 		], exclude: ["Fixtures"])
 ]
 #else

@@ -538,6 +538,8 @@ func measureWhatColouringCosts() throws {
         ("lines.xml", sampleXML(megabytes << 20, &rng), .word),
         ("one-line.json", sampleJSON(megabytes << 20, &rng, pretty: false), .word),
         ("one-line.json", sampleJSON(megabytes << 20, &rng, pretty: false), .none),
+		("small.md", sampleMarkdown(200 << 10, &rng, fences: 1), .word),
+		("blocks.md", sampleMarkdown(megabytes << 20, &rng, fences: 1), .word),
     ]
     /// Milliseconds of processor time of this thread per call: other programs running
     /// at the same time do not count. Measured in five parts, the best of which is
@@ -571,6 +573,15 @@ func measureWhatColouringCosts() throws {
                 if rows[name] == nil { order.append(name) }
                 rows[name, default: []].append(value)
             }
+			if coloured, editor.language == .markdown {
+				// The index of blocks, which is made in the background; then after one letter.
+				func index() throws { while let job = editor.blockJob() { editor.apply(try job.run()) } }
+				let all = try time(1) { try index() }
+				report += String(format: "\n  block index: %.1f ms, %d places, %d bytes for each", all, editor.blocks.count, MemoryLayout<BlockIndex.Entry>.stride)
+				try editor.goTo(fraction: 0.5)
+				let one = try time(200) { try editor.insert(text: "x"); try index() }
+				report += String(format: ", after a letter %.3f ms", one)
+			}
             try editor.goTo(fraction: 0.5)
             _ = try editor.render()
             add("step down", try time(2000) { try editor.move(.down); _ = try editor.render() })

@@ -263,8 +263,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
           ⌥⌘1  ⌥⌘2  ⌥⌘3  Markdown files: the text, the text and its preview, only the preview. The preview
           follows the text; Go to Heading (Go menu) moves both. Pictures come from the disk or the text, nothing is
           loaded from the network, and raw HTML is left out.
-          Syntax colours by file extension, name or #! line: JSON, XML, HTML, CSS, shell scripts, configuration
-          files; JavaScript, Swift, Markdown up to 256 KB.
+          Syntax colours by file extension, name or #! line: JSON, XML, HTML, CSS, Markdown, shell scripts,
+          configuration files; JavaScript, Swift up to 256 KB.
 
         Options
           Everything a command-line option of the terminal version sets is in a menu. In View: hex view,

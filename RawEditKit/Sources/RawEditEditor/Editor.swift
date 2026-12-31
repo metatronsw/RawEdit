@@ -51,7 +51,11 @@ public final class Editor {
     /// The language whose syntax is coloured in the text view (the cells get a
     /// `TokenClass`); nil for none.
     public var language: CodeLanguageKind? {
-        didSet { if language != oldValue { colours.removeAll() } }
+        didSet {
+			guard language != oldValue else { return }
+			colours.removeAll()
+			blocks.removeAll()
+		}
     }
     /// Whether `chooseLanguage` may pick a language at all (off: no syntax colours).
     public var usesSyntaxColours = true {
@@ -64,6 +68,10 @@ public final class Editor {
 	}
     /// Colours what is on screen; see `Colouring` for how and for its limits.
     var colours = Colouring()
+	/// What is open where in a Markdown document; filled by `blockJob`.
+	var blocks = BlockIndex()
+	/// The document's `contentVersion` that `blocks` is for.
+	private var blocksVersion = 0
 
     public private(set) var cursor = 0
     public private(set) var anchor: Int?
@@ -213,6 +221,9 @@ public final class Editor {
             if cacheVersion != document.version {
 				colours.removeAll()
 				tail = nil
+				// (A save may change the file that a running job reads, but not the content.)
+				if blocksVersion == document.contentVersion { blocks.dropJob() } else { blocks.removeAll() }
+				blocksVersion = document.contentVersion
 			}
             // Column positions do not depend on the window width, only on how text is decoded.
             if cacheVersion != document.version || cacheParams?.encoding != current.encoding
@@ -937,6 +948,8 @@ public final class Editor {
 		if let removed, let inserted, !rows.isEmpty { keepRowsBelow(rows, from: offset, removed: removed, inserted: inserted) }
         invalidateMaps(from: offset, removed: removed, inserted: inserted)
         colours.edited(at: offset, removed: removed, inserted: inserted)
+		if language == .markdown { blocks.edited(at: offset, removed: removed, inserted: inserted) }
+		blocksVersion = document.contentVersion
 		// The last rows stay what they are if the edit ended before them.
 		if let known = tail, !known.fits, let inserted, offset + inserted < document.count - known.full {} else { tail = nil }
         cacheVersion = document.version
@@ -1016,7 +1029,7 @@ public final class Editor {
         return PrefetchJob(
             snapshot: document.snapshot(), params: params, version: document.version,
             forward: forward, backward: backward, rows: max(margin, height),
-            colour: language.map { colours.plan($0, buffer: first.start..<last.end) })
+            colour: language.map { colours.plan($0, buffer: first.start..<last.end, blocks) })
     }
 
     /// Adds prefetched rows; silently ignored if the document or layout changed meanwhile.
@@ -1032,6 +1045,66 @@ public final class Editor {
         if let colours = result.colours, language != nil { self.colours.adopt(colours) }
         trimCache()
     }
+
+	// MARK: Blocks of Markdown
+
+	/// Finds out what is open (a fence, a list) in one more part of a Markdown document.
+	public struct BlockJob: Sendable {
+		let job: BlockIndex.Job
+		public func run() throws -> BlockResult { BlockResult(result: try job.run()) }
+	}
+
+	public struct BlockResult: Sendable {
+		let result: BlockIndex.Result
+	}
+
+	/// The next piece of work for the index that Markdown is coloured by, or nil if there is none. Only one
+	/// at a time: another one takes the place of the last.
+	public func blockJob() -> BlockJob? {
+		guard language == .markdown else { return nil }
+		sync()
+		return blocks.job(document.snapshot()).map { BlockJob(job: $0) }
+	}
+
+	/// Takes over what a job has found, as far as it was not edited meanwhile. Returns true if something
+	/// on screen was coloured by a guess and should be redrawn.
+	@discardableResult
+	public func apply(_ result: BlockResult) -> Bool {
+		sync()
+		guard language == .markdown else { return false }
+		blocks.adopt(result.result)
+		return mode == .text && topOffset < visibleEnd && colours.isOutdated(topOffset..<visibleEnd, blocks)
+	}
+
+	/// The headings and the addresses given by name (`[name]: address`) of a Markdown document, as far as the
+	/// index has got.
+	public struct Outline: Sendable, Equatable {
+		public struct Heading: Sendable, Equatable {
+			/// The start of its line.
+			public let offset: Int
+			/// 1 to 6.
+			public let level: Int
+		}
+		public var headings: [Heading] = []
+		public var addresses: [Int] = []
+		/// Nothing is missing: the index is whole, and there were not too many to keep (100 000).
+		public var isWhole = false
+	}
+
+	public func outline() -> Outline {
+		sync()
+		var outline = Outline()
+		guard language == .markdown else { return outline }
+		for mark in blocks.marks {
+			if mark.level > 0 {
+				outline.headings.append(Outline.Heading(offset: mark.offset, level: Int(mark.level)))
+			} else {
+				outline.addresses.append(mark.offset)
+			}
+		}
+		outline.isWhole = blocks.isWhole && !blocks.hasLeftOutMarks
+		return outline
+	}
 
     /// Rows currently laid out (diagnostics).
     public var bufferedRowCount: Int { cache.count }
@@ -2448,7 +2521,7 @@ public final class Editor {
         if let language {
             colours.beginFrame()
             if !shown.contains(where: { $0.isLong }) {
-                screenColours = try colours.run(covering: cache[top].start..<visibleEnd, snapshot, language)
+                screenColours = try colours.run(covering: cache[top].start..<visibleEnd, snapshot, language, blocks)
             }
         }
 
@@ -2496,12 +2569,12 @@ public final class Editor {
             if let language {
                 if let window {
                     if let first = window.offsets.first, let last = window.offsets.last,
-                        let run = try colours.run(covering: first..<last + 4, snapshot, language)
+                        let run = try colours.run(covering: first..<last + 4, snapshot, language, blocks)
                     {
                         tokens = TokenCursor(run, from: first)
                     }
                 } else if let run = try screenColours == nil
-					? colours.run(covering: row.start..<row.end, snapshot, language) : screenColours
+					? colours.run(covering: row.start..<row.end, snapshot, language, blocks) : screenColours
 				{
                     tokens = TokenCursor(run, from: row.start)
                 }

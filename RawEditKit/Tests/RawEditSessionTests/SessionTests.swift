@@ -592,3 +592,44 @@ final class Harness {
     session.perform(.toggleSyntaxColours)
     #expect(harness.editor.usesSyntaxColours && harness.editor.language != nil && session.message == "Syntax colours: on")
 }
+
+@Test(arguments: [true, false]) func markdownIsIndexedInTheBackgroundAndASaveKeepsIt(_ inMemory: Bool) throws {
+	let folder = TempDir()
+	// A fence that is never closed, and what would be bold without it.
+	let path = folder.file("big.md", "# T\n\n```\n" + String(repeating: "a **b** c\n\n", count: 60_000))
+	var options = LaunchOptions()
+	options.memory = inMemory ? .always : .never
+	let harness = try Harness(options, path: path)
+	func index() {
+		harness.settle { harness.session.scheduleBackgroundWork(); return harness.editor.outline().isWhole }
+		#expect(harness.editor.outline().isWhole)
+	}
+	func bold() throws -> Bool {
+		let frame = try harness.editor.render()
+		return (0..<frame.rows).contains { row in (0..<frame.columns).contains { frame[$0, row].style.contains(.bold) } }
+	}
+	try harness.editor.goTo(fraction: 0.8)
+	#expect(try bold())  // a guess
+	index()
+	#expect(try !bold())
+	#expect(harness.editor.outline().headings.map(\.offset) == [0])
+
+	// The same content, in the file: nothing has to be found out again.
+	try harness.editor.goTo(offset: 0)
+	try harness.editor.insert(text: "\n")
+	index()
+	harness.session.perform(.save)
+	harness.settle()
+	#expect(!harness.session.document.isModified && harness.editor.outline().isWhole)
+	#expect(harness.editor.outline().headings.map(\.offset) == [1])
+	try harness.editor.goTo(fraction: 0.8)
+	#expect(try !bold())
+
+	// Closed: all of it is different, and is found out while the text is there to be worked with.
+	try harness.editor.goTo(offset: 10)
+	try harness.editor.insert(text: "```\n")
+	#expect(!harness.editor.outline().isWhole)
+	index()
+	try harness.editor.goTo(fraction: 0.8)
+	#expect(try bold())
+}

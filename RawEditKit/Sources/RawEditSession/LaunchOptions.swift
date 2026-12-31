@@ -71,8 +71,8 @@ public struct LaunchOptions {
           --regex            find by regular expressions; when replacing, $1 is what
                              the first ( ) matched (Alt-R switches)
           --no-color         no syntax colours (otherwise by file extension, name
-                             or #! line: JSON, XML, HTML, CSS, shell scripts,
-                             configuration files; JavaScript, Swift, Markdown up
+                             or #! line: JSON, XML, HTML, CSS, Markdown, shell
+                             scripts, configuration files; JavaScript, Swift up
                              to 256 KB)
           --no-journal       do not keep an edit journal. With it (the default)
                              every edit is written at once to NAME.rawedit-journal

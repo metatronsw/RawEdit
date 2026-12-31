@@ -1,6 +1,8 @@
 import CMarkGFM
 import Foundation
+import RawEditEditor
 import RawEditHighlight
+import RawEditText
 import Testing
 
 /// The editor's bold and italic (`CodeLanguageKind.textStyles`) against what cmark makes of the same text:
@@ -98,7 +100,7 @@ private func compare(_ pieces: [String], length: ClosedRange<Int>, rounds: Int, 
 @Test func paragraphsEndWhereCmarksDo() {
 	let pieces = [
 		"a", "b", "*", "**", "_", " ", "\n", "\n", "\n\n", "\n- ", "\n* ", "\n1. ", "\n2) ", "\n> ", "\n  ", "\n    ", "\n# ", "\n## ",
-		"\n---\n", "\n***\n", "\n===\n", "\n```\n", "\n~~~\n", "\n   ", "\n>", "\n  - ", "\n     ", "\r\n", "\n\t",
+		"\n---\n", "\n***\n", "\n===\n", "\n```\n", "\n~~~\n", "\n   ", "\n>", "\n  - ", "\n     ", "\r\n", "\n\t", "\n   > ", "\n>\t",
 	]
 	#expect(compare(pieces, length: 3...14, rounds: 30_000, seed: 4) > 25_000)
 }
@@ -106,6 +108,54 @@ private func compare(_ pieces: [String], length: ClosedRange<Int>, rounds: Int, 
 @Test func tableCellsStandAlone() {
 	let pieces = ["a", "*", "**", "|", " | ", "b", "_", "\\|", "\n| a | b |\n|---|:-:|\n", "\n|-|-|\n", "\n", "\n\n", "| *a | b* |\n", "`"]
 	#expect(compare(pieces, length: 3...14, rounds: 20_000, seed: 5) > 15_000)
+}
+
+/// The lines and levels of the headings on the page. Nil if there is a footnote, which moves to the end of it.
+private func cmarkHeadings(_ text: String) -> [[Int]]? {
+	cmark_gfm_core_extensions_ensure_registered()
+	guard let parser = cmark_parser_new(CMARK_OPT_FOOTNOTES) else { return nil }
+	defer { cmark_parser_free(parser) }
+	for name in ["table", "strikethrough", "autolink", "tasklist"] {
+		cmark_parser_attach_syntax_extension(parser, cmark_find_syntax_extension(name))
+	}
+	cmark_parser_feed(parser, text, text.utf8.count)
+	guard let document = cmark_parser_finish(parser), let iterator = cmark_iter_new(document) else { return nil }
+	defer { cmark_iter_free(iterator); cmark_node_free(document) }
+	var headings: [[Int]] = []
+	while true {
+		let event = cmark_iter_next(iterator)
+		if event == CMARK_EVENT_DONE { return headings }
+		guard event == CMARK_EVENT_ENTER, let node = cmark_iter_get_node(iterator) else { continue }
+		if cmark_node_get_type(node) == CMARK_NODE_FOOTNOTE_DEFINITION { return nil }
+		if cmark_node_get_type(node) == CMARK_NODE_HEADING { headings.append([Int(cmark_node_get_start_line(node)), Int(cmark_node_get_heading_level(node))]) }
+	}
+}
+
+/// The outline that the editor's index of blocks collects.
+@Test func theOutlineHasTheHeadingsOfThePage() throws {
+	let pieces = [
+		"a", "b", " ", "\n", "\n", "\n\n", "\n- ", "\n1. ", "\n> ", "\n  ", "\n    ", "\n# ", "\n## ", "\n###### x #\n", "\n#", "\n---\n", "\n===\n",
+		"\n==\n", "\n```\n", "\n~~~\n", "\n>", "\n   > ", "\n>\t", "\n  - ", "\r\n", "\n\t", "\n<div>\n", "\n<!--", "-->",
+	]
+	var random = Random(state: 9), texts: [String] = []
+	for _ in 0..<40_000 {
+		texts.append((0..<Int.random(in: 3...14, using: &random)).map { _ in pieces.randomElement(using: &random)! }.joined())
+	}
+	for name in ["spec.txt", "extensions.txt"] { texts += try examples(name).map(\.markdown) }
+	var wrong = 0, headings = 0
+	for text in texts {
+		// (After an address cmark gives the line of that.)
+		guard !text.contains("]:"), let wanted = cmarkHeadings(text) else { continue }
+		let bytes = Array(text.utf8), editor = Editor(document: TextBuffer(bytes: bytes))
+		editor.language = .markdown
+		while let job = editor.blockJob() { editor.apply(try job.run()) }
+		let own = editor.outline().headings.map { heading in [bytes[..<heading.offset].reduce(1) { $1 == 10 ? $0 + 1 : $0 }, heading.level] }
+		headings += wanted.count
+		guard own != wanted else { continue }
+		wrong += 1
+		if wrong <= 6 { Issue.record("\(text.debugDescription)\n  own   \(own)\n  cmark \(wanted)") }
+	}
+	#expect(wrong == 0 && headings > 20_000, "\(wrong) of \(texts.count), \(headings) headings")
 }
 
 /// The examples of the specification, and real documents: this package's own and the plans of RawEdit.

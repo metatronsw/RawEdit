@@ -118,7 +118,6 @@ nincs mérve; ha ott nem fér bele, a `FrameRenderer` cserélhető.
 
 ### 4.2 Ami közelítés maradt
 
-- 256 KB fölött a Markdownnak se színe, se kiemelése nincs (5. fejezet).
 - A `[szöveg][név]` mindig linknek számít, akkor is, ha a név sehol nincs megadva; a magában álló
   `[név]` soha. Csak az számít, ha a kiemelés jele a szögletes zárójelen átnyúlik.
 - A ritkább írások írásjeleit nem ismeri annak; az európaiakat és a kelet-ázsiaiakat igen.
@@ -134,6 +133,7 @@ hathat. Megoldás: a háttérben, a sorindexhez hasonlóan, kb. 64 KB-onként fe
 - **Memória**: 10 GB-os fájlnál kb. 160 000 bejegyzés, pár MB **[B]**.
 - **Szerkesztés után** csak az érintett rész készül újra.
 - **Mellékterméke**: a címsorok listája és a `[név]: cím` hivatkozások, felső korláttal.
+- **Elkészült** (5. lépés, 12.11).
 - **A szövegmagra épül** (3. lépés), ezért csak utána készül: így nem kell kétszer megírni.
 - **Haszna**: a Markdown bármekkora fájlban színes lehet, a terminálban is, és a nézet bárhol
   megnyitható.
@@ -245,7 +245,7 @@ Mindegyik önmagában kész állapotot ad; a terminál és a Mac app közben vé
 | 2 | **Két próba, éles kód nélkül.** P1: a rács rajza idegen felületen, nagyítva, eltolva, képpontra azonos-e nyugalomban és szerkesztve. P3: a szövegmag WASM-ban, 1 MB-os szöveggel. **Kész, mindkettő járható** (12.6) | S–M | – |
 | 3 | **Szövegmag** leválasztása (12.2), a módosítások kiadása, bevezetése és összehangolása (12.3), a rács szabályai és a közös szélességtábla (12.1). **Kész** (12.9) | L | 2 |
 | 4 | `EditorController`, dobozba ágyazás, pontos cellaszélesség, parancslista (12.1). **Kész** (12.10) | L | 3, P1 |
-| 5 | Blokkindex; Markdown-színezés bármekkora fájlban | L | 3 |
+| 5 | Blokkindex; Markdown-színezés bármekkora fájlban. **Kész** (12.11) | L | 3 |
 | 6 | Saját Markdown-elemző, HTML-kimenettel, összevetve a cmarkkal | L | 5 |
 | 7 | Közös tördelő (külön, előbb átadva), majd natív nézet macOS-en, a WebKites mellett, kapcsolóval | L | 4, 6, a ThinkNodes P2 próbája |
 | 8 | Képpontos görgetés és a szerkesztés alatti szöveg (Mac) | M | 4 |
@@ -668,3 +668,44 @@ menüi ugyanezt az állapotot kérdezik, a címeik egyezését teszt őrzi.
 
 **Nincs kipróbálva**: iOS-en futás, a ThinkNodes valódi vászna, élő képernyőn nagyított (átméretezett) nézet.
 **Marad**: a doboz alján csak egész sor látszik; a félig látszó sor a képpontos görgetéssel jön (8. lépés).
+
+### 12.11 Az 5. lépés eredménye (2026-12-31)
+
+**Blokkindex** (`RawEditEditor/BlockIndex.swift`, WASM-ban is): kb. 64 KB-onként feljegyzi, mi van nyitva a sor
+elején (`MarkdownState`: kerítés, lista, idézet, HTML-blokk). A háttérben készül, 16 MB-os darabokban;
+`Editor.blockJob()` és `apply(_:)`, a `Session` magától futtatja. Szerkesztés után csak addig dolgozik, amíg a régi
+állapothoz vissza nem ér: többnyire egy darab. Mentés után megmarad.
+
+**Színezés**: a Markdown színei és a félkövér, dőlt bármekkora fájlban, bárhol pontosak, ha az index odaért; addig
+becsült a kép, és magától javul. Gépeléskor csak a közeli rész elemződik újra, kis fájlban is. A közös
+színminták (`highlight.json`) nem változtak.
+
+**Melléktermék**: `Editor.outline()`: a címsorok helye és szintje, a `[név]: cím` sorok helye, együtt legfeljebb
+100 000. Felület még nem használja.
+
+**Ami becslés marad**: 256 KB-nál hosszabb sor távoli része; 256 KB-nál hosszabb, ismert nyelvű kódblokk belseje.
+A 64 KB-nál hosszabb bekezdés több darabnak számít. A `[szöveg][név]` továbbra is mindig link: a címek helye már
+ismert, de a stílusok még nem használják.
+
+**Régi hibák, amelyeket a cmarkkal való összevetés talált** (javítva): idézet után `>` nélkül kezdődő kódblokk;
+behúzott `>`; idézetből kilépő HTML-blokk és lista; üres listaelem két üres sorral.
+
+**Próbák [E]**: hatszor 250 lépés véletlen szerkesztés, futó munkák közben is: az index minden érvényes helye egyezik a
+teljes bejárással. 700 KB-os szövegen 60 lépés: a kép minden cellája egyezik a teljes elemzéssel. 40 000 véletlen
+szöveg és a szabvány példái: a címsorok egyeznek a cmarkéval. WASM: hét beállítás azonos (960 KB, tömörítve
+339 KB).
+
+**Sebesség [E]** (i5-7600, kiadási build, medián; a `PerformanceTests` első köre):
+
+| | előtte | utána |
+|---|---|---|
+| gépelés, 200 KB-os Markdown | 2,71 ms | 0,28 ms |
+| gépelés, 8 MB-os Markdown | 0,09 ms (szín nélkül) | 0,31 ms |
+| lapozás, 8 MB-os Markdown | 0,33 ms (szín nélkül) | 0,42 ms |
+| ugrás, 8 MB-os Markdown | 0,88 ms (szín nélkül) | 1,83 ms |
+| gépelés, 1 MB-os sima szöveg | 0,19 ms | 0,20 ms |
+
+Index: 12 MB 41 ms; 10 GB-os fájl 86 s (lemezről), 163 000 hely, 25 MB memória; benne a gépelés 0,24 ms. (A 10 GB-os
+mérés a fenti hibajavítások előtt készült.)
+
+**Nincs kipróbálva**: Linux, iOS-en futás (lefordul), böngésző (csak Node), a ThinkNodes kódja.

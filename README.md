@@ -168,8 +168,9 @@ file's extension, its name (`.bashrc`, `fstab`) or its `#!` line; `--no-color`
 switches this off.
 Only what is on screen is scanned, so the size of the file does not matter. In
 the middle of a big file the scan starts a little before the view, which can
-miss a comment or a string that began very far back. JavaScript, Swift and
-Markdown are coloured in files up to 256 KB.
+miss a comment or a string that began very far back. In Markdown it does not:
+what is open where (a code block, a list) is found out in the background.
+JavaScript and Swift are coloured in files up to 256 KB.
 
 ## The macOS app
 

@@ -40,8 +40,8 @@ fájlnév) a listában nem szereplő fájlt nem színez. Kell egy kézi mód, am
 
 ## Nagy Markdown-fájlok: előnézet és színezés részletekben
 
-Ma az előnézet 2 MB-ig, a Markdown színezése 256 KB-ig működik, mert mindkettő a
-fájl elejéről indul. Cél: bármekkora fájlnál legyen mindkettő, csak a látható rész
+A színezés már bármekkora fájlban működik (2026-12-31, blokkindex: `PLAN-NATIVE.md` 12.11), az
+előnézet 2 MB-ig, mert a fájl elejéről indul. Cél: bármekkora fájlnál legyen mindkettő, csak a látható rész
 környékére.
 
 **Két mód, egyetlen közös határral** (a felhasználó kérése, 2026-12-31): a színezés és az
@@ -49,20 +49,19 @@ előnézet ugyanannál a méretnél vált. A határig mindkettő a teljes fájlb
 pontos, fölötte mindkettő részleges. A váltás magától történik, akkor is, ha a fájl
 szerkesztés közben lépi át a határt; a felület jelzi, hogy a lap részleges.
 
-- [ ] **Közös határ**: egy helyen megadott érték a mostani kettő (színezés 256 KB,
-  `MarkdownSplitPanel.limit` 2 MB) helyett; a befogadó állíthatja, és mindkettőre hat.
-- [ ] **Színezés a határig pontosan**: ma minden leütés a fájl elejétől a képig elemez, ez
-  256 KB fölött már érezhető lehet; a határig is az utolsó biztonságos kezdőponttól
-  folytassa.
+- [ ] **Közös határ**: egy helyen megadott érték a mostani `MarkdownSplitPanel.limit` (2 MB)
+  helyett; a befogadó állíthatja. A színezésnek már nincs határa, ez csak az előnézeté.
+- [x] **Színezés a határig pontosan**: gépeléskor csak az utolsó biztonságos kezdőponttól
+  elemez újra.
 
 - [ ] **Blokkok**: üres sortól a következő üres sorig, legfeljebb egy megadott méretig. Nem
   határ az üres sor kódblokkon belül, és ha utána behúzott vagy listajellel kezdődő sor
   jön (a lista folytatódik). A blokk eleje a biztonságos kezdőpont; a színezés és az
   előnézet ugyanezt használja.
-- [ ] **Kódblokkok határai**: a kerítések (` ``` `, `~~~`) helyét a háttérben gyűjteni, mint a
+- [x] **Kódblokkok határai**: a kerítések (` ``` `, `~~~`) helyét a háttérben gyűjteni, mint a
   sorindexet, korlátos memóriával; szerkesztés után csak az érintett rész készüljön újra.
   Amíg az index nem ért oda, becslés.
-- [ ] **Színezés a határ fölött**: a Markdown elemzője legyen újrakezdhető
+- [x] **Színezés a határ fölött**: a Markdown elemzője legyen újrakezdhető
   (`isRestartable`), a kezdőponttól a kép végéig.
 - [ ] **Előnézet blokkonként**, a mostani WebKites nézettel: csak a látható rész körüli
   blokkok vannak a lapon, görgetéskor a szélein cserélődnek, ugrás és villanás nélkül;

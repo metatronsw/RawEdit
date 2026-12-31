@@ -6,9 +6,23 @@
 ///
 /// Not known here, as it would need the whole file: whether `[text]` and `[text][name]` have an address somewhere.
 /// The second is taken for a link, the first is not. Raw HTML blocks are told by their first line.
+///
+/// The same walk over the lines finds the places where a scan can begin (`MarkdownPart`, `MarkdownBlocks`).
 struct MarkdownStyles {
 	private let bytes: [UInt8]
 	private var result = CodeTextStyles()
+
+	/// Off: only the blocks are wanted.
+	var findsStyles = true
+	/// How far from each other the `places` are at least; none are kept if this is nil.
+	var spacing: Int?
+	private(set) var places: [MarkdownPlace] = []
+	private(set) var marks: [MarkdownMark] = []
+	/// The walk ends at the first of these where the state is the same as there.
+	var expected: [MarkdownPlace] = []
+	private(set) var met: Int?
+	private var code: MarkdownState.Code?
+	private let codeScanner: CodeScanner
 
 	/// The lines of the paragraph that is being collected, without their indents.
 	private var paragraph: [Range<Int>] = []
@@ -17,31 +31,70 @@ struct MarkdownStyles {
 	private var items: [Int] = []
 	/// Lists inside each other beyond this are text, so that a line of nothing but markers is not slow.
 	private static let deepest = 100
+	/// The last line had nothing after the sign of the last item.
+	private var isItemEmpty = false
 	private var quotes = 0
 	private var isInTable = false
 	/// The paragraph had a line like the one under a table's head, but no head for it: it gets no table any more.
 	private var isNoTable = false
-	private var fence: (byte: UInt8, length: Int, quotes: Int)?
-	private var html: HTMLEnd?
-
-	/// What an HTML block goes on until.
-	private enum HTMLEnd { case blankLine, comment, rawTag }
+	private var fence: MarkdownState.Fence?
+	private var html: MarkdownState.HTMLEnd?
+	/// Where the line ends that is being read. What it is, is told by the first `longestLine` bytes of it.
+	private var lineEnd = 0
+	/// The column where its content begins, after the quote signs. The items count from there.
+	private var origin = 0
+	private static let longestLine = MarkdownBlocks.longestLine
 
 	private typealias Byte = MarkdownBytes
 
-	init(_ bytes: [UInt8]) { self.bytes = bytes }
+	init(_ bytes: [UInt8], from state: MarkdownState = MarkdownState()) {
+		self.bytes = bytes
+		codeScanner = CodeScanner(bytes: bytes)
+		code = state.code
+		fence = state.fence
+		html = state.html
+		isInTable = state.isInTable
+		isItemEmpty = state.isItemEmpty
+		quotes = Int(state.quotes)
+		items = state.items
+	}
+
+	/// What is open now, besides a paragraph.
+	var state: MarkdownState {
+		var state = MarkdownState()
+		state.code = code
+		state.fence = fence
+		state.html = html
+		state.isInTable = isInTable
+		state.isItemEmpty = isItemEmpty
+		state.quotes = Int32(clamping: quotes)
+		state.items = items
+		return state
+	}
 
 	mutating func run() -> CodeTextStyles {
 		// Without these there is nothing to find.
-		guard bytes.contains(where: { $0 == Byte.star || $0 == Byte.underscore }) else {
+		guard spacing != nil || bytes.contains(where: { $0 == Byte.star || $0 == Byte.underscore }) else {
 			result.settled = lastLine
 			return result
 		}
-		var start = 0
+		var start = 0, nextPlace = spacing ?? .max, nextExpected = 0
 		while start < bytes.count {
+			while nextExpected < expected.count, expected[nextExpected].offset <= start {
+				if expected[nextExpected].offset == start, paragraph.isEmpty, expected[nextExpected].state == state {
+					met = start
+					return result
+				}
+				nextExpected += 1
+			}
+			if start >= nextPlace, paragraph.isEmpty, !findsStyles || code?.language == nil {
+				places.append(MarkdownPlace(offset: start, state: state))
+				nextPlace = start + (spacing ?? 0)
+			}
 			var stop = start
 			while stop < bytes.count, bytes[stop] != Byte.newline { stop += 1 }
 			let next = min(stop + 1, bytes.count)
+			if spacing != nil { followCode(start, stop) }
 			if stop > start, bytes[stop - 1] == Byte.cr { stop -= 1 }
 			line(start, stop)
 			start = next
@@ -51,8 +104,16 @@ struct MarkdownStyles {
 		return result
 	}
 
+	private mutating func followCode(_ start: Int, _ stop: Int) {
+		// Nearly every line is told by its first letter.
+		var at = start
+		while at < stop, at - start < 3, bytes[at] == Byte.space { at += 1 }
+		guard at < stop, code.map({ $0.unit == bytes[at] }) ?? (bytes[at] == Byte.backtick || bytes[at] == Byte.tilde) else { return }
+		MarkdownLanguage.follow(&code, codeScanner, start, min(stop, start + Self.longestLine))
+	}
+
 	/// The start of a last line that may not be whole; the end if there is none.
-	private var lastLine: Int { bytes.lastIndex(of: Byte.newline).map { $0 + 1 } ?? 0 }
+	var lastLine: Int { bytes.lastIndex(of: Byte.newline).map { $0 + 1 } ?? 0 }
 
 	// MARK: Lines
 
@@ -76,9 +137,12 @@ struct MarkdownStyles {
 		return end - index
 	}
 
-	private mutating func line(_ start: Int, _ stop: Int) {
+	private mutating func line(_ start: Int, _ end: Int) {
+		lineEnd = end
+		let stop = min(end, start + Self.longestLine)
 		var index = start, column = 0
 		var depth = 0
+		origin = 0
 		while true {
 			var next = index, at = column
 			skip(&next, &at, stop)
@@ -87,22 +151,28 @@ struct MarkdownStyles {
 			depth += 1
 			index = next + 1
 			column = at + 1
+			origin = column
 			if index < stop, bytes[index] == Byte.space { index += 1; column += 1 }
+			// (One column of a tab belongs to the sign as well; what is left of it is skipped with the rest.)
+			if index < stop, bytes[index] == Byte.space || bytes[index] == Byte.tab || column > origin { origin += 1 }
 		}
 
 		if let open = fence {
-			if depth >= open.quotes {
+			if depth >= Int(open.quotes) {
 				var at = index, indent = column
 				skip(&at, &indent, stop)
 				let length = run(at, stop, of: open.byte)
-				if length >= open.length, isBlank(at + length, stop) { fence = nil }
+				if length >= Int(open.length), isBlank(at + length, stop) { fence = nil }
 				return
 			}
 			fence = nil
 		}
+		// It ends with the quote that it is in. (`quotes` is as it was where it began.)
+		if html != nil, depth < quotes { html = nil }
 		if let end = html {
 			switch end {
-			case .blankLine: if isBlank(index, stop) { html = nil }
+			// (The sign of one more quote is part of it.)
+			case .blankLine: if depth == quotes, isBlank(index, stop) { html = nil }
 			case .comment: if find("-->", index, stop) { html = nil }
 			case .rawTag: if closesRawTag(index, stop) { html = nil }
 			}
@@ -111,9 +181,14 @@ struct MarkdownStyles {
 		if isBlank(index, stop) {
 			flush()
 			isInTable = false
-			if depth < quotes { quotes = depth }
+			if depth > quotes { items = [] }
+			// An item may begin with one blank line, not with two.
+			if isItemEmpty, !items.isEmpty { items.removeLast() }
+			isItemEmpty = false
+			quotes = depth
 			return
 		}
+		isItemEmpty = false
 		if depth > quotes || (depth < quotes && paragraph.isEmpty) {
 			flush()
 			isInTable = false
@@ -121,7 +196,9 @@ struct MarkdownStyles {
 			if depth > 0 { items = [] }
 		}
 		block(index, column, stop, start, isOutside: depth < quotes)
-		if paragraph.isEmpty { quotes = depth }
+		if paragraph.isEmpty || paragraphStart == start { quotes = depth }
+		// (It may have ended a paragraph in more quotes than it is in itself.)
+		if let open = fence { fence = MarkdownState.Fence(byte: open.byte, length: open.length, quotes: Int32(clamping: depth)) }
 	}
 
 	/// The content column of the innermost list item that something at `column` can belong to.
@@ -135,28 +212,31 @@ struct MarkdownStyles {
 		while true {
 			skip(&index, &column, stop)
 			guard index < stop else { return }
-			let matched = items.reduce(0) { $1 <= column ? $0 + 1 : $0 }
-			let isDeep = column - (matched > 0 ? items[matched - 1] : 0) >= 4
+			let inside = column - origin
+			let matched = items.reduce(0) { $1 <= inside ? $0 + 1 : $0 }
+			let isDeep = inside - (matched > 0 ? items[matched - 1] : 0) >= 4
 			let byte = bytes[index]
 			let isInside = !paragraph.isEmpty && matched == items.count && !isOutside
 
 			if !isDeep {
 				if byte == Byte.backtick || byte == Byte.tilde, let length = fenceLength(index, stop, byte) {
 					leave(to: matched)
-					fence = (byte, length, quotes)
+					fence = MarkdownState.Fence(byte: byte, length: Int32(clamping: length), quotes: 0)
 					return
 				}
 				if byte == Byte.hash {
 					let level = run(index, stop, of: Byte.hash)
 					if level <= 6, isBlank(index + level, min(index + level + 1, stop)) {
 						leave(to: matched)
-						inline([index + level..<stop])
+						mark(lineStart, UInt8(level))
+						inline([index + level..<lineEnd])
 						return
 					}
 				}
 				if isInside, byte == Byte.equals || byte == Byte.minus,
 					isBlank(index + run(index, stop, of: byte), stop)
 				{
+					mark(paragraphStart, byte == Byte.equals ? 1 : 2)
 					flush()
 					return
 				}
@@ -181,10 +261,11 @@ struct MarkdownStyles {
 					let markerEnd = at
 					skip(&content, &at, stop)
 					// Five spaces or more are one, and the rest begins indented code.
-					items.append(content >= stop || at - markerEnd > 4 ? markerEnd + 1 : at)
+					items.append((content >= stop || at - markerEnd > 4 ? markerEnd + 1 : at) - origin)
 					if at - markerEnd > 4 { return }
 					index = content
 					column = at
+					isItemEmpty = content >= stop
 					continue
 				}
 			} else if paragraph.isEmpty {
@@ -200,11 +281,16 @@ struct MarkdownStyles {
 			isInTable = false
 		}
 		if paragraph.isEmpty {
-			items.removeSubrange((items.lastIndex { $0 <= column }.map { $0 + 1 } ?? 0)...)
-			if isDefinition(index, stop) { return }
+			items.removeSubrange((items.lastIndex { $0 <= column - origin }.map { $0 + 1 } ?? 0)...)
+			if isDefinition(index, stop) { return mark(index, 0) }
 			paragraphStart = lineStart
 		}
-		paragraph.append(index..<stop)
+		paragraph.append(index..<lineEnd)
+		if lineEnd - paragraphStart >= Self.longestLine { flush() }
+	}
+
+	private mutating func mark(_ offset: Int, _ level: UInt8) {
+		if !findsStyles { marks.append(MarkdownMark(offset: offset, level: level)) }
 	}
 
 	/// Something new begins, in the first `count` of the open list items.
@@ -268,6 +354,7 @@ struct MarkdownStyles {
 	// MARK: Tables
 
 	private func isTableDelimiter(_ index: Int, _ stop: Int) -> Bool {
+		guard bytes[index] == Byte.pipe || bytes[index] == Byte.minus || bytes[index] == Byte.colon else { return false }
 		let parts = cells(index, stop)
 		return !parts.isEmpty && parts.allSatisfy { part in
 			var at = part.lowerBound, end = part.upperBound
@@ -282,7 +369,7 @@ struct MarkdownStyles {
 	/// The last line was the head of a table, if it has as many cells as the line under it.
 	private mutating func beginTable(_ count: Int) -> Bool {
 		guard let head = paragraph.last else { return false }
-		let parts = cells(head.lowerBound, head.upperBound)
+		let parts = cells(head.lowerBound, min(head.upperBound, head.lowerBound + Self.longestLine))
 		guard parts.count == count else { return false }
 		paragraph.removeLast()
 		flush()
@@ -344,7 +431,7 @@ struct MarkdownStyles {
 		return asciiLowercased(bytes[from..<end])
 	}
 
-	private func htmlEnd(_ index: Int, _ stop: Int) -> HTMLEnd? {
+	private func htmlEnd(_ index: Int, _ stop: Int) -> MarkdownState.HTMLEnd? {
 		guard index + 1 < stop else { return nil }
 		if index + 3 < stop, bytes[index + 1] == Byte.bang, bytes[index + 2] == Byte.minus, bytes[index + 3] == Byte.minus { return .comment }
 		let isClosing = bytes[index + 1] == Byte.slash
@@ -373,7 +460,7 @@ struct MarkdownStyles {
 
 	/// Finds the styles in lines that belong together.
 	private mutating func inline(_ lines: [Range<Int>]) {
-		guard lines.contains(where: { bytes[$0].contains { $0 == Byte.star || $0 == Byte.underscore } }) else { return }
+		guard findsStyles, lines.contains(where: { bytes[$0].contains { $0 == Byte.star || $0 == Byte.underscore } }) else { return }
 		var text: [UInt8] = []
 		text.reserveCapacity(lines.reduce(0) { $0 + $1.count + 1 })
 		/// Where each line begins in `text`.

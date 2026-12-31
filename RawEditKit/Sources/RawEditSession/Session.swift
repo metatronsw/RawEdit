@@ -170,6 +170,9 @@ public final class Session {
     private var interactionID = 0
     private var prefetching = false
     private var measuring = false
+	private var indexingBlocks = false
+	/// The version of the document that the blocks could not be read of.
+	private var blocksFailed: Int?
     private var runningIndexer: LineIndexer?
     private var warnedAboutExternalChange = false
     /// The journal problem the user has been told about.
@@ -386,6 +389,10 @@ public final class Session {
             measuring = true
             background { post in post(.measured(try? job.run())) }
         }
+		if !indexingBlocks, blocksFailed != editor.document.version, let job = editor.blockJob() {
+			indexingBlocks = true
+			background { post in post(.blocks(try? job.run())) }
+		}
     }
 
     private func beginBusy(_ code: TextCode) -> (id: Int, cancel: CancelFlag) {
@@ -473,6 +480,14 @@ public final class Session {
         case .measured(let result):
             measuring = false
             return result.map { editor.apply($0) } ?? false
+		case .blocks(let result):
+			indexingBlocks = false
+			// (A file that cannot be read is not tried again and again.)
+			guard let result else {
+				blocksFailed = editor.document.version
+				return false
+			}
+			return editor.apply(result)
         case .indexProgress:
             goToPendingLine()
             return true
@@ -1336,6 +1351,7 @@ public final class Session {
 enum Note: Sendable {
     case prefetched(Editor.PrefetchResult?)
     case measured(Editor.ColumnResult?)
+	case blocks(Editor.BlockResult?)
     case found(id: Int, range: Range<Int>?, version: Int)
     case foundAll(id: Int, found: Editor.Replacements, version: Int)
     case failed(id: Int, text: String)

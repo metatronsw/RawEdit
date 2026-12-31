@@ -44,6 +44,8 @@ def some(pattern, size, times=1):
 	text = "".join(open(name, encoding="utf-8").read() for name in sorted(glob.glob(pattern, recursive=True))) * times
 	return text.encode()[:size].decode(errors="ignore").encode()
 open(f"{out}/text.txt", "wb").write(some("../*.md", 600_000, 5))
+# Long enough for the index of blocks.
+open(f"{out}/long.md", "wb").write(some("../*.md", 600_000, 5))
 open(f"{out}/small.md", "wb").write(some("../*.md", 60_000))
 open(f"{out}/small.swift", "wb").write(some("Sources/RawEditText/*.swift", 60_000))
 open(f"{out}/line.json", "wb").write(json.dumps(
@@ -64,5 +66,5 @@ compare() {
 	fi
 }
 export -f compare
-printf '%s\n' "text.txt 1 11" "text.txt 3 12" "line.json 0 13" "line.json 1 14" "small.md 3 15" "small.swift 2 16" |
+printf '%s\n' "text.txt 1 11" "text.txt 3 12" "line.json 0 13" "line.json 1 14" "small.md 3 15" "small.swift 2 16" "long.md 1 17" |
 	xargs -P 3 -L 1 bash -c 'compare "$@"' _

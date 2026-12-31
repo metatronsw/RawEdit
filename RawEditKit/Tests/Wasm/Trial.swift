@@ -55,6 +55,7 @@ public final class Trial {
 	/// The jobs that run beside the editor in the app. Returns whether there was one.
 	public func work() throws -> Bool {
 		if let job = editor.columnJob() { _ = editor.apply(try job.run()); counts[0] += 1; return true }
+		if dice.roll(2) == 0, let job = editor.blockJob() { _ = editor.apply(try job.run()); counts[1] += 1; return true }
 		if let job = editor.prefetchJob() { editor.apply(try job.run()); counts[1] += 1; return true }
 		return false
 	}

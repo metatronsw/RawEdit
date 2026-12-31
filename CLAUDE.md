@@ -493,9 +493,21 @@ ami a kódból nem látszik azonnal.
   - 256 KiB-nál (`resumeLimit`) hosszabb egyetlen token mögött újra találgat;
   - ha egy képen sok, egymástól távoli hosszú sor látszik, a nekifutás soronként
     4 KiB-ra csökken (képkockánként összesen 4 × 64 KiB jár).
-- **JavaScript, Swift, Markdown**: ezek elemzője állapotot visz (zárójelverem,
-  kerítés), nincs újrakezdési pontja, ezért csak 256 KiB-ig színeződnek, mindig a
-  fájl elejétől (pontosan, de minden gépelés a fájl elejétől a képig elemez).
+- **JavaScript, Swift**: ezek elemzője állapotot visz (zárójelverem), nincs
+  újrakezdési pontja, ezért csak 256 KiB-ig színeződnek, mindig a fájl elejétől
+  (pontosan, de minden gépelés a fájl elejétől a képig elemez).
+- **Markdown bármekkora fájlban** (2026-12-31, a `PLAN-NATIVE.md` 5. lépése; mérés a 12.11-ben):
+  - `MarkdownState`: ami egy sor elején nyitva van (kerítés, lista, idézet, HTML), a színek és a
+    stílusok elemzőjének külön, mert a kettő nem mindenben egyezik. Bekezdés közepén nincs ilyen hely;
+    ezért 64 KiB-nál (`longestLine`) hosszabb bekezdés több darabnak számít, és a sort is az első 64 KiB-ja dönti el.
+  - `BlockIndex` (`RawEditEditor`): kb. 64 KiB-onként egy állapot, a háttérben készül
+    (`Editor.blockJob` / `apply`, a `Session` hívja). A `known` rész érvényes; szerkesztéskor a mögötte állók
+    a `later`-be kerülnek, közös `shift`-tel, és a munka az első olyan régi helyig megy, ahol az állapot
+    ugyanaz. **A `changedEnd` előtti régi hely nem fogadható el** (különböző időből valók egymás mellett).
+  - Ahol az index még nem járt, a szakasz becslés (`Segment.isGuess`), és magától újrakészül. Becslés marad:
+    256 KiB-nál hosszabb sor távoli része, és 256 KiB-nál régebben kezdődött ismert nyelvű kódblokk belseje.
+  - Melléktermék: `Editor.outline()`, a címsorok és a `[név]: cím` sorok helye (együtt legfeljebb 100 000);
+    felület még nem használja. A címsorokat a `StyleTests` a cmarkkal veti össze.
 - **Conf és shell** (2026-12-28, a RawEdit saját elemzői, mindkettő
   `isRestartable`):
   - **Conf** (`.conf`): egy általános elemző minden beállításfájlra (INI, systemd,
@@ -558,7 +570,7 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 229 teszt (Swift Testing) tíz tesztcélban (2026-12-31, macOS). Az
+- `make test`: 240 teszt (Swift Testing) tíz tesztcélban (2026-12-31, macOS). Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az
