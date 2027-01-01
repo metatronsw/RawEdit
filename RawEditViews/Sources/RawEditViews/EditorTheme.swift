@@ -4,7 +4,7 @@ import RawEditEditor
 extension EditorPalette {
 	/// The colours that a theme sets, by the names they have in the settings.
 	public enum Part: String, CaseIterable, Sendable {
-		case paper, ink, faint, control, selection, selectionInk, match, matchInk, cursor
+		case paper, ink, faint, control, selection, selectionInk, match, matchInk, cursor, cursorLine, words, ribbon
 		case comment, string, number, keyword, name, type, function, punctuation
 
 		public var title: String {
@@ -18,6 +18,9 @@ extension EditorPalette {
 			case .match: return "Found"
 			case .matchInk: return "Found Text"
 			case .cursor: return "Cursor"
+			case .cursorLine: return "Cursor's Line"
+			case .words: return "Same Words"
+			case .ribbon: return "Folding Ribbon"
 			case .comment: return "Comments"
 			case .string: return "Strings"
 			case .number: return "Numbers"
@@ -29,7 +32,8 @@ extension EditorPalette {
 			}
 		}
 
-		fileprivate var token: TokenClass? {
+		/// The kind of token, for the parts that are code.
+		public var token: TokenClass? {
 			switch self {
 			case .comment: return .comment
 			case .string: return .string
@@ -56,6 +60,9 @@ extension EditorPalette {
 			case .match: return matchPaper
 			case .matchInk: return matchInk
 			case .cursor: return cursor
+			case .cursorLine: return cursorLine
+			case .words: return words
+			case .ribbon: return ribbon
 			default: return ink
 			}
 		}
@@ -74,6 +81,9 @@ extension EditorPalette {
 			case .match: matchPaper = newValue
 			case .matchInk: matchInk = newValue
 			case .cursor: cursor = newValue
+			case .cursorLine: cursorLine = newValue
+			case .words: words = newValue
+			case .ribbon: ribbon = newValue
 			default:
 				// What was drawn in the colour of the text goes along with it.
 				let old = ink
@@ -91,6 +101,8 @@ extension EditorPalette {
 		// (In this order: the text's colour comes before those that go along with it.)
 		for part in Part.allCases {
 			if let colour = colours[part.rawValue].flatMap(EditorPalette.colour) { palette[part: part] = colour }
+			// (So do those that are made from paper and ink, which are the first two.)
+			if part == .ink, colours[Part.paper.rawValue] != nil || colours[Part.ink.rawValue] != nil { palette.blend() }
 		}
 		return palette
 	}

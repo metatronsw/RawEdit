@@ -1,5 +1,6 @@
 import AppKit
 import RawEditCore
+import RawEditEditor
 import RawEditSession
 
 /// One of the pages in RawEdit > Settings.
@@ -31,6 +32,7 @@ final class SettingsWindow: NSObject {
 		shortcuts = ShortcutSettings(table: app.shortcutTable) { [weak app] in app?.setShortcuts($0) }
 		pages = [files, editor, theme, shortcuts, IDESettings()]
 		tabs.tabStyle = .toolbar
+		tabs.transitionOptions = []
 		for page in pages {
 			let controller = NSViewController()
 			controller.view = page.view
@@ -65,7 +67,9 @@ final class SettingsWindow: NSObject {
 		for page in pages where !(page === shortcuts && window.isVisible) { page.update() }
 	}
 
-	/// The window is as large as the page in it.
+	/// Every page is as wide; the window is as high as the page in it, and its upper edge stays where it is.
+	static let width: CGFloat = 680
+
 	private final class Tabs: NSTabViewController {
 		override func tabView(_ tabView: NSTabView, didSelect item: NSTabViewItem?) {
 			super.tabView(tabView, didSelect: item)
@@ -79,21 +83,21 @@ final class SettingsWindow: NSObject {
 			else { return }
 			page.layoutSubtreeIfNeeded()
 			var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: page.fittingSize))
-			frame.origin = NSPoint(x: window.frame.midX - frame.width / 2, y: window.frame.maxY - frame.height)
-			window.setFrame(frame, display: true, animate: window.isVisible)
+			frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+			window.setFrame(frame, display: true)
 		}
 	}
 
 	// MARK: What pages are made of
 
-	static func fill(_ view: NSView, with content: NSView, width: CGFloat) {
+	static func fill(_ view: NSView, with content: NSView) {
 		content.translatesAutoresizingMaskIntoConstraints = false
 		view.addSubview(content)
 		NSLayoutConstraint.activate([
 			view.widthAnchor.constraint(equalToConstant: width),
 			content.topAnchor.constraint(equalTo: view.topAnchor, constant: 20),
-			content.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-			content.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -20),
+			content.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+			content.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 20),
 			content.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -20),
 		])
 	}
@@ -158,7 +162,7 @@ final class NumberField: NSObject, NSTextFieldDelegate {
 	}
 	var view: NSView { SettingsWindow.row([field, stepper]) }
 
-	init(_ range: ClosedRange<Int>, label: String, width: CGFloat = 48) {
+	init(_ range: ClosedRange<Int>, label: String, width: CGFloat = 48, step: Int = 1) {
 		self.range = range
 		value = range.lowerBound
 		super.init()
@@ -170,6 +174,7 @@ final class NumberField: NSObject, NSTextFieldDelegate {
 		field.widthAnchor.constraint(equalToConstant: width).isActive = true
 		stepper.minValue = Double(range.lowerBound)
 		stepper.maxValue = Double(range.upperBound)
+		stepper.increment = Double(step)
 		stepper.valueWraps = false
 		stepper.target = self
 		stepper.action = #selector(stepped(_:))
@@ -256,7 +261,7 @@ final class FileSettings: NSObject, SettingsPage, NSTextFieldDelegate {
 		])
 		let form = SettingsWindow.form([("Read into memory:", memory), ("Save by itself:", time), ("Saving:", saving)])
 		form.rowSpacing = 18
-		SettingsWindow.fill(view, with: form, width: 560)
+		SettingsWindow.fill(view, with: form)
 	}
 
 	func update() {
@@ -318,10 +323,13 @@ final class EditorSettings: NSObject, SettingsPage {
 
 	let tabWidth = NumberField(1...16, label: "Width of a tab")
 	private(set) var indents: [NSButton] = []
-	let font = NSTextField(labelWithString: "")
 	let lineNumbers = NSButton(checkboxWithTitle: "Line numbers", target: nil, action: nil)
 	let endMarks = NSButton(checkboxWithTitle: "Tildes past the end", target: nil, action: nil)
-	let folding = NSButton(checkboxWithTitle: "Signs beside the text that fold and unfold code", target: nil, action: nil)
+	let folding = NSSegmentedControl(labels: ["Off", "Triangles", "Ribbon"], trackingMode: .selectOne, target: nil, action: nil)
+	let cursorLine = NSButton(checkboxWithTitle: "The line of the cursor is lighter or darker than the others", target: nil, action: nil)
+	let sameWords = NSButton(checkboxWithTitle: "Words that are the same as the one at the cursor, after", target: nil, action: nil)
+	let wordDelay = NumberField(0...5000, label: "Milliseconds before the same words are lit up", step: 100)
+	let brackets = NSButton(checkboxWithTitle: "An opening bracket brings its closing one along:  ( )  [ ]  { }", target: nil, action: nil)
 	let pinned = NSButton(checkboxWithTitle: "Enclosing lines of code stay at the top, up to", target: nil, action: nil)
 	let pinnedCount = NumberField(1...20, label: "Most lines kept at the top")
 
@@ -335,25 +343,30 @@ final class EditorSettings: NSObject, SettingsPage {
 		}
 		tabWidth.onChange = { [weak self] _ in self?.indentChanged() }
 		pinnedCount.onChange = { [weak self] _ in self?.lookChosen(nil) }
-		for box in [lineNumbers, endMarks, folding, pinned] {
+		wordDelay.onChange = { [weak self] _ in self?.lookChosen(nil) }
+		for box in [lineNumbers, endMarks, folding, pinned, cursorLine, sameWords, brackets] as [NSControl] {
 			box.target = self
 			box.action = #selector(lookChosen(_:))
 		}
-		let choose = NSButton(title: "Change…", target: app, action: #selector(AppDelegate.showFonts(_:)))
+		folding.setAccessibilityLabel("Folding")
 		let form = SettingsWindow.form([
 			("Tab width:", SettingsWindow.row([tabWidth.view, NSTextField(labelWithString: "columns")])),
 			("Indent with:", SettingsWindow.column([
 				SettingsWindow.row(indents),
 				SettingsWindow.note("For the Tab key and for indenting lines. Text that is there already stays as it is."),
 			])),
-			("Font:", SettingsWindow.row([font, choose])),
-			("Show:", SettingsWindow.column([
-				lineNumbers, endMarks, folding, SettingsWindow.row([pinned, pinnedCount.view]),
+			("Typing:", brackets),
+			("Show:", SettingsWindow.column([lineNumbers, endMarks])),
+			("Highlight:", SettingsWindow.column([
+				cursorLine, SettingsWindow.row([sameWords, wordDelay.view, NSTextField(labelWithString: "ms")]),
+			])),
+			("Folding:", SettingsWindow.column([
+				folding, SettingsWindow.row([pinned, pinnedCount.view]),
 				SettingsWindow.note("Code belongs to the line above it that is indented less; Markdown to its headings."),
 			])),
 		])
 		form.rowSpacing = 16
-		SettingsWindow.fill(view, with: form, width: 560)
+		SettingsWindow.fill(view, with: form)
 	}
 
 	func update() {
@@ -361,24 +374,36 @@ final class EditorSettings: NSObject, SettingsPage {
 		let (width, spaces) = app.indentation
 		tabWidth.value = width
 		for choice in indents { choice.state = (choice.tag == 1) == spaces ? .on : .off }
-		font.stringValue = "\(app.fontTitle), \(String(format: "%g", Double(app.fontSize))) pt"
 		lineNumbers.state = app.lineNumbers ? .on : .off
 		endMarks.state = app.endMarks ? .on : .off
-		folding.state = app.folding ? .on : .off
-		pinned.state = app.pinnedLines > 0 ? .on : .off
-		if app.pinnedLines > 0 { pinnedCount.value = app.pinnedLines } else if pinnedCount.value < 2 { pinnedCount.value = 5 }
-		pinnedCount.isEnabled = app.pinnedLines > 0
+		let aids = app.aids
+		folding.selectedSegment = FoldingStyle.allCases.firstIndex(of: aids.folding) ?? 0
+		pinned.state = aids.pinnedLines > 0 ? .on : .off
+		if aids.pinnedLines > 0 { pinnedCount.value = aids.pinnedLines } else if pinnedCount.value < 2 { pinnedCount.value = 5 }
+		pinnedCount.isEnabled = aids.pinnedLines > 0
+		cursorLine.state = aids.cursorLine ? .on : .off
+		sameWords.state = aids.sameWords ? .on : .off
+		wordDelay.value = aids.sameWordsDelay
+		wordDelay.isEnabled = aids.sameWords
+		brackets.state = aids.closingBrackets ? .on : .off
 	}
 
 	private func indentChanged() { app?.setIndentation(width: tabWidth.value, spaces: indents[1].state == .on) }
 	@objc func indentChosen(_ sender: NSButton) { indentChanged() }
 	@objc func lookChosen(_ sender: Any?) {
 		guard let app else { return }
-		let wanted = (lineNumbers.state == .on, endMarks.state == .on, folding.state == .on, pinned.state == .on ? pinnedCount.value : 0)
+		// (All of it first: each change shows the page anew.)
+		let wanted = (lineNumbers.state == .on, endMarks.state == .on)
+		var aids = app.aids
+		aids.folding = FoldingStyle.allCases[max(folding.selectedSegment, 0)]
+		aids.pinnedLines = pinned.state == .on ? pinnedCount.value : 0
+		aids.cursorLine = cursorLine.state == .on
+		aids.sameWords = sameWords.state == .on
+		aids.sameWordsDelay = wordDelay.value
+		aids.closingBrackets = brackets.state == .on
 		if app.lineNumbers != wanted.0 { app.toggleLineNumbers() }
 		if app.endMarks != wanted.1 { app.toggleEndMarks() }
-		if app.folding != wanted.2 { app.setFolding(wanted.2) }
-		if app.pinnedLines != wanted.3 { app.setPinnedLines(wanted.3) }
+		app.setAids(aids)
 	}
 }
 
@@ -392,7 +417,7 @@ final class IDESettings: SettingsPage {
 		let label = NSTextField(labelWithString: "Building with Xcode and for Android")
 		label.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
 		let column = SettingsWindow.column([label, SettingsWindow.note("The settings for it will be here. There is nothing to set yet.", width: 400)])
-		SettingsWindow.fill(view, with: column, width: 560)
+		SettingsWindow.fill(view, with: column)
 		view.heightAnchor.constraint(greaterThanOrEqualToConstant: 160).isActive = true
 		column.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor).isActive = true
 	}

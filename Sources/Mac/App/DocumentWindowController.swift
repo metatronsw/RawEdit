@@ -36,9 +36,8 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
     var onToggleLineNumbers: (() -> Void)?
 	/// So are the tildes past the end.
 	var onToggleEndMarks: (() -> Void)?
-	/// So are the signs for folding, and the lines at the top.
-	var onToggleFolding: (() -> Void)?
-	var onTogglePinnedLines: (() -> Void)?
+	/// So is what helps with code (see `CodeAids`). False: it is no such command.
+	var onToggleAid: ((Command) -> Bool)?
 	/// The user chose what is shown of files of this kind.
 	var onPageMode: ((PageKind, MarkdownSplitPanel.Mode) -> Void)?
 	/// The user chose light or dark for a web page.
@@ -336,13 +335,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		case .toggleEndMarks:
 			guard let onToggleEndMarks else { return false }
 			onToggleEndMarks()
-		case .toggleFolding:
-			guard let onToggleFolding else { return false }
-			onToggleFolding()
-		case .togglePinnedLines:
-			guard let onTogglePinnedLines else { return false }
-			onTogglePinnedLines()
-		default: return false
+		default: return onToggleAid?(command) ?? false
 		}
 		return true
 	}
@@ -564,17 +557,17 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		session.message = "Tildes past the end: " + (shown ? "on" : "off")
 		refresh()
 	}
-	func setFolding(_ shown: Bool) {
-		guard editor.showsFolding != shown else { return }
-		editor.showsFolding = shown
-		if !shown { try? editor.foldAll(false) }
-		try? editor.reveal()
-		refresh()
-	}
-
-	func setPinnedLines(_ count: Int) {
-		guard editor.pinnedLines != count else { return }
-		editor.pinnedLines = count
+	func setAids(_ aids: CodeAids) {
+		if editor.foldingStyle != aids.folding {
+			editor.foldingStyle = aids.folding
+			if aids.folding == .off { try? editor.foldAll(false) }
+			try? editor.reveal()
+		}
+		editor.pinnedLines = aids.pinnedLines
+		editor.marksCursorLine = aids.cursorLine
+		editor.marksWords = aids.sameWords
+		editor.closesBrackets = aids.closingBrackets
+		panel.wordDelay = Double(aids.sameWordsDelay) / 1000
 		refresh()
 	}
 

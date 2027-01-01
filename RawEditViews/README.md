@@ -47,7 +47,11 @@ panel.palette = { isDark in EditorPalette(paper: …, ink: …) }
 - **Keys**: `panel.onKey` is asked first, with a `KeyChord`; true keeps the key from the panel. `KeyChord(event)` and
   `chord.menuKey` turn them from events and into menu items.
 - **Colours**: `panel.palette`; `EditorPalette.themed(_:)` changes some by name (`EditorPalette.Part`), and
-  `EditorTheme.all` has a few sets.
+  `EditorTheme.all` has a few sets. `panel.tokenFonts` gives some kinds of words letters of their own.
+- **What helps with code**: `session.editor.foldingStyle`, `.pinnedLines`, `.marksCursorLine`, `.marksWords` (after
+  `panel.wordDelay` seconds) and `.closesBrackets`, all off at first; the README of `RawEditKit` has the list. They are
+  drawn in the colours `.cursorLine`, `.words` and `.ribbon` of the palette. A renderer of your own finds them in the
+  `Frame`, and `GridPainter` draws them without a view too.
 - **Mouse**: double click selects a word, triple click a line; dragging on extends by these.
 - **Read-only**: `session.isReadOnly`.
 - **Crashes**: `Document(bytes:journalPath:name:)` writes every edit to a journal; see

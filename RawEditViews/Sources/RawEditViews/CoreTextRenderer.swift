@@ -15,6 +15,10 @@ public final class CoreTextRenderer: NSView, FrameRenderer {
 		didSet { if fontName != oldValue { loadFont() } }
 	}
 
+	public var tokenFonts: [TokenClass: LetterFont] = [:] {
+		didSet { if tokenFonts != oldValue { loadFont() } }
+	}
+
 	public var cellShape: CellShape {
 		get { painter.cellShape }
 		set {
@@ -29,6 +33,10 @@ public final class CoreTextRenderer: NSView, FrameRenderer {
 
 	public var isCursorVisible = true {
 		didSet { if isCursorVisible != oldValue { needsDisplay = true } }
+	}
+
+	public var hoveredBlock: Int? {
+		didSet { if hoveredBlock != oldValue { needsDisplay = true } }
 	}
 
 	private let painter: GridPainter
@@ -63,7 +71,9 @@ public final class CoreTextRenderer: NSView, FrameRenderer {
 	}
 
 	private func loadFont() {
-		painter.font = CoreTextRenderer.font(fontName, fontSize)
+		let main = CoreTextRenderer.font(fontName, fontSize)
+		painter.font = main
+		if !(tokenFonts.isEmpty && painter.tokenFonts.isEmpty) { painter.tokenFonts = tokenFonts.mapValues { $0.font(main: main) } }
 		needsDisplay = true
 	}
 
@@ -77,6 +87,7 @@ public final class CoreTextRenderer: NSView, FrameRenderer {
 	public override func draw(_ dirtyRect: NSRect) {
 		guard let context = NSGraphicsContext.current?.cgContext else { return }
 		state.isCursorVisible = isCursorVisible
+		state.hoveredBlock = hoveredBlock
 		painter.draw(grid, in: context, dirty: dirtyRect.intersection(bounds), palette: palette(isDark), state: state)
 	}
 }
@@ -97,6 +108,9 @@ extension EditorPalette {
 		palette.matchInk = NSColor.black.cgColor
 		palette[.comment] = NSColor.secondaryLabelColor.cgColor
 		palette.setTints(isDark: isDark)
+		palette.blend()
+		// A light window has room for a colour there.
+		if !isDark { palette.cursorLine = CGColor(srgbRed: 0.925, green: 0.96, blue: 1, alpha: 1) }
 		return palette
 	}
 }

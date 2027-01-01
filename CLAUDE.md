@@ -215,7 +215,7 @@ Rétegek, lefelé függnek:
   kiemelődnek, a mutató kézzé válik.
 - `AppDelegate.swift`: menük, megnyitás, kilépés, súgó. File > Open Recent a rendszer listájából. Az ablak helye és mérete
   (`place`, `noteFrame`): az utoljára használt ablaké marad meg, az üres ablak helyére nyíló fájl az üresét kapja;
-  `setFrameAutosaveName` nem jó rá, mert egyszerre csak egy ablakot szolgál ki. View > Font: a szöveg betűje (a lapé
+  `setFrameAutosaveName` nem jó rá, mert egyszerre csak egy ablakot szolgál ki. Settings > Theme: a szöveg betűje (a lapé
   nem), minden ablakra, megjegyezve („FontName”); csak fix szélességű lehet, ezt méréssel dönti el (`isFixedWidth`).
 - `Support/macOS/Info.plist`: a `make app` ezt teszi a csomagba, az ikonnal
   (`AppIcon.icns`) együtt. Az ikon forrása a felhasználó 1024 × 1024-es képe
@@ -556,6 +556,41 @@ A felhasználó kérése; a részletek az én döntéseim, finomításuk még h�
 - Mérve (release, 4 MB kód, 160 × 50): görgetés +0,1 ms, betű +0,03 ms az összecsukás jeleivel és a felső sorokkal; 175
   ezer sor rendezése 0,9 s (`measureFoldingAndLines`, `measureSorting`).
 
+## Kódsegítők az Xcode mintájára (2027-01-01)
+
+A felhasználó kérése: a magban legyenek, hogy a ThinkNodes is használhassa; mindegyik külön kapcsolható. Irány: később
+VSCode-szerű IDE, de **külön modulokban**, amelyek a magot és más programot nem terhelnek. Ami a kódból nem látszik azonnal:
+
+- **Mi hová kerül** (a felhasználó döntése, 2027-01-01): a magban az marad, ami egyetlen szövegen dolgozik, és kikapcsolva
+  nem kerül semmibe (szalag, kurzorsor, azonos szavak, zárójelpárok, behúzás, sorműveletek, színezés, összecsukás). Ami
+  projektet, folyamatot vagy hálózatot kezel, az külön modul (projektfa, fülek, keresés több fájlban, fordítás, futtatás,
+  hibalista, terminál, LSP, git, hibakereső), és **sem a mag, sem a ThinkNodes nem függhet tőle**. Ezekből még semmi nincs
+  megrendelve.
+- **Az `Editor`-ban alapból minden ki van kapcsolva** (`foldingStyle`, `marksCursorLine`, `marksWords`, `closesBrackets`),
+  a `Frame` új részei ilyenkor üresek. Az app kapcsolja be őket (`CodeAids`, `app.aids`, `setAids`); a terminálban nincsenek.
+- **Szalag** (`Ribbon.swift`): a blokkok a behúzásból, képkockánként, csak a látható sorokhoz; a nézet alatti és fölötti
+  sorokba épp csak belenéz. A záró sor a blokké, kivéve ha új blokkot is nyit (`} else {`). Hogy a nézetben látszó rész az
+  egésznek a darabja, azt a véletlenszerű `blocksInViewArePartsOfTheWhole` őrzi.
+- **Azonos szavak** (`MarkedWords.swift`): csak a látható sorokban keres; a várakozás az `EditorController.wordDelay`.
+- **Zárójelpárok** (`Brackets.swift`): csak a magával hozott zárójelen lép át (`broughtBrackets`), a már ott lévőn nem.
+  Idézőjel nem jön párban; a sima Return nem viszi tovább a behúzást, csak zárójelek között.
+- **Auto Indent** (`AutoIndent.swift`): zárójelek szerint, saját kis elemzővel; ahol a behúzás jelentés (Python, YAML) vagy
+  nincs zárójel, nem fut. A lépést a szöveg előtte álló részéhez igazítja. A `thisProjectIsIndentedRight` ennek a tárnak a
+  kódján próbálja; `RAWEDIT_INDENT=1` kiírja az eltéréseket. Több soros szöveg és megjegyzés belseje a helyén marad.
+- **Kijelölés a `{ }` között** (`Blocks.swift`, `.selectBlock`, ⇧⌘B; újra: a következő külső): az Auto Indent elemzőjével,
+  hogy a szövegben és megjegyzésben álló zárójel ne számítson. Előtte 1 MB-ot, utána legfeljebb 8 MB-ot olvas, növekvő
+  darabokban; ami messzebb nyílik vagy záródik, azt nem találja meg.
+- **Egység kijelölése** (`Units.swift`, `.selectUnit`, ⌥⌘B; újra: a következő külső; a felhasználó döntése: lépcsőzetesen,
+  függvény, majd class): ugyanaz az elemző, a `{` előtti szavakból (`UnitHeader.isUnit`) dől el, hogy egység-e; az `if`, a
+  `for` és a closure nem az. Egész sorok, a fölötte álló dokumentáló megjegyzéssel és `@…` sorokkal. HTML-ben elem, CSS-ben
+  szabály, Markdownban a címsor szakasza; JSON-ban, Pythonban, shellben nincs. Új nyelv: `unitStyle` és a szólisták. A
+  `unitsOfThisProjectAreFound` ennek a tárnak a kódján, a behúzásból számolt véggel veti össze.
+- **A `MarkdownSplitPanel` elválasztója csak két oldalnál létezik** (`shouldHideDividerAt`, `effectiveRect`): különben a jobb
+  szélen elvenné az egeret az ablak szélétől, és kihúzható lenne az üres oldal.
+- **Betű fajtánként** (`LetterFont`, `tokenFonts`, beállításban `theme.fonts`): egy méret, a cella a fő betűé. A View > Font
+  menü megszűnt, a helye a Settings > Theme.
+- Mérés: `RAWEDIT_MEASURE=4 … --filter measureAids` (mag), `RAWEDIT_DRAW_BENCH=1 … --filter measureDrawing` (rajz).
+
 ## Kódszínezés
 
 - **Egy helyen fejlődjön**: a felhasználó célja, hogy a színező közös forrása a
@@ -676,8 +711,8 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 378 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 243, motor 30, nézet 27, HTML 13, Markdown
-  24, programok 41). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
+- `make test`: 408 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 265, motor 30, nézet 31, HTML 13, Markdown
+  25, programok 44). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az

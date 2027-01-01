@@ -190,7 +190,8 @@ version only reads it. It can be edited by hand, everything in it can be left ou
 ```json
 {
   "editor": { "tabWidth": 4, "indentWithSpaces": false, "lineNumbers": true, "tildes": true,
-              "syntaxColours": true, "wrap": "word", "folding": true, "enclosingLines": 5 },
+              "syntaxColours": true, "wrap": "word", "folding": "ribbon", "enclosingLines": 5,
+              "cursorLine": true, "sameWords": true, "sameWordsDelay": 500, "closingBrackets": true },
   "files": { "memory": "automatic", "memoryLimit": "10M", "autosave": "pause", "autosaveSeconds": 30,
              "safeSave": false, "journal": true },
   "shortcuts": { "duplicateLine": ["cmd+d", "ctrl+d"], "deleteLine": ["ctrl+shift+k"] }
@@ -198,9 +199,10 @@ version only reads it. It can be edited by hand, everything in it can be left ou
 ```
 
 `memory` is `automatic`, `always` or `never`; `autosave` is `off`, `pause` (after so many seconds without an edit) or
-`interval`. A shortcut has the keys of one function, any number of them; `ctrl`, `alt`, `shift` and `cmd` (which a
-terminal never gets) go in front. The terminal version has no folding and no keys of its own for working on lines:
-they can be given here (`deleteLine`, `duplicateLine`, `moveLineUp`, `comment`, `sortLines`, …).
+`interval`; `folding` is `off`, `triangle` or `ribbon`, and `sameWordsDelay` is in milliseconds. A shortcut has the keys of one function, any number of them; `ctrl`, `alt`, `shift` and `cmd` (which a
+terminal never gets) go in front. The terminal version has no folding, none of the other things in the last line under
+`editor`, and no keys of its own for working on lines: those can be given here (`deleteLine`, `duplicateLine`,
+`moveLineUp`, `comment`, `sortLines`, `autoIndent`, …).
 
 ## The macOS app
 
@@ -233,16 +235,31 @@ spaces), remove empty lines (in the selection or the whole document), comment an
 **Edit > Text** changes the selection to UPPERCASE, lowercase, Capitalized, camelCase, PascalCase or snake_case, and
 sorts lines. **Go** has the next and the previous empty line. Each is a single undo step.
 
-Code can be **folded** with the signs beside the text (**View > Folding**), by its indentation; Markdown by its
-headings. While scrolling, the lines that the code is part of stay at the top of the window, and a click goes to them.
+**Edit > Auto Indent** (⌃I) indents the lines of the selection, or the one of the cursor, as their brackets want it:
+Swift, JavaScript, C and its relatives, CSS, JSON, HTML and XML. It goes on in the style of the text before them, and
+leaves the inside of comments and of strings over several lines as it is.
+
+**Edit > Select Inside { }** (⇧⌘B) selects what is between the brackets around the cursor; once more, what is between the
+next ones around them. Brackets in strings and comments do not count. **Select Function or Class** (⌥⌘B) selects the whole
+of what the cursor is in, in whole lines and with the comment that documents it: a function first, then its class, and so
+on outwards (Swift, JavaScript, TypeScript, C and its relatives, Go, Kotlin); in HTML an element, in CSS a rule, in
+Markdown the section of a heading.
+
+Code can be **folded** at the ribbon beside the text, where every block is a bar that lies on the one around it, or
+with triangles (**Settings > Editor**), by its indentation; Markdown by its headings. While scrolling, the lines that the code is part of stay at the top of the window, and a click goes to them.
+
+The **line of the cursor** has a background of its own, the **same words** as the one at the cursor light up when it
+rests, and an opening bracket **brings its closing one** along (typing that one steps over it, Backspace takes both,
+Return puts them on lines of their own). Each can be switched off, in the menus and in **Settings > Editor**.
 
 **RawEdit > Settings** (⌘,) has pages for files (memory, saving by itself, safe save, the journal), the editor (tab
-width, tabs or spaces, font, what is shown), the colours for light and dark windows, and the shortcuts: a table of
+width, tabs or spaces, typing, what is shown), the font and the colours for light and dark windows, and the shortcuts: a table of
 every function, where keys can be changed, exported and imported as JSON. A table in which one key has two functions
 cannot be saved.
 
-**View > Font** sets the font of the text, for every window and remembered: any installed one of fixed width, since the
-text is drawn in a grid. A new window has the place and size of the one used last, also in the next run.
+**Settings > Theme** sets the font of the text, for every window and remembered: any installed one of fixed width, since
+the text is drawn in a grid. Comments, keywords and other kinds of words can have a font and a style of their own, in
+the same size. A new window has the place and size of the one used last, also in the next run.
 
 Finding and replacing have a small window that stays open while **Next** and
 **Prev** go from hit to hit. It counts the matches in the background: by itself in

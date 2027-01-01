@@ -34,6 +34,10 @@ public enum Command: Equatable, Sendable {
 	/// The lines that the selection (or the cursor) touches, one level in or out (text
 	/// view only); see `Editor.indentText`.
 	case indent
+	/// Indents the lines as the text before them wants it; see `Editor.autoIndentLines`.
+	case autoIndent
+	/// See `Editor.closesBrackets`.
+	case toggleClosingBrackets
 	case outdent
     case deleteBackward
     case deleteForward
@@ -46,6 +50,10 @@ public enum Command: Equatable, Sendable {
     case selectAll
 	/// The whole lines that the selection (or the cursor) touches.
 	case selectLine
+	/// What is between the `{` and the `}` around the cursor; again, the next ones around them.
+	case selectBlock
+	/// The function, class or the like around the cursor; again, the next one around it.
+	case selectUnit
     case copy
     case cut
     /// Inserts what `copy` or `cut` last took (the editor's own clipboard).
@@ -84,6 +92,10 @@ public enum Command: Equatable, Sendable {
     case toggleLineNumbers
 	/// The `~` in front of rows past the end of the document, on or off.
 	case toggleEndMarks
+	/// See `Editor.marksCursorLine`.
+	case toggleCursorLine
+	/// See `Editor.marksWords`.
+	case toggleSameWords
     case nextWrap
     case setWrap(WrapMode)
     case nextEncoding
@@ -202,8 +214,12 @@ extension Command {
 		ListedCommand(.commandDelete, .edit, .deleteSelection),
 		ListedCommand(.commandSelectAll, .edit, .selectAll),
 		ListedCommand(.commandSelectLine, .edit, .selectLine),
+		ListedCommand(.commandSelectBlock, .edit, .selectBlock),
+		ListedCommand(.commandSelectUnit, .edit, .selectUnit),
 		ListedCommand(.commandIndent, .edit, .indent),
 		ListedCommand(.commandOutdent, .edit, .outdent),
+		ListedCommand(.commandAutoIndent, .edit, .autoIndent),
+		ListedCommand(.commandClosingBrackets, .edit, .toggleClosingBrackets),
 		ListedCommand(.commandOverwrite, .edit, .toggleOverwrite),
 		// lines
 		ListedCommand(.commandDeleteLine, .lines, .deleteLines),
@@ -255,6 +271,8 @@ extension Command {
 		ListedCommand(.commandInvisibles, .view, .toggleInvisibles),
 		ListedCommand(.commandLineNumbers, .view, .toggleLineNumbers),
 		ListedCommand(.commandEndMarks, .view, .toggleEndMarks),
+		ListedCommand(.commandCursorLine, .view, .toggleCursorLine),
+		ListedCommand(.commandSameWords, .view, .toggleSameWords),
 		ListedCommand(.commandSyntaxColours, .view, .toggleSyntaxColours),
 		// folding
 		ListedCommand(.commandFold, .folding, .toggleFold),
@@ -326,7 +344,7 @@ extension Command {
 			.toggleDocumentation, .changeCase:
 			return mode == .text
 		// In the hex view these two only move.
-		case .newline, .tab, .backTab, .indent, .outdent: return mode == .text
+		case .newline, .tab, .backTab, .indent, .outdent, .autoIndent: return mode == .text
 		default: return false
 		}
 	}
@@ -371,6 +389,7 @@ extension Editor {
 			try insert(bytes: bytes)
 		case .newline:
 			isSelecting = false
+			if try breakBrackets() { break }
 			if mode == .text { try insert(text: "\n") } else { try move(.down) }
 		case .tab:
 			if mode == .hex {
@@ -386,6 +405,10 @@ extension Editor {
 			}
 		case .indent: try shiftLines(outwards: false)
 		case .outdent: try shiftLines(outwards: true)
+		case .autoIndent: try autoIndentLines()
+		case .toggleClosingBrackets:
+			closesBrackets.toggle()
+			say(closesBrackets ? .closingBracketsOn : .closingBracketsOff)
 		case .deleteBackward:
 			isSelecting = false
 			try deleteBackward()
@@ -408,6 +431,8 @@ extension Editor {
 			selectAll()
 		case .selectLine:
 			if try !selectLines() { say(.thisLineNotIndexed) }
+		case .selectBlock: try selectBlock()
+		case .selectUnit: try selectUnit()
 		case .copy:
 			if let bytes = try copy() { say(.copied, ["bytes": .number(bytes.count)]) }
 		case .cut:
@@ -432,6 +457,12 @@ extension Editor {
 		case .toggleEndMarks:
 			showEndMarks.toggle()
 			say(showEndMarks ? .endMarksOn : .endMarksOff)
+		case .toggleCursorLine:
+			marksCursorLine.toggle()
+			say(marksCursorLine ? .cursorLineOn : .cursorLineOff)
+		case .toggleSameWords:
+			marksWords.toggle()
+			say(marksWords ? .sameWordsOn : .sameWordsOff)
 		case .nextWrap:
 			let modes = WrapMode.allCases
 			try change(wrap: modes[(modes.firstIndex(of: wrap)! + 1) % modes.count])
@@ -498,6 +529,10 @@ extension Editor {
 		case .undo: return CommandState(isAvailable: document.canUndo)
 		case .redo: return CommandState(isAvailable: document.canRedo)
 		case .cut, .copy, .deleteSelection: return CommandState(isAvailable: selection != nil)
+		case .selectBlock: return CommandState(isAvailable: mode == .text)
+		case .selectUnit: return CommandState(isAvailable: mode == .text && canSelectUnit)
+		case .autoIndent: return CommandState(isAvailable: mode == .text && canAutoIndent)
+		case .toggleClosingBrackets: return CommandState(isOn: closesBrackets)
 		case .indent, .outdent, .goToLine, .goToColumn, .deleteLines, .copyLines, .cutLines, .pasteLines, .overwriteLines, .duplicateLines,
 			.moveLinesUp, .moveLinesDown, .insertLineAbove, .insertLineBelow, .joinLines, .splitLines, .removeAllEmptyLines,
 			.toggleComment, .nextEmptyLine, .previousEmptyLine:
@@ -514,6 +549,8 @@ extension Editor {
 		case .toggleInvisibles: return CommandState(isOn: showInvisibles)
 		case .toggleLineNumbers: return CommandState(isOn: showLineNumbers)
 		case .toggleEndMarks: return CommandState(isOn: showEndMarks)
+		case .toggleCursorLine: return CommandState(isOn: marksCursorLine)
+		case .toggleSameWords: return CommandState(isOn: marksWords)
 		case .toggleSyntaxColours: return CommandState(isOn: usesSyntaxColours)
 		case .setWrap(let one): return CommandState(isOn: one == wrap)
 		case .setEncoding(let one): return CommandState(isOn: one == encoding)

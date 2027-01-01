@@ -481,7 +481,8 @@ struct LineScanner {
 	}
 
 	/// Nil at the end, also if the limit is inside the next line.
-	mutating func next() throws -> LineStart? {
+	/// `headOnly`: no further than to the text it begins with; then its end is not known, and there is no next one.
+	mutating func next(headOnly: Bool = false) throws -> LineStart? {
 		guard position < limit else { return nil }
 		var line = LineStart(start: position, end: position)
 		var at = position
@@ -535,6 +536,7 @@ struct LineScanner {
 				at += 1
 				break
 			}
+			if headOnly, !isBlank { break }
 			// (A longer line than was read: the rest of it too.)
 			if at >= limit, limit < snapshot.count { return nil }
 		}

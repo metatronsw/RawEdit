@@ -43,7 +43,13 @@ public final class GridPainter {
 
 	/// The size of the cells, where the font's own is not wanted.
 	public var cellShape = CellShape() {
-		didSet { if cellShape != oldValue { measure() } }
+		didSet { if cellShape != oldValue { loadFont() } }
+	}
+
+	/// Other letters for some kinds of text. They stand in the same cells: wider ones are made smaller until they fit,
+	/// narrower ones are in the middle.
+	public var tokenFonts: [TokenClass: CTFont] = [:] {
+		didSet { loadFont() }
 	}
 
 	/// What is drawn besides the cells.
@@ -52,6 +58,8 @@ public final class GridPainter {
 		public var isCursorVisible: Bool
 		/// The editor has the keyboard.
 		public var isActive: Bool
+		/// The block beside the text that stands out, by its `start`.
+		public var hoveredBlock: Int?
 
 		public init(cursor: CursorShape = .bar, isCursorVisible: Bool = true, isActive: Bool = true) {
 			self.cursor = cursor
@@ -63,13 +71,15 @@ public final class GridPainter {
 	/// The grid's font first, then its bold, italic and bold italic faces, then the fonts
 	/// found for characters that these do not have.
 	private var fonts: [CTFont] = []
+	/// How far to the right in its cell each of them stands.
+	private var insets: [CGFloat] = []
+	/// By the kind of token times four, and 1 for bold, 2 for italic: which font, and whether it is drawn twice.
+	private var faces: [(font: Int, isTwice: Bool)] = []
 	/// From the top of a row to where the letters stand.
 	private var ascent: CGFloat = 12
 	/// For each character seen so far, with its face in the bits above it (and one more bit for
 	/// its form as an emoji): which font draws it and with which glyph (0 = none does).
 	private var glyphs: [UInt32: (font: Int, glyph: CGGlyph)] = [:]
-	/// The font family has no bold face: its letters are drawn twice, a little apart.
-	private var makesBold = false
 
 	public init(font: CTFont) {
 		self.font = font
@@ -80,6 +90,53 @@ public final class GridPainter {
 		fonts = [font]
 		glyphs = [:]
 		loadFaces(measure())
+		insets = [CGFloat](repeating: 0, count: fonts.count)
+		for token in TokenClass.allCases {
+			if let font = tokenFonts[token] { loadFaces(of: font) } else if token != .none { faces += faces[0..<4] }
+		}
+	}
+
+	private static func advance(_ font: CTFont) -> CGFloat {
+		var letter: [UniChar] = [0x4D]
+		var glyph: [CGGlyph] = [0]
+		CTFontGetGlyphsForCharacters(font, &letter, &glyph, 1)
+		return CTFontGetAdvancesForGlyphs(font, .horizontal, &glyph, nil, 1)
+	}
+
+	/// The same four of another font, made to fit the cells. What it lacks is made from it.
+	private func loadFaces(of font: CTFont) {
+		func fitted(_ font: CTFont) -> CTFont {
+			let wide = GridPainter.advance(font), high = CTFontGetAscent(font) + CTFontGetDescent(font)
+			// (Rows are closer than some fonts would like; only what reaches far into the next ones is made smaller.)
+			let scale = min(1, wide > 0 ? cellSize.width / wide : 1, high > 0 ? cellSize.height * 1.25 / high : 1)
+			guard scale < 0.999 else { return font }
+			var matrix = CTFontGetMatrix(font)
+			return CTFontCreateCopyWithAttributes(font, CTFontGetSize(font) * scale, &matrix, nil)
+		}
+		let style: CTFontSymbolicTraits = [.traitBold, .traitItalic]
+		let own = CTFontGetSymbolicTraits(font).intersection(style)
+		for bits in 0..<4 {
+			var wanted = own, face = font, isTwice = false
+			if bits & 1 != 0 { wanted.insert(.traitBold) }
+			if bits & 2 != 0 { wanted.insert(.traitItalic) }
+			if wanted != own {
+				if let found = CTFontCreateCopyWithSymbolicTraits(font, 0, nil, wanted, style),
+					CTFontGetSymbolicTraits(found).intersection(style) == wanted
+				{
+					face = found
+				} else {
+					isTwice = wanted.contains(.traitBold) && !own.contains(.traitBold)
+					if wanted.contains(.traitItalic), !own.contains(.traitItalic) {
+						var slant = CGAffineTransform(a: 1, b: 0, c: 0.2, d: 1, tx: 0, ty: 0)
+						face = CTFontCreateCopyWithAttributes(font, 0, &slant, nil)
+					}
+				}
+			}
+			face = fitted(face)
+			faces.append((fonts.count, isTwice))
+			fonts.append(face)
+			insets.append(max((cellSize.width - GridPainter.advance(face)) / 2, 0))
+		}
 	}
 
 	/// Works out the cells, and returns how wide the font's characters are.
@@ -117,19 +174,20 @@ public final class GridPainter {
 			return CTFontCreateCopyWithAttributes(font, 0, &slant, nil)
 		}
 		let bold = CTFontGetSymbolicTraits(regular).contains(.traitBold) ? regular : face(.traitBold)
-		makesBold = bold == nil
 		let italic = face(.traitItalic) ?? slanted(regular)
 		let both = bold == nil ? italic : face([.traitBold, .traitItalic]) ?? slanted(bold ?? regular)
 		fonts += [bold ?? regular, italic, both]
+		faces = [(0, false), (1, bold == nil), (2, false), (3, bold == nil)]
 	}
 
-	/// Which of the first four `fonts` a cell wants.
+	/// Which of `faces` a cell wants.
 	private static func face(_ style: CellStyle) -> Int {
-		(style.contains(.bold) ? 1 : 0) + (style.contains(.italic) ? 2 : 0)
+		Int(style.token.rawValue) * 4 + (style.contains(.bold) ? 1 : 0) + (style.contains(.italic) ? 2 : 0)
 	}
 
+	/// `face` is the number of a font.
 	private func glyph(for value: UInt32, face: Int, asEmoji: Bool = false) -> (font: Int, glyph: CGGlyph)? {
-		let key = value | UInt32(face) << 24 | (asEmoji ? 1 << 26 : 0)
+		let key = value | UInt32(face) << 24 | (asEmoji ? 1 << 30 : 0)
 		if let known = glyphs[key] { return known.glyph == 0 ? nil : known }
 		let wanted = fonts[face]
 		var found: (font: Int, glyph: CGGlyph)?
@@ -148,6 +206,7 @@ public final class GridPainter {
 					var index = fonts.firstIndex { CFEqual($0, other) }
 					if index == nil {
 						fonts.append(other)
+						insets.append(0)
 						index = fonts.count - 1
 					}
 					found = (index!, out[0])
@@ -263,8 +322,39 @@ public final class GridPainter {
 			places.removeAll(keepingCapacity: true)
 		}
 
+		// What lies under the text. As wide as the view, which can be wider than its cells.
+		let left = min(dirty.minX, 0), right = max(dirty.maxX, CGFloat(grid.columns) * width)
+		func band(_ rows: Range<Int>) {
+			let rows = rows.clamped(to: firstRow..<lastRow + 1)
+			guard !rows.isEmpty else { return }
+			context.setFillColor(palette.cursorLine)
+			context.fill(CGRect(x: left, y: CGFloat(rows.lowerBound) * height, width: right - left, height: CGFloat(rows.count) * height))
+		}
+		if let line = grid.cursorLine { band(line) }
+		if !grid.blocks.isEmpty {
+			if let hovered = state.hoveredBlock, let block = grid.blocks.last(where: { $0.start == hovered }) { band(block.rows) }
+			drawRibbon(grid, in: context, rows: firstRow..<lastRow + 1, palette: palette, hovered: state.hoveredBlock)
+		}
+		if !grid.words.isEmpty {
+			context.setFillColor(palette.words)
+			for word in grid.words where word.row >= firstRow && word.row <= lastRow {
+				let area = CGRect(
+					x: CGFloat(word.columns.lowerBound) * width - 1, y: CGFloat(word.row) * height + 0.5,
+					width: CGFloat(word.columns.count) * width + 2, height: height - 1)
+				fill(area, radius: 3, in: context)
+			}
+		}
+		for mark in grid.foldMarks where mark.row >= firstRow && mark.row <= lastRow {
+			context.setFillColor(palette.ribbon.copy(alpha: palette.ribbon.alpha * 0.35) ?? palette.ribbon)
+			let area = CGRect(
+				x: (CGFloat(mark.columns.lowerBound) - 0.4) * width, y: CGFloat(mark.row) * height + height * 0.2,
+				width: 1.8 * width, height: height * 0.62)
+			fill(area, radius: area.height / 2, in: context)
+		}
+
 		for row in firstRow...lastRow {
 			let top = CGFloat(row) * height
+			let isCursorRow = grid.cursorLine?.contains(row) ?? false
 			// Backgrounds, as runs of cells of the same kind.
 			var column = 0
 			while column < grid.columns {
@@ -281,18 +371,19 @@ public final class GridPainter {
 			// Characters, drawn together as long as font and colour stay the same.
 			for column in 0..<grid.columns {
 				let cell = grid[column, row]
-				let color = GridPainter.foregroundKind(cell.style)
+				var color = GridPainter.foregroundKind(cell.style)
+				// The number of the cursor's line is as strong as the text.
+				if isCursorRow, cell.style.contains(.gutter), !cell.style.contains(.dim) { color = 0 }
 				if cell.style.contains(.underline) {
 					flush()
 					context.setFillColor(foregrounds[color == 1 ? 0 : color])
 					context.fill(CGRect(x: CGFloat(column) * width, y: top + ascent + 2, width: width, height: 1))
 				}
 				let value = cell.scalar.value
-				let face = GridPainter.face(cell.style)
+				let (face, isTwice) = faces[GridPainter.face(cell.style)]
 				guard value > 0x20 else { continue }
 				let isEmoji = column + 1 < grid.columns && cell.isEmojiForm(before: grid[column + 1, row])
 				guard let (font, glyph) = glyph(for: value, face: face, asEmoji: isEmoji) else { continue }
-				let isTwice = makesBold && face & 1 != 0
 				if font != batchFont || color != batchColor || isTwice != batchIsTwice {
 					flush()
 					batchFont = font
@@ -300,7 +391,7 @@ public final class GridPainter {
 					batchIsTwice = isTwice
 				}
 				batch.append(glyph)
-				places.append(CGPoint(x: CGFloat(column) * width, y: -(top + ascent)))
+				places.append(CGPoint(x: CGFloat(column) * width + insets[font], y: -(top + ascent)))
 			}
 			flush()
 		}
@@ -323,6 +414,91 @@ public final class GridPainter {
 		drawPinned(grid, in: context, dirty: dirty, palette: palette, state: state)
 	}
 
+	private func fill(_ area: CGRect, radius: CGFloat, in context: CGContext) {
+		let radius = min(radius, area.width / 2, area.height / 2)
+		context.addPath(CGPath(roundedRect: area, cornerWidth: radius, cornerHeight: radius, transform: nil))
+		context.fillPath()
+	}
+
+	/// The blocks beside the text: bars with round ends, those inside of others on top of them, each a bit stronger.
+	private func drawRibbon(_ grid: Frame, in context: CGContext, rows: Range<Int>, palette: EditorPalette, hovered: Int?) {
+		let height = cellSize.height
+		let width = (cellSize.width * 1.35).rounded()
+		// On whole pixels, so that its sides are sharp.
+		var x = (CGFloat(grid.blockColumns.lowerBound) + 0.75) * cellSize.width
+		let pixel = abs(context.convertToDeviceSpace(CGSize(width: 1, height: 0)).width)
+		if pixel > 0 { x = (x * pixel).rounded() / pixel }
+		func ribbon(_ alpha: CGFloat) -> CGColor { palette.ribbon.copy(alpha: palette.ribbon.alpha * alpha) ?? palette.ribbon }
+		// The shades are mixed beforehand and laid on once: many thin layers would come out a little different each time
+		// that a part is drawn. Over paper that can be seen through there is a thin layer for each block.
+		let isSolid = palette.paper.alpha >= 1
+		let levels = isSolid ? RibbonShades(palette, count: min((grid.blocks.map(\.level).max() ?? 0) + 1, 8)) : nil
+
+		/// An arrow in the middle of a row, drawn as two lines.
+		func arrow(row: CGFloat, _ dx: CGFloat, _ dy: CGFloat, _ colour: CGColor) {
+			let middle = CGPoint(x: x + width / 2, y: row)
+			let long = width * 0.24, short = width * 0.13
+			context.setStrokeColor(colour)
+			context.setLineWidth(1.3)
+			context.setLineCap(.round)
+			context.setLineJoin(.round)
+			// Its tip lies to where (dx, dy) points.
+			context.move(to: CGPoint(x: middle.x - dx * short - dy * long, y: middle.y - dy * short - dx * long))
+			context.addLine(to: CGPoint(x: middle.x + dx * short, y: middle.y + dy * short))
+			context.addLine(to: CGPoint(x: middle.x - dx * short + dy * long, y: middle.y - dy * short + dx * long))
+			context.strokePath()
+		}
+
+		var standsOut: Frame.Block?
+		for block in grid.blocks where block.rows.overlaps(rows) {
+			let top = block.beginsAbove ? CGFloat(block.rows.lowerBound - 1) * height : CGFloat(block.rows.lowerBound) * height + 1.5
+			let bottom = block.endsBelow ? CGFloat(block.rows.upperBound + 1) * height : CGFloat(block.rows.upperBound) * height - 1.5
+			let area = CGRect(x: x, y: top, width: width, height: bottom - top)
+			let isHovered = block.start == hovered
+			if isHovered { standsOut = block }
+			if let levels {
+				let level = min(block.level, levels.fills.count - 1)
+				// It covers what it lies on with a thin edge.
+				if block.level > 0 {
+					context.setFillColor(levels.edges[level])
+					fill(area.insetBy(dx: 0, dy: -1), radius: width / 2 + 1, in: context)
+				}
+				let usual = levels.fills[level]
+				context.setFillColor(isHovered ? usual.mixed(with: palette.ribbon, 0.9) : block.isFolded ? usual.mixed(with: palette.ribbon, 0.35) : usual)
+			} else {
+				context.setFillColor(ribbon(isHovered ? 0.9 : block.isFolded ? 0.5 : 0.22))
+			}
+			fill(area, radius: width / 2, in: context)
+		}
+		for block in grid.blocks where block.isFolded && block.start != hovered && rows.contains(block.rows.lowerBound) {
+			arrow(row: (CGFloat(block.rows.lowerBound) + 0.5) * height, 1, 0, palette.ink)
+		}
+		if let block = standsOut {
+			let first = (CGFloat(block.rows.lowerBound) + 0.5) * height, last = (CGFloat(block.rows.upperBound) - 0.5) * height
+			if block.isFolded {
+				arrow(row: first, 1, 0, palette.paper.alpha > 0 ? palette.paper : palette.ink)
+			} else {
+				if !block.beginsAbove { arrow(row: first, 0, 1, palette.paper.alpha > 0 ? palette.paper : palette.ink) }
+				if !block.endsBelow, block.rows.count > 1 { arrow(row: last, 0, -1, palette.paper.alpha > 0 ? palette.paper : palette.ink) }
+			}
+		}
+	}
+
+	/// What the blocks of each level are filled with, and the edge around them.
+	private struct RibbonShades {
+		var fills: [CGColor] = []
+		var edges: [CGColor] = []
+
+		init(_ palette: EditorPalette, count: Int) {
+			for level in 0..<count {
+				let edge = (fills.last ?? palette.paper).mixed(with: palette.paper, 0.55)
+				edges.append(edge)
+				// As if there were one layer more on each.
+				fills.append(edge.mixed(with: palette.ribbon, 1 - pow(0.78, CGFloat(min(level, 5) + 1))))
+			}
+		}
+	}
+
 	/// The lines that stay at the top, over what is there, with a thin line under them.
 	private func drawPinned(_ grid: Frame, in context: CGContext, dirty: CGRect, palette: EditorPalette, state: State) {
 		let rows = grid.pinnedRows
@@ -334,6 +510,10 @@ public final class GridPainter {
 		top.topShift = 0
 		top.cursor = nil
 		top.composed = nil
+		top.cursorLine = nil
+		top.words = []
+		top.foldMarks = []
+		top.blocks = grid.pinnedBlocks
 		let height = CGFloat(rows) * cellSize.height
 		let pixel = abs(context.convertToDeviceSpace(CGSize(width: 0, height: 1)).height)
 		let edge = pixel > 0 ? (height * pixel).rounded() / pixel : height

@@ -4,6 +4,7 @@ import RawEditEditor
 import RawEditHTML
 import RawEditMarkdown
 import RawEditSession
+import RawEditViews
 import UniformTypeIdentifiers
 
 extension WrapMode {
@@ -50,9 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		}
 	}
 
-	/// Signs that fold code, and how many of the lines it is part of stay at the top.
-	var folding = true
-	var pinnedLines = Editor.usualPinnedLines
+	/// Folding, the lines at the top, what is lit up, brackets.
+	var aids = CodeAids()
 
 	/// How the next file of this kind is shown: as the last one was.
 	private func pageMode(_ kind: DocumentWindowController.PageKind) -> MarkdownSplitPanel.Mode {
@@ -110,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 			settingsChanged()
 		}
 	}
+	var fontFamily: String { font?.familyName ?? LetterFont.systemFamily }
 	var fontTitle: String { font.map { $0.displayName ?? $0.fontName } ?? "System" }
 
 	private var font: NSFont? {
@@ -126,32 +127,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		return widths[0].width > 0 && widths.allSatisfy { abs($0.width - widths[0].width) < 0.01 }
 	}
 
-	private func fillFontMenu() {
-		fontMenu.removeAllItems()
-		let used = font?.familyName
-		func add(_ title: String, _ family: String?) {
-			let item = NSMenuItem(title: title, action: #selector(chooseFont(_:)), keyEquivalent: "")
-			item.representedObject = family
-			item.state = family == used ? .on : .off
-			fontMenu.addItem(item)
-		}
-		add("System", nil)
-		fontMenu.addItem(.separator())
-		let manager = NSFontManager.shared
+	/// The families that fit the grid. (Every installed font is measured: once in a run.)
+	static let fixedFamilies: [String] = {
 		var families = Set<String>()
-		for name in manager.availableFontNames(with: .fixedPitchFontMask) ?? [] where !name.hasPrefix(".") {
-			guard let font = NSFont(name: name, size: 12), let family = font.familyName, !families.contains(family),
-				AppDelegate.isFixedWidth(font) else { continue }
+		for name in NSFontManager.shared.availableFontNames(with: .fixedPitchFontMask) ?? [] where !name.hasPrefix(".") {
+			guard let font = NSFont(name: name, size: 12), let family = font.familyName, !families.contains(family), isFixedWidth(font)
+			else { continue }
 			families.insert(family)
 		}
-		// Chosen in the font panel, and not said to be of fixed width.
-		if let used { families.insert(used) }
-		for family in families.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) { add(family, family) }
-		fontMenu.addItem(.separator())
-		fontMenu.addItem(NSMenuItem(title: "Other…", action: #selector(showFonts(_:)), keyEquivalent: ""))
-	}
+		return families.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+	}()
 
-	@objc func chooseFont(_ sender: NSMenuItem) { fontName = sender.representedObject as? String }
+	/// From Settings > Theme. Nil is the system's own font.
+	func setFont(_ name: String?) { fontName = name }
+	func setFontSize(_ size: CGFloat) { fontSize = size }
 
 	/// The system's font panel: single faces, and the size.
 	@objc func showFonts(_ sender: Any?) {
@@ -413,7 +402,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Editing
           ⌘Z  undo         ⇧⌘Z  redo         ⌘X ⌘C ⌘V  cut, copy, paste      ⌘A  select all
           ⌥⌘O  insert <-> overwrite          Shift with any movement selects; so does dragging
-          ⌘]  indent lines     ⌘[ / ⇧Tab  outdent lines     Double click  a word     Triple click  a line
+          ⌘]  indent lines     ⌘[ / ⇧Tab  outdent lines     ⌃I  indent lines by their brackets
+          An opening bracket brings its closing one along (Settings > Editor).
+          Double click  a word     Triple click  a line     ⇧⌘B  inside of the { } around the cursor; again, the next ones
+          ⌥⌘B  the function, class, element, rule or section that the cursor is in; again, the next one around it
 
         Lines (the one of the cursor, or those of the selection)
           ⌘D  duplicate        ⇧⌘⌫  delete       ⌥⌘[  ⌥⌘]  move up, down       ⌘↩  ⇧⌘↩  insert below, above
@@ -424,7 +416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
           ⌃⌘]  ⌃⌘[  next, previous empty line
 
         Folding
-          ⌥⌘←  fold or unfold   ⌥⇧⌘←  fold all    ⌥⇧⌘→  unfold all     The signs beside the text do it too.
+          ⌥⌘←  fold or unfold   ⌥⇧⌘←  fold all    ⌥⇧⌘→  unfold all     The ribbon beside the text does it too.
           At the top of the window are the lines that the code is part of; a click goes there.
 
         Finding
@@ -448,7 +440,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
           ⇧⌘H / F4  text <-> hex view        Tab (hex view)  switch between hex and text column
           ⇧⌘K  hex view: line feed, carriage return, tab and other control characters as signs / dots
           ⇧⌘L  line numbers on / off (for every window, and remembered)
-          ⌘+  ⌘-  ⌘0  text size      View > Font  the font of the text: any installed one of fixed width
+          ⌘+  ⌘-  ⌘0  text size      Settings > Theme  the font: any installed one of fixed width
           ⌥⌘1  ⌥⌘2  ⌥⌘3  Markdown files: the text, the text and its preview, only the preview. The preview
           follows the text; Go to Heading (Go menu) moves both, Show in Text (right click) goes back to the text.
           With only the preview in view ⌘F finds on it; ⌘P prints it. Pictures come from the disk or the text, nothing
@@ -533,12 +525,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 	private var headingMenu = NSMenu()
 	private(set) var recentMenu = NSMenu()
-	private(set) var fontMenu = NSMenu()
 
 	/// The recent files, and the headings of the front window's Markdown preview.
 	func menuNeedsUpdate(_ menu: NSMenu) {
 		if menu === recentMenu { return fillRecentMenu() }
-		if menu === fontMenu { return fillFontMenu() }
 		guard menu === headingMenu else { return }
 		menu.removeAllItems()
 		let front = controllers.first { $0.window.isMainWindow }
@@ -610,6 +600,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		add(edit, "Delete", #selector(Window.delete(_:)))
         add(edit, "Select All", #selector(Window.selectAll(_:)), "a")
 		add(edit, "Select Line", #selector(Window.selectLine(_:)))
+		addListed(edit, Command.list.filter { $0.id == "selectBlock" || $0.id == "selectUnit" })
         edit.addItem(.separator())
         add(edit, "Find…", #selector(Window.findText(_:)), "f")
         add(edit, "Replace…", #selector(Window.replaceText(_:)), "r")
@@ -618,6 +609,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         edit.addItem(.separator())
 		add(edit, "Indent Lines", #selector(Window.indentLines(_:)), "]")
 		add(edit, "Outdent Lines", #selector(Window.outdentLines(_:)), "[")
+		let all = Command.list
+		addListed(edit, all.filter { $0.id == "autoIndent" })
+		addListed(edit, all.filter { $0.id == "closingBrackets" }, lineBefore: ["closingBrackets"])
         add(edit, "Overwrite Mode", #selector(Window.toggleOverwrite(_:)), "o", [.command, .option])
 		edit.addItem(.separator())
 		let listed = Dictionary(grouping: Command.list) { $0.group }
@@ -663,6 +657,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         option(add(view, "Line Numbers", #selector(Window.toggleLineNumbers(_:)), "l", [.command, .shift]), "--no-line-numbers")
 		option(add(view, "Tildes Past the End", #selector(Window.toggleEndMarks(_:))), "--no-tildes")
 		option(add(view, "Syntax Colours", #selector(Window.toggleSyntaxColours(_:))), "--no-color")
+		addListed(view, all.filter { ["cursorLine", "sameWords"].contains($0.id) })
         view.addItem(.separator())
         let wrap = NSMenu(title: "Wrap")
         let wrapItem = add(view, "Wrap", nil)
@@ -694,9 +689,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		preview.addItem(.separator())
 		add(preview, "Markdown: Show in WebKit", #selector(Window.toggleWebKit(_:)))
         view.addItem(.separator())
-		fontMenu = NSMenu(title: "Font")
-		fontMenu.delegate = self
-		add(view, "Font", nil).submenu = fontMenu
         add(view, "Bigger", #selector(biggerText(_:)), "+")
         add(view, "Smaller", #selector(smallerText(_:)), "-")
         add(view, "Actual Size", #selector(actualSizeText(_:)), "0")

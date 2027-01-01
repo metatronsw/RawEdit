@@ -19,6 +19,8 @@ final class ShortcutSettings: NSObject, SettingsPage, NSTableViewDataSource, NST
 	let problem = NSTextField(labelWithString: "")
 	let recorder = KeyRecorder()
 	private(set) var saveButton = NSButton(), revertButton = NSButton()
+	/// Only there while the chosen function has a key that belongs to another one too.
+	private(set) var overrideButton = NSButton()
 	private var addButton = NSButton(), removeButton = NSButton(), resetButton = NSButton()
 
 	/// As it would be saved.
@@ -58,6 +60,7 @@ final class ShortcutSettings: NSObject, SettingsPage, NSTableViewDataSource, NST
 		resetButton = button("Reset", #selector(reset(_:)))
 		saveButton = button("Save", #selector(save(_:)))
 		revertButton = button("Revert", #selector(revert(_:)))
+		overrideButton = button("Override", #selector(override(_:)))
 		problem.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
 		problem.lineBreakMode = .byTruncatingTail
 		problem.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -74,12 +77,15 @@ final class ShortcutSettings: NSObject, SettingsPage, NSTableViewDataSource, NST
 			button("Import…", #selector(importKeys(_:))), button("Export…", #selector(exportKeys(_:))), button("Reset All", #selector(resetAll(_:))),
 			space2, revertButton, saveButton,
 		])
-		let stack = NSStackView(views: [search, scroll, edit, problem, end])
+		let notice = row([problem, overrideButton])
+		// (As high with the button as without it, so that nothing moves.)
+		notice.heightAnchor.constraint(equalToConstant: 24).isActive = true
+		let stack = NSStackView(views: [search, scroll, edit, notice, end])
 		stack.orientation = .vertical
 		stack.alignment = .leading
 		stack.spacing = 10
-		SettingsWindow.fill(view, with: stack, width: 680)
-		for one in [search, scroll, edit, problem, end] { one.widthAnchor.constraint(equalToConstant: 640).isActive = true }
+		SettingsWindow.fill(view, with: stack)
+		for one in [search, scroll, edit, notice, end] { one.widthAnchor.constraint(equalToConstant: 640).isActive = true }
 		scroll.heightAnchor.constraint(equalToConstant: 340).isActive = true
 		update()
 	}
@@ -107,16 +113,23 @@ final class ShortcutSettings: NSObject, SettingsPage, NSTableViewDataSource, NST
 			list.selectRowIndexes([index], byExtendingSelection: false)
 			list.scrollRowToVisible(index)
 		}
-		showProblem()
 		selectionChanged()
 	}
 
 	private func showProblem() {
 		let isChanged = draft != table.keys
-		if let (chord, ids) = conflicts.min(by: { $0.key.description < $1.key.description }) {
+		func names(_ ids: [String]) -> String { ids.map { "“\(table.title(of: $0))”" }.joined(separator: " and ") }
+		let own = selected.flatMap { action in (draft.keys[action.id] ?? []).first { conflicts[$0] != nil } }
+		overrideButton.isHidden = own == nil
+		if let own, let action = selected {
+			let others = (conflicts[own] ?? []).filter { $0 != action.id }
+			problem.stringValue = "\(own.symbols) is used by \(names(others)), which loses it with Override."
+			problem.textColor = .systemOrange
+			overrideButton.toolTip = "Give \(own.symbols) to “\(action.title)” only"
+		} else if let (chord, ids) = conflicts.min(by: { $0.key.description < $1.key.description }) {
 			let more = conflicts.count > 1 ? " — and \(conflicts.count - 1) more" : ""
-			problem.stringValue = "\(chord.symbols) belongs to \(ids.map { "“\(table.title(of: $0))”" }.joined(separator: " and "))\(more). Change one of them to save."
-			problem.textColor = .systemRed
+			problem.stringValue = "\(chord.symbols) belongs to \(names(ids))\(more). Select the one that keeps it."
+			problem.textColor = .systemOrange
 		} else {
 			problem.stringValue = isChanged ? "Not saved yet." : "Double-click a function, then press its new key."
 			problem.textColor = .secondaryLabelColor
@@ -134,6 +147,7 @@ final class ShortcutSettings: NSObject, SettingsPage, NSTableViewDataSource, NST
 		addButton.isEnabled = action != nil
 		removeButton.isEnabled = action.map { !(draft.keys[$0.id] ?? []).isEmpty } ?? false
 		resetButton.isEnabled = action.map { draft.keys[$0.id] != $0.defaults } ?? false
+		showProblem()
 	}
 
 	// MARK: The table
@@ -161,7 +175,7 @@ final class ShortcutSettings: NSObject, SettingsPage, NSTableViewDataSource, NST
 			field.stringValue = keys.map(\.symbols).joined(separator: "   ")
 			if keys != action.defaults { field.textColor = .controlAccentColor }
 			if !wrong.isEmpty {
-				field.textColor = .systemRed
+				field.textColor = .systemOrange
 				field.stringValue = "⚠︎ " + field.stringValue
 				let others = Set(wrong.flatMap { conflicts[$0] ?? [] }).subtracting([action.id]).map(table.title).sorted()
 				field.toolTip = "Also: " + others.joined(separator: ", ")
@@ -189,12 +203,21 @@ final class ShortcutSettings: NSObject, SettingsPage, NSTableViewDataSource, NST
 		guard let action = selected else { return }
 		guard !chord.isReserved else {
 			problem.stringValue = "\(chord.symbols) is needed for typing and moving: hold ⌘, ⌃ or ⌥ with it."
-			problem.textColor = .systemRed
+			problem.textColor = .systemOrange
 			return NSSound.beep()
 		}
 		var keys = adds ? draft.keys[action.id] ?? [] : []
 		if !keys.contains(chord) { keys.append(chord) }
 		draft.keys[action.id] = keys
+		show()
+	}
+
+	/// The chosen function keeps its keys, and the others that have them lose them.
+	@objc func override(_ sender: Any?) {
+		guard let action = selected else { return }
+		for chord in draft.keys[action.id] ?? [] {
+			for id in conflicts[chord] ?? [] where id != action.id { draft.keys[id]?.removeAll { $0 == chord } }
+		}
 		show()
 	}
 

@@ -103,6 +103,22 @@ The groups `lines`, `text` and `folding` have what works on whole lines, on the 
 (`editor.showsFolding`) and the enclosing lines at the top (`editor.pinnedLines`, drawn from `frame.pinned`) are off
 until they are turned on. The group `keys` is for lists of keys, not for menus.
 
+### What helps with code
+
+All of it is off until it is turned on, each by itself, and what is off costs nothing: the parts of the `Frame` are empty.
+
+| Property of `Editor` | What it does | What to draw |
+|---|---|---|
+| `foldingStyle` | `.off`, `.triangle` (a sign in the cells), `.ribbon` (nested blocks) | `frame.blocks` in `frame.blockColumns`, `frame.foldMarks` |
+| `pinnedLines` | the enclosing lines stay at the top, up to so many | `frame.pinned`, `frame.pinnedBlocks` |
+| `marksCursorLine` | the rows of the cursor's line, however it is wrapped | `frame.cursorLine` |
+| `marksWords` | the same words as the one at the cursor, as far as they are in view | `frame.words` |
+| `closesBrackets` | an opening bracket brings its closing one along | nothing |
+
+The words light up when `markWord()` is called, which is for the front end to do once the cursor has rested for a while
+(`EditorController` in `RawEditViews` does it after `wordDelay`); they go out by themselves. `autoIndentLines()`
+(the command `.autoIndent`) indents by brackets, `canAutoIndent` tells whether the language has any.
+
 ### Settings and keys
 
 `Settings` is the JSON file that the front ends of RawEdit share; nothing reads it but the program that asks

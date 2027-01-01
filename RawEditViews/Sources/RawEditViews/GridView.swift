@@ -69,6 +69,7 @@ public final class GridView: NSView {
 	private var topShift = 0.0
 	private var cursorCell: (column: Int, row: Int)?
 	private var pinnedRows = 0
+	private var shown: Frame?
 	/// The button went down on one of the lines that stay at the top: dragging on selects nothing.
 	private var isOnPinned = false
     private var lastSize = CGSize.zero
@@ -113,6 +114,8 @@ public final class GridView: NSView {
 	func didShow(_ frame: Frame) {
 		topShift = frame.topShift
 		pinnedRows = frame.pinnedRows
+		shown = frame.blocks.isEmpty ? nil : frame
+		if renderer.hoveredBlock != nil, let window { hover(at: convert(window.mouseLocationOutsideOfEventStream, from: nil)) }
 		cursorCell = frame.composed.map { ($0.columns.lowerBound, $0.row) } ?? frame.cursor
 	}
 
@@ -314,6 +317,25 @@ public final class GridView: NSView {
 			send(.click(column: max(column, 0), row: max(row, 0), extend: shift))
 		}
     }
+
+	/// The block beside the text at the mouse.
+	private func hover(at point: NSPoint) {
+		var start: Int?
+		if let shown, bounds.contains(point), box.cell(at: point).row >= pinnedRows {
+			let cell = box.cell(at: point, topShift: topShift)
+			if shown.blockColumns.dropLast().contains(cell.column) { start = shown.block(at: cell.row)?.start }
+		}
+		renderer.hoveredBlock = start
+	}
+
+	public override func updateTrackingAreas() {
+		super.updateTrackingAreas()
+		guard trackingAreas.isEmpty else { return }
+		addTrackingArea(NSTrackingArea(
+			rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+	}
+	public override func mouseMoved(with event: NSEvent) { hover(at: convert(event.locationInWindow, from: nil)) }
+	public override func mouseExited(with event: NSEvent) { renderer.hoveredBlock = nil }
 
     public override func mouseDragged(with event: NSEvent) {
 		if isOnPinned { return }

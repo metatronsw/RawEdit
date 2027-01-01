@@ -13,7 +13,11 @@ final class ThemeSettings: NSObject, SettingsPage {
 
 	let look = NSSegmentedControl(labels: ["Light", "Dark"], trackingMode: .selectOne, target: nil, action: nil)
 	let themes = NSPopUpButton()
+	let fonts = NSPopUpButton()
+	let fontSize = NumberField(8...40, label: "Size of the font")
 	private(set) var wells: [EditorPalette.Part: NSColorWell] = [:]
+	private(set) var families: [EditorPalette.Part: NSPopUpButton] = [:]
+	private(set) var faces: [EditorPalette.Part: NSPopUpButton] = [:]
 	/// A piece of code in these colours.
 	private let sample: EditorPanel
 
@@ -38,6 +42,13 @@ final class ThemeSettings: NSObject, SettingsPage {
 		let editor = Editor(document: document)
 		editor.chooseLanguage(forPath: "sample.swift")
 		editor.showEndMarks = false
+		// What has a colour here is seen in it.
+		editor.foldingStyle = .ribbon
+		editor.marksCursorLine = true
+		editor.marksWords = true
+		let text = ThemeSettings.code
+		if let word = text.range(of: "name") { try? editor.goTo(offset: text.utf8.distance(from: text.startIndex, to: word.lowerBound)) }
+		_ = try? editor.markWord()
 		let session = Session(document: document, editor: editor)
 		session.isReadOnly = true
 		sample = EditorPanel(session: session, fontSize: 12)
@@ -54,6 +65,12 @@ final class ThemeSettings: NSObject, SettingsPage {
 		])
 		top.alignment = .centerY
 
+		fonts.target = self
+		fonts.action = #selector(fontChosen(_:))
+		fontSize.onChange = { [weak app] in app?.setFontSize(CGFloat($0)) }
+		let fontRow = SettingsWindow.row([NSTextField(labelWithString: "Font:"), fonts, fontSize.view, NSTextField(labelWithString: "pt")])
+		fontRow.alignment = .centerY
+
 		func cell(_ part: EditorPalette.Part) -> [NSView] {
 			let well = NSColorWell()
 			well.target = self
@@ -64,34 +81,57 @@ final class ThemeSettings: NSObject, SettingsPage {
 			wells[part] = well
 			return [well, NSTextField(labelWithString: part.title)]
 		}
-		let parts = EditorPalette.Part.allCases, half = 9
-		var rows: [[NSView]] = []
-		for index in 0..<half {
-			rows.append(cell(parts[index]) + (index + half < parts.count ? cell(parts[index + half]) : [NSView(), NSView()]))
+		func grid(_ rows: [[NSView]]) -> NSGridView {
+			let grid = NSGridView(views: rows)
+			grid.rowSpacing = 8
+			grid.columnSpacing = 8
+			grid.rowAlignment = .none
+			for index in 0..<rows.count {
+				grid.row(at: index).yPlacement = .center
+				grid.row(at: index).height = 20
+			}
+			grid.setContentHuggingPriority(.required, for: .vertical)
+			return grid
 		}
-		let grid = NSGridView(views: rows)
-		grid.rowSpacing = 8
-		grid.columnSpacing = 8
-		grid.column(at: 2).leadingPadding = 16
-		grid.rowAlignment = .none
-		for index in 0..<rows.count { grid.row(at: index).yPlacement = .center }
+		// Code can have letters of its own beside its colour.
+		func letters(_ part: EditorPalette.Part) -> [NSView] {
+			let family = NSPopUpButton(), face = NSPopUpButton()
+			for (popup, width, label) in [(family, 150.0, "Font"), (face, 120.0, "Style")] {
+				popup.controlSize = .small
+				popup.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+				popup.target = self
+				popup.setAccessibilityLabel("\(label) of \(part.title)")
+				popup.widthAnchor.constraint(equalToConstant: width).isActive = true
+			}
+			family.action = #selector(familyChosen(_:))
+			face.action = #selector(faceChosen(_:))
+			family.addItem(withTitle: "Same Font")
+			family.menu?.addItem(.separator())
+			family.addItems(withTitles: [LetterFont.systemFamily] + AppDelegate.fixedFamilies)
+			families[part] = family
+			faces[part] = face
+			return [family, face]
+		}
+		let parts = EditorPalette.Part.allCases
+		let general = grid(parts.filter { $0.token == nil }.map { cell($0) })
+		let code = grid(parts.filter { $0.token != nil }.map { cell($0) + letters($0) })
+		let middle = NSStackView(views: [general, code])
+		middle.spacing = 28
+		middle.alignment = .top
 
 		let box = NSBox()
 		box.boxType = .custom
 		box.borderColor = .separatorColor
 		box.contentViewMargins = .zero
 		box.contentView = sample
-		box.widthAnchor.constraint(equalToConstant: 300).isActive = true
-		box.heightAnchor.constraint(equalToConstant: 244).isActive = true
-		let middle = NSStackView(views: [grid, box])
-		middle.spacing = 20
-		middle.alignment = .top
+		box.widthAnchor.constraint(equalToConstant: 640).isActive = true
+		box.heightAnchor.constraint(equalToConstant: 210).isActive = true
 		let stack = SettingsWindow.column([
-			top, middle,
+			fontRow, top, middle, box,
 			SettingsWindow.note("The theme “RawEdit” has the system's own colours. The terminal version keeps the colours of the terminal.", width: 600),
 		])
 		stack.spacing = 16
-		SettingsWindow.fill(view, with: stack, width: 680)
+		SettingsWindow.fill(view, with: stack)
 	}
 
 	private var isDark: Bool { look.selectedSegment == 1 }
@@ -105,6 +145,7 @@ final class ThemeSettings: NSObject, SettingsPage {
 		for (part, well) in wells { well.color = NSColor(cgColor: palette[part: part]) ?? .black }
 		sample.appearance = appearance
 		sample.palette = { EditorPalette.system(isDark: $0).themed(colours) }
+		if let app { showFont(app) }
 		sample.refresh()
 
 		themes.removeAllItems()
@@ -114,6 +155,77 @@ final class ThemeSettings: NSObject, SettingsPage {
 		} else {
 			themes.addItem(withTitle: "Your Own")
 			themes.selectItem(at: EditorTheme.all.count)
+		}
+	}
+
+	private func showFont(_ app: AppDelegate) {
+		sample.fontName = app.fontName
+		sample.fontSize = app.fontSize
+		showLetters(app)
+		fontSize.value = Int(app.fontSize.rounded())
+		let menu = NSMenu()
+		func add(_ title: String, _ name: String?) {
+			let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+			item.representedObject = name
+			menu.addItem(item)
+		}
+		add("System", nil)
+		menu.addItem(.separator())
+		// A single face, chosen in the system's panel, or a family that does not say it is of fixed width.
+		if let name = app.fontName, !AppDelegate.fixedFamilies.contains(name) { add(app.fontTitle, name) }
+		for family in AppDelegate.fixedFamilies { add(family, family) }
+		menu.addItem(.separator())
+		menu.addItem(NSMenuItem(title: "Other…", action: nil, keyEquivalent: ""))
+		fonts.menu = menu
+		fonts.select(menu.items.first { $0.representedObject as? String == app.fontName && !$0.isSeparatorItem })
+	}
+
+	private func showLetters(_ app: AppDelegate) {
+		let fonts = app.tokenFonts
+		sample.tokenFonts = fonts
+		for (part, popup) in families {
+			guard let token = part.token, let face = faces[part] else { continue }
+			let chosen = fonts[token] ?? LetterFont()
+			if let family = chosen.family {
+				if popup.item(withTitle: family) == nil { popup.addItem(withTitle: family) }
+				popup.selectItem(withTitle: family)
+			} else {
+				popup.selectItem(at: 0)
+			}
+			face.removeAllItems()
+			face.addItems(withTitles: LetterFont.faces(ofFamily: chosen.family ?? app.fontFamily))
+			let name = chosen.face ?? "Regular"
+			if face.item(withTitle: name) == nil { face.insertItem(withTitle: name, at: 0) }
+			face.selectItem(withTitle: name)
+		}
+	}
+
+	private func letters(_ part: EditorPalette.Part) -> LetterFont {
+		let family = families[part]?.indexOfSelectedItem == 0 ? nil : families[part]?.titleOfSelectedItem
+		let face = faces[part]?.titleOfSelectedItem
+		return LetterFont(family: family, face: face == "Regular" ? nil : face)
+	}
+
+	@objc func familyChosen(_ sender: NSPopUpButton) {
+		guard let app, let part = families.first(where: { $0.value === sender })?.key else { return }
+		var chosen = letters(part)
+		// The style stays, if the other family has it.
+		if let face = chosen.face, !LetterFont.faces(ofFamily: chosen.family ?? app.fontFamily).contains(face) { chosen.face = nil }
+		app.setFont(chosen, for: part)
+	}
+
+	@objc func faceChosen(_ sender: NSPopUpButton) {
+		guard let app, let part = faces.first(where: { $0.value === sender })?.key else { return }
+		app.setFont(letters(part), for: part)
+	}
+
+	@objc func fontChosen(_ sender: Any?) {
+		guard let app, let item = fonts.selectedItem else { return }
+		if item === fonts.lastItem {
+			showFont(app)
+			app.showFonts(sender)
+		} else {
+			app.setFont(item.representedObject as? String)
 		}
 	}
 

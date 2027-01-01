@@ -2,6 +2,7 @@ import AppKit
 import Testing
 import RawEditCore
 import RawEditEditor
+import RawEditHighlight
 import RawEditSession
 @testable import RawEditViews
 
@@ -49,6 +50,12 @@ private final class Canvas {
 		UnsafeBufferPointer(start: context.data!.assumingMemoryBound(to: UInt32.self), count: context.width * context.height)
 	}
 	func differences(from other: Canvas) -> Int { zip(pixels, other.pixels).reduce(0) { $0 + ($1.0 == $1.1 ? 0 : 1) } }
+	/// Without the last digits: where a round end is half on a pixel, they are not always the same.
+	func visibleDifferences(from other: Canvas) -> Int {
+		zip(pixels, other.pixels).reduce(0) { sum, pair in
+			sum + ([0, 8, 16, 24].contains { abs(Int(pair.0 >> $0 & 0xFF) - Int(pair.1 >> $0 & 0xFF)) > 2 } ? 1 : 0)
+		}
+	}
 	var inked: Int { pixels.reduce(0) { $0 + ($1 >> 24 > 0x80 && $1 & 0xFF < 0x80 ? 1 : 0) } }
 }
 
@@ -157,6 +164,125 @@ struct BoxTests {
 				}
 			}
 		}
+	}
+
+	/// The blocks, the line of the cursor and the same words: drawn in parts they are what they are at once too.
+	@Test func whatHelpsWithCodeLeavesNoTrace() throws {
+		let code = (0..<4).map { "func name\($0)(\n\ta: Int\n) {\n\tif name {\n\t\tcall(name) // and words that make this line longer than the grid\n\t} else {\n\t\tname()\n\t}\n}\n" }.joined()
+		let text = "struct A {\n" + code.split(separator: "\n").map { "\t\($0)\n" }.joined() + "}\n"
+		let editor = makeEditor(text, rows: 20)
+		let plain = try editor.render()
+		editor.foldingStyle = .ribbon
+		editor.marksCursorLine = true
+		editor.marksWords = true
+		editor.pinnedLines = 3
+		try editor.goTo(offset: text.utf8.distance(from: text.startIndex, to: text.range(of: "name {")!.lowerBound))
+		_ = try editor.markWord()
+		let top = try editor.render()
+		_ = try editor.toggleFold(at: text.utf8.distance(from: text.startIndex, to: text.range(of: "func name2")!.lowerBound))
+		try editor.goTo(offset: text.utf8.distance(from: text.startIndex, to: text.range(of: "call(name)", options: .backwards)!.lowerBound) + 6)
+		_ = try editor.markWord()
+		_ = try editor.scroll(toLine: 12)
+		let scrolled = try editor.render()
+		try #require(top.blocks.count > 5 && top.words.count > 3 && top.cursorLine != nil && !scrolled.pinned.isEmpty && scrolled.blocks.contains { $0.isFolded })
+		let painter = GridPainter(font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)), cell = painter.cellSize
+		let all = CGRect(x: 0, y: 0, width: cell.width * CGFloat(top.columns), height: cell.height * CGFloat(top.rows))
+		for frame in [top, scrolled] {
+			for hovered in [nil, frame.blocks[1].start] {
+				var state = GridPainter.State()
+				state.hoveredBlock = hovered
+				for (zoom, shift) in [(1, .zero), (1.25, CGPoint(x: 10.3, y: 7.7)), (2, CGPoint(x: 0.5, y: 0.25))] as [(CGFloat, CGPoint)] {
+					let width = Int(all.width * zoom) + 20, height = Int(all.height * zoom) + 20
+					let palette = makePalette(clear: false)
+					let whole = Canvas(width, height, zoom: zoom, shift: shift), parts = Canvas(width, height, zoom: zoom, shift: shift)
+					painter.draw(frame, in: whole.context, dirty: all, palette: palette, state: state)
+					painter.draw(plain, in: parts.context, dirty: all, palette: palette, clears: true)
+					#expect(parts.differences(from: whole) > 1000)
+					for row in 0..<frame.rows {
+						let line = CGRect(x: 0, y: CGFloat(row) * cell.height, width: all.width, height: cell.height)
+						painter.draw(frame, in: parts.context, dirty: line, palette: palette, state: state, clears: true)
+					}
+					#expect(parts.visibleDifferences(from: whole) == 0, "\(zoom), hovered \(hovered ?? -1)")
+					painter.draw(frame, in: parts.context, dirty: CGRect(x: 3.3, y: 21.7, width: 71.9, height: 40.2), palette: palette, state: state, clears: true)
+					#expect(parts.visibleDifferences(from: whole) == 0, "\(zoom), hovered \(hovered ?? -1)")
+				}
+			}
+		}
+	}
+
+	/// A kind of word in letters of its own: other pixels in the same cells.
+	@Test func kindsOfWordsHaveLettersOfTheirOwn() throws {
+		let frame = try makeEditor().render(), main = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular), painter = GridPainter(font: main)
+		let cell = painter.cellSize, all = CGRect(x: 0, y: 0, width: cell.width * CGFloat(frame.columns), height: cell.height * CGFloat(frame.rows))
+		func drawn() -> Canvas {
+			let canvas = Canvas(Int(all.width), Int(all.height))
+			painter.draw(frame, in: canvas.context, dirty: all, palette: makePalette(clear: false))
+			return canvas
+		}
+		let plain = drawn()
+		for font in [LetterFont(family: nil, face: "Bold"), LetterFont(family: "Courier New", face: "Bold Italic"), LetterFont(family: "Menlo", face: nil)] {
+			painter.tokenFonts = [.comment: font.font(main: main)]
+			#expect(painter.cellSize == cell && drawn().differences(from: plain) > 100, "\(font)")
+		}
+		painter.tokenFonts = [.comment: LetterFont(family: "No Such Font", face: "Heavy").font(main: main)]
+		#expect(painter.cellSize == cell)
+		painter.tokenFonts = [:]
+		#expect(drawn().differences(from: plain) == 0)
+	}
+
+	@Test func aWordLightsUpWhenTheCursorRests() async throws {
+		let document = Document(bytes: Array("name b name\n".utf8)), editor = Editor(document: document)
+		let surface = CanvasBox(size: CGSize(width: 400, height: 300))
+		let controller = EditorController(session: Session(document: document, editor: editor))
+		controller.start(on: surface)
+		defer { controller.stop() }
+		controller.wordDelay = 0.2
+		controller.refresh()
+		try await Task.sleep(for: .milliseconds(400))
+		#expect(surface.frame?.words.isEmpty == true, "off unless it is asked for")
+		editor.marksWords = true
+		controller.refresh()
+		#expect(surface.frame?.words.isEmpty == true)
+		for _ in 0..<40 where surface.frame?.words.isEmpty == true { try await Task.sleep(for: .milliseconds(50)) }
+		#expect(surface.frame?.words.count == 2)
+		controller.perform(.move(.right))
+		#expect(surface.frame?.words.count == 2, "still at the same word")
+		controller.perform(.insert(text: "s"))
+		#expect(surface.frame?.words.isEmpty == true)
+	}
+
+	/// RAWEDIT_DRAW_BENCH=1: how long a whole view takes to draw, with and without what helps with code.
+	@Test(.enabled(if: ProcessInfo.processInfo.environment["RAWEDIT_DRAW_BENCH"] != nil))
+	func measureDrawing() throws {
+		let part = "class A {\n" + (0..<20).map { "\tfunc f\($0)() {\n\t\tif name {\n" + String(repeating: "\t\t\tcall(name, 1) // \($0)\n", count: 8) + "\t\t}\n\t}\n" }.joined() + "}\n"
+		let main = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular), painter = GridPainter(font: main), cell = painter.cellSize
+		let own: [TokenClass: CTFont] = [.comment: LetterFont(family: "Menlo", face: "Italic").font(main: main), .keyword: LetterFont(family: nil, face: "Bold").font(main: main)]
+		let all = CGRect(x: 0, y: 0, width: cell.width * 160, height: cell.height * 50)
+		let canvas = Canvas(Int(all.width * 2), Int(all.height * 2), zoom: 2), palette = makePalette(clear: false)
+		var editors: [(String, Editor)] = []
+		let kinds: [(String, (Editor) -> Void)] = [
+			("off", { _ in }), ("triangles", { $0.foldingStyle = .triangle }), ("ribbon", { $0.foldingStyle = .ribbon }),
+			("cursor's line", { $0.marksCursorLine = true }), ("same words", { $0.marksWords = true }),
+			("all", { $0.foldingStyle = .ribbon; $0.marksCursorLine = true; $0.marksWords = true; $0.pinnedLines = 5 }),
+		]
+		for (name, change) in kinds {
+			let editor = makeEditor(part, columns: 160, rows: 50)
+			change(editor)
+			try editor.goTo(offset: part.utf8.distance(from: part.startIndex, to: part.range(of: "name")!.lowerBound))
+			if editor.marksWords { _ = try editor.markWord() }
+			editors.append((name, editor))
+		}
+		editors.append(("letters of their own", editors[0].1))
+		var times = [[Double]](repeating: [], count: editors.count)
+		for _ in 0..<40 {
+			for (index, entry) in editors.enumerated() {
+				painter.tokenFonts = index == editors.count - 1 ? own : [:]
+				let frame = try entry.1.render(), start = DispatchTime.now().uptimeNanoseconds
+				painter.draw(frame, in: canvas.context, dirty: all, palette: palette)
+				times[index].append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
+			}
+		}
+		for (index, entry) in editors.enumerated() { print(String(format: "draw, %@: %.2f ms", entry.0, times[index].sorted()[20])) }
 	}
 
 	/// Any fixed-width font: what is drawn in parts is what is drawn at once, and the rows are those of the same grid in

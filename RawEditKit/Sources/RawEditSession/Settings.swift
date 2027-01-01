@@ -110,10 +110,33 @@ public struct Settings {
 		get { (self["editor", "wrap"] as? String).flatMap(WrapMode.init) }
 		set { self["editor", "wrap"] = newValue?.rawValue }
 	}
-	/// Signs beside the text that fold lines. (Not in the terminal.)
-	public var folding: Bool? {
-		get { bool("editor", "folding") }
-		set { self["editor", "folding"] = newValue }
+	/// What beside the text folds lines: `off`, `triangle` or `ribbon`. (Not in the terminal, as all that follows here.)
+	public var folding: FoldingStyle? {
+		get {
+			// (It was only on or off at first.)
+			if let isOn = bool("editor", "folding") { return isOn ? .triangle : .off }
+			return (self["editor", "folding"] as? String).flatMap(FoldingStyle.init)
+		}
+		set { self["editor", "folding"] = newValue?.rawValue }
+	}
+	/// The line of the cursor has a colour of its own.
+	public var cursorLine: Bool? {
+		get { bool("editor", "cursorLine") }
+		set { self["editor", "cursorLine"] = newValue }
+	}
+	/// Words in view that are the same as the one at the cursor are lit up, after so many milliseconds.
+	public var sameWords: Bool? {
+		get { bool("editor", "sameWords") }
+		set { self["editor", "sameWords"] = newValue }
+	}
+	public var sameWordsDelay: Int? {
+		get { int("editor", "sameWordsDelay", 0...10_000) }
+		set { self["editor", "sameWordsDelay"] = newValue }
+	}
+	/// An opening bracket brings its closing one along.
+	public var closingBrackets: Bool? {
+		get { bool("editor", "closingBrackets") }
+		set { self["editor", "closingBrackets"] = newValue }
 	}
 	/// How many of the lines that the top of the view is part of stay there. (Not in the terminal.)
 	public var enclosingLines: Int? {
@@ -164,6 +187,11 @@ public struct Settings {
 	public func colours(isDark: Bool) -> [String: String] {
 		let theme = (sections["theme"] as? [String: Any])?[isDark ? "dark" : "light"] as? [String: Any] ?? [:]
 		return theme.compactMapValues { $0 as? String }
+	}
+	/// Other letters for some kinds of text: by the same names, the `font` (a family) and the `style` (`Bold Italic`).
+	public var fonts: [String: [String: String]] {
+		get { self["theme", "fonts"] as? [String: [String: String]] ?? [:] }
+		set { self["theme", "fonts"] = newValue.isEmpty ? nil : newValue }
 	}
 	public mutating func setColours(_ colours: [String: String], isDark: Bool) {
 		self["theme", isDark ? "dark" : "light"] = colours.isEmpty ? nil : colours

@@ -101,6 +101,15 @@ public final class EditorPanel: NSView, EditorSurface, EditorControllerDelegate,
 		}
 	}
 
+	/// Other letters for some kinds of text, such as comments in italics. Their size is the grid's.
+	public var tokenFonts: [TokenClass: LetterFont] {
+		get { gridView.renderer.tokenFonts }
+		set {
+			gridView.renderer.tokenFonts = newValue
+			refresh()
+		}
+	}
+
 	/// The size of the cells, where the font's own is not wanted.
 	public var cellShape: CellShape {
 		get { gridView.renderer.cellShape }
@@ -147,6 +156,12 @@ public final class EditorPanel: NSView, EditorSurface, EditorControllerDelegate,
 			gridView.renderer = newValue
 			refresh()
 		}
+	}
+
+	/// See `EditorController.wordDelay`.
+	public var wordDelay: Double {
+		get { controller.wordDelay }
+		set { controller.wordDelay = newValue }
 	}
 
 	/// See `GridView.onKey`.

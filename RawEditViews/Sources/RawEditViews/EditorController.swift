@@ -105,6 +105,12 @@ public final class EditorController {
 		public var proportion: Double
 	}
 
+	/// How long the cursor stands still before the word at it is lit up (with `Editor.marksWords`).
+	public var wordDelay = 0.5
+	private var wordTimer: Timer?
+	/// Where the cursor was when that began.
+	private var wordPlace: (cursor: Int, anchor: Int?, version: Int)?
+
 	private var tickTimer: Timer?
 	private var blinkTimer: Timer?
 	/// The interaction the delegate was last told about (0 = none).
@@ -159,6 +165,7 @@ public final class EditorController {
 		isStopped = true
 		tickTimer?.invalidate()
 		blinkTimer?.invalidate()
+		wordTimer?.invalidate()
 		session.wake = {}
 		session.contentChanged = {}
 		session.copyToSystemClipboard = { _ in }
@@ -227,7 +234,32 @@ public final class EditorController {
 			companion?.editorControllerDidScroll(self)
 			delegate?.editorControllerDidScroll(self)
 		}
-		if !isStopped { session.scheduleBackgroundWork() }
+		if !isStopped {
+			followWord()
+			session.scheduleBackgroundWork()
+		}
+	}
+
+	/// Waits for the cursor to stand still.
+	private func followWord() {
+		guard editor.marksWords, editor.mode == .text else {
+			wordTimer?.invalidate()
+			wordTimer = nil
+			wordPlace = nil
+			return
+		}
+		let place = (cursor: editor.cursor, anchor: editor.anchor, version: session.document.contentVersion)
+		if let old = wordPlace, old == place { return }
+		wordPlace = place
+		wordTimer?.invalidate()
+		let timer = Timer(timeInterval: max(wordDelay, 0), repeats: false) { [weak self] _ in
+			onMainThread {
+				guard let self, !self.isStopped, self.editor.marksWords else { return }
+				if (try? self.editor.markWord()) == true { self.refresh() }
+			}
+		}
+		RunLoop.main.add(timer, forMode: .common)
+		wordTimer = timer
 	}
 
 	private var scroll: Scroll? {

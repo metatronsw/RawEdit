@@ -61,25 +61,40 @@ private func makeApp(_ path: String) -> AppDelegate {
 	defer { NSWindow.removeFrame(usingName: app.frameName) }
 	app.newDocument(nil)
 	let first = try #require(app.controllers.first)
-	#expect(first.session.editor.showsFolding && first.session.editor.pinnedLines == 5)
+	let now = first.session.editor
+	#expect(now.foldingStyle == .ribbon && now.pinnedLines == 5 && now.marksCursorLine && now.marksWords && now.closesBrackets)
+	#expect(first.panel.wordDelay == 0.5)
 	let editor = app.settingsWindow.editor
 	editor.update()
-	#expect(editor.tabWidth.value == 4 && editor.indents.map(\.state) == [.on, .off] && editor.folding.state == .on)
+	#expect(editor.tabWidth.value == 4 && editor.indents.map(\.state) == [.on, .off] && editor.folding.selectedSegment == 2)
 	editor.tabWidth.field.stringValue = "2"
 	editor.tabWidth.entered(nil)
 	editor.indents[0].state = .off
 	editor.indents[1].state = .on
 	editor.indentChosen(editor.indents[1])
-	editor.folding.state = .off
+	editor.folding.selectedSegment = 1
+	editor.lookChosen(nil)
+	#expect(now.foldingStyle == .triangle && app.settings.folding == .triangle && app.settings.cursorLine == nil, "only what was changed is written down")
+	editor.folding.selectedSegment = 0
 	editor.pinned.state = .off
+	editor.cursorLine.state = .off
+	editor.wordDelay.value = 1200
+	editor.brackets.state = .off
 	editor.lookChosen(nil)
 	app.toggleLineNumbers()
 	#expect(editor.lineNumbers.state == .off, "the window follows the menu")
+	#expect(first.panel.wordDelay == 1.2)
+	first.perform(.toggleSameWords)
+	#expect(editor.sameWords.state == .off && !editor.wordDelay.isEnabled && !now.marksWords)
+	first.perform(.toggleFolding)
+	#expect(now.foldingStyle == .triangle && editor.folding.selectedSegment == 1, "back to what it was")
+	first.perform(.toggleFolding)
 	app.newDocument(nil)
 	#expect(app.controllers.count == 2)
 	for controller in app.controllers {
 		let editor = controller.session.editor
 		#expect(editor.tabWidth == 2 && editor.indentText == "  " && !editor.showsFolding && editor.pinnedLines == 0 && !editor.showLineNumbers)
+		#expect(!editor.marksCursorLine && !editor.marksWords && !editor.closesBrackets)
 	}
 	let files = app.settingsWindow.files
 	files.update()
@@ -88,7 +103,8 @@ private func makeApp(_ path: String) -> AppDelegate {
 	files.autosaveChosen(nil)
 	#expect(app.controllers.allSatisfy { $0.session.autosave == .init(.pause, seconds: 7) })
 	let next = makeApp(path)
-	#expect(next.autosave == .init(.pause, seconds: 7) && next.indentation == (2, true) && !next.folding && next.pinnedLines == 0 && !next.lineNumbers)
+	next.aids.usedFolding = app.aids.usedFolding	// (Only the style itself is written down.)
+	#expect(next.autosave == .init(.pause, seconds: 7) && next.indentation == (2, true) && next.aids == app.aids && !next.lineNumbers)
 	for controller in app.controllers { controller.window.orderOut(nil) }
 }
 
@@ -138,9 +154,19 @@ private func key(_ characters: String, _ flags: NSEvent.ModifierFlags, code: UIn
 	let page = app.settingsWindow.shortcuts
 	page.select("duplicateLine")
 	page.recorded(try #require(KeyChord("cmd+s")), adds: false)
-	#expect(!page.saveButton.isEnabled && page.problem.stringValue.contains("Save"))
+	#expect(!page.saveButton.isEnabled && page.problem.stringValue.contains("“Save”") && page.problem.textColor == .systemOrange)
+	#expect(!page.overrideButton.isHidden)
 	page.save(nil)
 	#expect(app.settings.shortcuts == Shortcuts(), "nothing is saved with a conflict")
+	page.view.appearance = NSAppearance(named: .aqua)
+	page.view.frame.size = page.view.fittingSize
+	page.view.layoutSubtreeIfNeeded()
+	_ = snapshot(page.view, "25-settings-conflict")
+	// The other one loses this key, and keeps what else it has.
+	page.override(nil)
+	#expect(page.overrideButton.isHidden && page.saveButton.isEnabled)
+	#expect(page.draft.keys["duplicateLine"] == [KeyChord("cmd+s")!] && page.draft.keys["save"] == [KeyChord("ctrl+s")!])
+	page.revert(nil)
 	page.select("duplicateLine")
 	page.recorded(try #require(KeyChord("ctrl+d")), adds: false)
 	page.recorded(try #require(KeyChord("a")), adds: false)
@@ -234,7 +260,18 @@ private func key(_ characters: String, _ flags: NSEvent.ModifierFlags, code: UIn
 func theSettingsWindowFitsItsPages() async throws {
 	let app = makeApp(settingsPath()), settings = app.settingsWindow
 	settings.show()
-	defer { settings.window.orderOut(nil) }
+	// However the pages follow each other, only the lower edge moves.
+	let first = settings.window.frame
+	var moved: [NSRect] = []
+	let observers = [NSWindow.didResizeNotification, NSWindow.didMoveNotification].map {
+		NotificationCenter.default.addObserver(forName: $0, object: settings.window, queue: nil) { _ in
+			MainActor.assumeIsolated { moved.append(settings.window.frame) }
+		}
+	}
+	defer {
+		for observer in observers { NotificationCenter.default.removeObserver(observer) }
+		settings.window.orderOut(nil)
+	}
 	for (index, page) in settings.pages.enumerated() {
 		settings.show(page: index)
 		try await Task.sleep(nanoseconds: 400_000_000)
@@ -243,6 +280,9 @@ func theSettingsWindowFitsItsPages() async throws {
 		#expect(abs(content.frame.width - page.view.fittingSize.width) < 1, "\(page.title): \(content.frame) \(page.view.fittingSize)")
 		_ = snapshot(try #require(content.superview), "4\(index)-window-\(page.title)")
 	}
+	for index in [0, 3, 1, 4, 2, 0] { settings.show(page: index) }
+	#expect(!moved.isEmpty && settings.window.frame == first)
+	for frame in moved { #expect(frame.minX == first.minX && frame.width == first.width && frame.maxY == first.maxY, "\(frame) \(first)") }
 	// A key is taken by the button that waits for it, before the menus.
 	settings.show(page: 3)
 	settings.shortcuts.select("duplicateLine")

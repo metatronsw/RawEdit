@@ -149,6 +149,13 @@ public final class MarkdownSplitPanel: NSView, NSSplitViewDelegate, EditorPanelD
 		split.bounds.width - least(split)
 	}
 
+	// With one side alone the divider would stay at the edge, where it takes the mouse from the window's own edge and can
+	// be dragged to bring the empty side into view.
+	public func splitView(_ split: NSSplitView, shouldHideDividerAt index: Int) -> Bool { mode != .both }
+	public func splitView(
+		_ split: NSSplitView, effectiveRect proposed: NSRect, forDrawnRect drawn: NSRect, ofDividerAt index: Int
+	) -> NSRect { mode == .both ? proposed : .zero }
+
 	// MARK: The page
 
 	/// Makes the page again if the text is another one than it shows.

@@ -97,6 +97,49 @@ public struct Frame: Sendable {
 	/// each. They cover what is in `cells` there, and do not move with `topShift`.
 	public var pinned: [Cell] = []
 	public var pinnedRows: Int { columns > 0 ? pinned.count / columns : 0 }
+	/// The rows of the line that the cursor is in, as far as they are in view (see `Editor.marksCursorLine`).
+	public var cursorLine: Range<Int>?
+	/// Where the word at the cursor is in view (see `Editor.markWord`), this one among them.
+	public var words: [Span] = []
+	/// The signs for lines that are folded away.
+	public var foldMarks: [Span] = []
+	/// The blocks beside the text (see `FoldingStyle.ribbon`), outer ones before those inside of them; and the same for
+	/// the pinned lines, whose rows are counted for themselves.
+	public var blocks: [Block] = []
+	public var pinnedBlocks: [Block] = []
+	/// The columns that are kept for them.
+	public var blockColumns = 0..<0
+
+	/// Cells side by side.
+	public struct Span: Sendable, Equatable {
+		public var row: Int
+		public var columns: Range<Int>
+
+		public init(row: Int, columns: Range<Int>) {
+			self.row = row
+			self.columns = columns
+		}
+	}
+
+	/// Lines that belong together, from the one they belong to on.
+	public struct Block: Sendable, Equatable {
+		/// The start of its first line, by which it is known.
+		public var start: Int
+		public var rows: Range<Int>
+		/// How many others it is in.
+		public var level: Int
+		/// It goes on above and below the view.
+		public var beginsAbove = false
+		public var endsBelow = false
+		public var isFolded = false
+	}
+
+	/// The innermost block beside a row.
+	public func block(at row: Int) -> Block? {
+		var found: Block?
+		for block in blocks where block.rows.contains(row) && block.level >= found?.level ?? 0 { found = block }
+		return found
+	}
 
     public subscript(column: Int, row: Int) -> Cell {
         get { cells[row * columns + column] }
@@ -165,6 +208,15 @@ public struct Row: Sendable {
     func offset(atColumn column: Int) -> Int {
         column < offsets.count ? start + Int(offsets[max(column, 0)]) : cursorEnd
     }
+}
+
+/// What beside the text shows which lines belong together, to fold them and to unfold them.
+public enum FoldingStyle: String, Sendable, CaseIterable {
+	case off
+	/// A sign beside each line that others belong to.
+	case triangle
+	/// A bar beside all of them, those inside of others on top.
+	case ribbon
 }
 
 public enum WrapMode: String, Sendable, CaseIterable {

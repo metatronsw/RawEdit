@@ -318,6 +318,26 @@ private func png(_ width: Int, _ height: Int) -> Data {
 		#expect(elements[2].accessibilityValue() as? String == "- item")
 	}
 
+	/// Without a page there is nothing at its edge either: no divider to see or to drag, which would be in the way of the
+	/// window's own edge.
+	@Test func oneSideAloneHasNoDivider() throws {
+		let split = makeSplit("text\n", .source)
+		split.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+		func dividers() -> [CGFloat] {
+			stride(from: 0, through: 599.5, by: 0.5).filter { split.hitTest(NSPoint(x: $0, y: 200)) is NSSplitView }
+		}
+		for mode in [MarkdownSplitPanel.Mode.source, .both, .source, .page, .source] {
+			split.mode = mode
+			split.layoutSubtreeIfNeeded()
+			if mode == .both {
+				#expect(!dividers().isEmpty)
+			} else {
+				#expect(dividers().isEmpty, "\(mode): \(dividers())")
+				#expect(mode == .page || split.editor.frame == split.bounds, "\(split.editor.frame)")
+			}
+		}
+	}
+
 	@Test func theWindowMayHaveAnySize() async throws {
 		let view = try await makeView(everything + long)
 		for size in [(40, 40), (120, 600), (1600, 90), (17, 300), (520, 400)] {

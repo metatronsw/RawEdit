@@ -4,6 +4,44 @@ import RawEditEditor
 import RawEditSession
 import RawEditViews
 
+/// What helps with code, for every window.
+struct CodeAids: Equatable {
+	var folding = FoldingStyle.ribbon
+	/// How many of the lines that the top of the view is part of stay there.
+	var pinnedLines = Editor.usualPinnedLines
+	var cursorLine = true
+	var sameWords = true
+	/// In milliseconds.
+	var sameWordsDelay = 500
+	var closingBrackets = true
+	/// What folds when it is switched on again.
+	var usedFolding = FoldingStyle.ribbon
+
+	init() {}
+	init(_ settings: Settings) {
+		if let value = settings.folding { folding = value }
+		if folding != .off { usedFolding = folding }
+		if let value = settings.enclosingLines { pinnedLines = value }
+		if let value = settings.cursorLine { cursorLine = value }
+		if let value = settings.sameWords { sameWords = value }
+		if let value = settings.sameWordsDelay { sameWordsDelay = value }
+		if let value = settings.closingBrackets { closingBrackets = value }
+	}
+
+	/// Switches what the command does. False if it is none of these.
+	mutating func toggle(_ command: Command) -> Bool {
+		switch command {
+		case .toggleFolding: folding = folding == .off ? usedFolding : .off
+		case .togglePinnedLines: pinnedLines = pinnedLines > 0 ? 0 : Editor.usualPinnedLines
+		case .toggleCursorLine: cursorLine.toggle()
+		case .toggleSameWords: sameWords.toggle()
+		case .toggleClosingBrackets: closingBrackets.toggle()
+		default: return false
+		}
+		return true
+	}
+}
+
 /// The choices that count for every window. They are remembered in the file that the terminal version reads too (see
 /// `Settings`); an option of the command line counts for its run only and is not written down.
 extension AppDelegate {
@@ -22,8 +60,7 @@ extension AppDelegate {
 		}
 		lineNumbers = options.lineNumbers
 		endMarks = options.tildes
-		folding = settings.folding ?? true
-		pinnedLines = settings.enclosingLines ?? Editor.usualPinnedLines
+		aids = CodeAids(settings)
 	}
 
 	/// Earlier versions kept these in the system's own place.
@@ -61,16 +98,15 @@ extension AppDelegate {
 
 	/// Gives a new window everything that is not in its session already.
 	func apply(to controller: DocumentWindowController) {
-		controller.setFolding(folding)
-		controller.setPinnedLines(pinnedLines)
+		controller.setAids(aids)
 		controller.setPalette(palette)
-		controller.onToggleFolding = { [weak self] in
-			guard let self else { return }
-			self.setFolding(!self.folding)
-		}
-		controller.onTogglePinnedLines = { [weak self] in
-			guard let self else { return }
-			self.setPinnedLines(self.pinnedLines > 0 ? 0 : Editor.usualPinnedLines)
+		controller.panel.tokenFonts = tokenFonts
+		controller.onToggleAid = { [weak self] command in
+			guard let self else { return false }
+			var aids = self.aids
+			guard aids.toggle(command) else { return false }
+			self.setAids(aids)
+			return true
 		}
 		controller.panel.onKey = { [weak self, weak controller] chord in
 			guard let self, let controller else { return false }
@@ -137,16 +173,21 @@ extension AppDelegate {
 		remember { $0.tildes = endMarks }
 	}
 
-	func setFolding(_ isOn: Bool) {
-		folding = isOn
-		for controller in controllers { controller.setFolding(isOn) }
-		remember { $0.folding = isOn }
-	}
-
-	func setPinnedLines(_ count: Int) {
-		pinnedLines = count
-		for controller in controllers { controller.setPinnedLines(count) }
-		remember { $0.enclosingLines = count }
+	/// Writes down only what differs from before.
+	func setAids(_ new: CodeAids) {
+		let old = aids
+		guard new != old else { return }
+		aids = new
+		if new.folding != .off { aids.usedFolding = new.folding }
+		for controller in controllers { controller.setAids(aids) }
+		remember {
+			if new.folding != old.folding { $0.folding = new.folding }
+			if new.pinnedLines != old.pinnedLines { $0.enclosingLines = new.pinnedLines }
+			if new.cursorLine != old.cursorLine { $0.cursorLine = new.cursorLine }
+			if new.sameWords != old.sameWords { $0.sameWords = new.sameWords }
+			if new.sameWordsDelay != old.sameWordsDelay { $0.sameWordsDelay = new.sameWordsDelay }
+			if new.closingBrackets != old.closingBrackets { $0.closingBrackets = new.closingBrackets }
+		}
 	}
 
 	// MARK: Colours
@@ -162,6 +203,25 @@ extension AppDelegate {
 			$0.setColours(dark, isDark: true)
 		}
 		for controller in controllers { controller.setPalette(palette) }
+	}
+
+	/// Letters of their own for some kinds of text.
+	var tokenFonts: [TokenClass: LetterFont] {
+		var fonts: [TokenClass: LetterFont] = [:]
+		for (name, values) in settings.fonts {
+			if let token = EditorPalette.Part(rawValue: name)?.token { fonts[token] = LetterFont(family: values["font"], face: values["style"]) }
+		}
+		return fonts
+	}
+
+	func setFont(_ font: LetterFont, for part: EditorPalette.Part) {
+		remember {
+			var values: [String: String] = [:]
+			values["font"] = font.family
+			values["style"] = font.face
+			$0.fonts[part.rawValue] = values.isEmpty ? nil : values
+		}
+		for controller in controllers { controller.panel.tokenFonts = tokenFonts }
 	}
 
 	// MARK: Keys
@@ -194,7 +254,7 @@ extension AppDelegate {
 		"insertLineAbove": "shift+cmd+return", "insertLineBelow": "cmd+return", "joinLines": "cmd+j", "splitLines": "shift+cmd+j",
 		"comment": "cmd+/", "documentationComment": "alt+cmd+/", "upperCase": "ctrl+cmd+u", "lowerCase": "ctrl+shift+cmd+u",
 		"nextEmptyLine": "ctrl+cmd+]", "previousEmptyLine": "ctrl+cmd+[", "fold": "alt+cmd+left", "foldAll": "alt+shift+cmd+left",
-		"unfoldAll": "alt+shift+cmd+right",
+		"unfoldAll": "alt+shift+cmd+right", "autoIndent": "ctrl+i", "selectBlock": "shift+cmd+b", "selectUnit": "alt+cmd+b",
 	]
 
 	/// Adds these commands of `Command.list`, with a line in front of each of `after`.

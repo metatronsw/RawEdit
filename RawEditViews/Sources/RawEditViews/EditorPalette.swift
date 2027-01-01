@@ -22,6 +22,11 @@ public struct EditorPalette {
 	public var matchPaper: CGColor
 	public var matchInk: CGColor
 	public var cursor: CGColor
+	/// Behind the line of the cursor, and behind the words that are the same as the one at it.
+	public var cursorLine: CGColor
+	public var words: CGColor
+	/// The blocks beside the text; each that is inside of another adds to its colour.
+	public var ribbon: CGColor
 	/// Syntax colours by `TokenClass.rawValue - 1`; the ink is used where one is missing.
 	private(set) var tokens: [CGColor]
 
@@ -39,6 +44,9 @@ public struct EditorPalette {
 		matchPaper = CGColor(red: 1, green: 0.8, blue: 0, alpha: 1)
 		matchInk = CGColor(gray: 0, alpha: 1)
 		cursor = ink
+		cursorLine = thin(0.07)
+		words = thin(0.16)
+		ribbon = thin(0.6)
 		tokens = Array(repeating: ink, count: TokenClass.allCases.count - 1)
 	}
 
@@ -56,6 +64,18 @@ public struct EditorPalette {
 }
 
 extension EditorPalette {
+	/// What is made from paper and ink, without anything that can be seen through where the paper is not.
+	mutating func blend() {
+		cursorLine = mixed(0.07)
+		words = mixed(0.17)
+		ribbon = mixed(0.6)
+	}
+
+	/// The paper with so much of the ink in it.
+	private func mixed(_ part: CGFloat) -> CGColor {
+		paper.mixed(with: ink, part)
+	}
+
 	/// RawEdit's syntax colours, on black or white.
 	mutating func setTints(isDark: Bool) {
 		for (token, colour) in isDark ? EditorPalette.darkTints : EditorPalette.lightTints { self[token] = colour }
@@ -79,5 +99,18 @@ extension EditorPalette {
 			(.function, tint(0x79, 0x50, 0xF2)),  // violet
 			(.punctuation, CGColor(gray: isDark ? 1 : 0, alpha: 0.7)),
 		]
+	}
+}
+
+extension CGColor {
+	/// This colour with so much of the other one laid over it. One that can be seen through gives a thin layer of the other.
+	func mixed(with colour: CGColor, _ part: CGFloat) -> CGColor {
+		guard alpha >= 1, let space = CGColorSpace(name: CGColorSpace.sRGB),
+			let under = converted(to: space, intent: .defaultIntent, options: nil)?.components, under.count >= 3,
+			let over = colour.converted(to: space, intent: .defaultIntent, options: nil)?.components, over.count >= 3
+		else { return colour.copy(alpha: colour.alpha * part) ?? colour }
+		let share = part * colour.alpha
+		func mix(_ index: Int) -> CGFloat { under[index] * (1 - share) + over[index] * share }
+		return CGColor(srgbRed: mix(0), green: mix(1), blue: mix(2), alpha: 1)
 	}
 }
