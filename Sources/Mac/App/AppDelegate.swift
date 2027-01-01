@@ -20,34 +20,39 @@ extension WrapMode {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var controllers: [DocumentWindowController] = []
-    private var options = LaunchOptions()
-    private var launchProblem: String?
+    var options = LaunchOptions()
+    var launchProblem: String?
+	/// What is remembered, as it is in the file at `settingsPath`.
+	var settings = Settings()
+	let settingsPath: String
     private var hasLaunched = false
     private var isTerminating = false
     private var helpWindow: NSWindow?
 
+	init(settingsPath: String = Settings.path()) {
+		self.settingsPath = settingsPath
+		super.init()
+	}
+
     private static let fontSizeKey = "FontSize"
-    private static let lineNumbersKey = "LineNumbers"
     /// One choice for every window, remembered between runs. --no-line-numbers
     /// switches them off for this run without changing what is remembered.
-    private var lineNumbers = true {
+    var lineNumbers = true {
         didSet {
             for controller in controllers { controller.setLineNumbers(lineNumbers) }
         }
     }
 
-	private static let endMarksKey = "EndMarks"
 	/// The tildes past the end of a document: remembered in the same way.
-	private var endMarks = true {
+	var endMarks = true {
 		didSet {
 			for controller in controllers { controller.setEndMarks(endMarks) }
 		}
 	}
 
-	private func toggleEndMarks() {
-		endMarks.toggle()
-		UserDefaults.standard.set(endMarks, forKey: AppDelegate.endMarksKey)
-	}
+	/// Signs that fold code, and how many of the lines it is part of stay at the top.
+	var folding = true
+	var pinnedLines = Editor.usualPinnedLines
 
 	/// How the next file of this kind is shown: as the last one was.
 	private func pageMode(_ kind: DocumentWindowController.PageKind) -> MarkdownSplitPanel.Mode {
@@ -56,43 +61,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 	private static let pageLookKey = "HTMLLook"
 
-	private static let memoryKey = "Memory", memoryLimitKey = "MemoryLimit"
-	private static let memoryNames: [(name: String, kind: Document.Options.Memory)] = [
-		("automatic", .automatic), ("always", .always), ("never", .never),
-	]
-
-	/// The memory options are one choice for every window and for files opened later, remembered between runs.
-	func setMemory(_ memory: Document.Options.Memory, limit: Int) {
-		options.memory = memory
-		options.memoryLimit = limit
-		UserDefaults.standard.set(AppDelegate.memoryNames.first { $0.kind == memory }?.name, forKey: AppDelegate.memoryKey)
-		UserDefaults.standard.set(limit, forKey: AppDelegate.memoryLimitKey)
-		for controller in controllers { controller.setMemoryOptions(memory, limit: limit) }
-		if hasSettings { settingsWindow.update(memory: memory, limit: limit) }
-	}
-
-	/// As remembered, unless the command line says otherwise for this run.
-	func recallMemory(arguments: [String]) {
-		guard !arguments.contains(where: { ["--memory", "--no-memory", "--memory-limit"].contains($0) }) else { return }
-		let defaults = UserDefaults.standard
-		if let name = defaults.string(forKey: AppDelegate.memoryKey), let known = AppDelegate.memoryNames.first(where: { $0.name == name }) {
-			options.memory = known.kind
-		}
-		let limit = defaults.integer(forKey: AppDelegate.memoryLimitKey)
-		if limit > 0 { options.memoryLimit = limit }
-	}
-
-	var memoryOptions: (Document.Options.Memory, Int) { (options.memory, options.memoryLimit) }
-
-	private var hasSettings = false
+	private(set) var hasSettings = false
 	private(set) lazy var settingsWindow: SettingsWindow = {
 		hasSettings = true
-		let settings = SettingsWindow()
-		settings.onMemory = { [weak self] in self?.setMemory($0, limit: $1) }
-		return settings
+		return SettingsWindow(app: self)
 	}()
 
-	@objc func showSettings(_ sender: Any?) { settingsWindow.show(memory: options.memory, limit: options.memoryLimit) }
+	@objc func showSettings(_ sender: Any?) { settingsWindow.show() }
+
+	/// What has which key. Made with the menus.
+	private(set) lazy var shortcutTable: ShortcutTable = {
+		if let made = madeTable { return made }
+		_ = makeMenus()
+		return madeTable!
+	}()
+	private var madeTable: ShortcutTable?
 
 	/// Markdown pages are shown in WebKit instead of by RawEdit itself.
 	private static let webKitKey = "MarkdownWebKit"
@@ -103,12 +86,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		for controller in controllers { controller.setWebKit(usesWebKit) }
 	}
 
-    private func toggleLineNumbers() {
-        lineNumbers.toggle()
-        UserDefaults.standard.set(lineNumbers, forKey: AppDelegate.lineNumbersKey)
-    }
     static let defaultFontSize: CGFloat = 13
-    private var fontSize: CGFloat {
+    private(set) var fontSize: CGFloat {
         get {
             let stored = UserDefaults.standard.double(forKey: AppDelegate.fontSizeKey)
             return stored >= 8 && stored <= 40 ? CGFloat(stored) : AppDelegate.defaultFontSize
@@ -117,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let size = min(max(newValue, 8), 40)
             UserDefaults.standard.set(Double(size), forKey: AppDelegate.fontSizeKey)
             for controller in controllers { controller.setFontSize(size) }
+			settingsChanged()
         }
     }
 
@@ -127,8 +107,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		didSet {
 			UserDefaults.standard.set(fontName, forKey: AppDelegate.fontNameKey)
 			for controller in controllers { controller.setFont(fontName) }
+			settingsChanged()
 		}
 	}
+	var fontTitle: String { font.map { $0.displayName ?? $0.fontName } ?? "System" }
 
 	private var font: NSFont? {
 		guard let fontName else { return nil }
@@ -192,15 +174,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Read before the system hands over any file, so that the options apply to it.
-        switch LaunchOptions.parse(Array(CommandLine.arguments.dropFirst()), lenient: true) {
-        case .run(let parsed): options = parsed
-        case .help: print(LaunchOptions.usage)
-        case .failure(let text): launchProblem = text
-        }
-		recallMemory(arguments: CommandLine.arguments)
-        let remembered = UserDefaults.standard.object(forKey: AppDelegate.lineNumbersKey) as? Bool ?? true
-        lineNumbers = remembered && options.lineNumbers
-		endMarks = options.tildes && UserDefaults.standard.object(forKey: AppDelegate.endMarksKey) as? Bool ?? true
+		takeOverOldChoices()
+		readSettings(arguments: CommandLine.arguments)
         NSApp.mainMenu = makeMenus()
     }
 
@@ -359,6 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 			let chosen = changed.session.document.options
 			self?.setMemory(chosen.memory, limit: chosen.memoryLimit)
 		}
+		apply(to: controller)
 		controller.onPageMode = { UserDefaults.standard.set($1.rawValue, forKey: $0.rawValue) }
 		controller.onToggleWebKit = { [weak self] in self?.toggleWebKit() }
 		controller.setWebKit(usesWebKit)
@@ -426,6 +402,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Help
 
     static let keys = """
+        These are the keys at first. RawEdit > Settings (⌘,) > Shortcuts has all of them, and changes them.
+
         Files
           ⌘N  new          ⌘O  open          ⌘S  save          ⇧⌘S  save as          ⌘W  close
           Files can also be dropped on a window; File > Open Recent has the last ones.
@@ -436,6 +414,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
           ⌘Z  undo         ⇧⌘Z  redo         ⌘X ⌘C ⌘V  cut, copy, paste      ⌘A  select all
           ⌥⌘O  insert <-> overwrite          Shift with any movement selects; so does dragging
           ⌘]  indent lines     ⌘[ / ⇧Tab  outdent lines     Double click  a word     Triple click  a line
+
+        Lines (the one of the cursor, or those of the selection)
+          ⌘D  duplicate        ⇧⌘⌫  delete       ⌥⌘[  ⌥⌘]  move up, down       ⌘↩  ⇧⌘↩  insert below, above
+          ⌃⌘C  ⌃⌘X  copy, cut   ⌃⌘V  paste below                ⌃⇧⌘V  overwrite with the clipboard
+          ⌘J  join             ⇧⌘J  split at a text (nothing typed: at spaces)
+          ⌘/  comment or uncomment, with the sign of the language                  ⌥⌘/  the same with ///
+          ⌃⌘U  ⌃⇧⌘U  UPPERCASE, lowercase    Edit > Text has more, and sorting; Edit > Lines removes empty lines.
+          ⌃⌘]  ⌃⌘[  next, previous empty line
+
+        Folding
+          ⌥⌘←  fold or unfold   ⌥⇧⌘←  fold all    ⌥⇧⌘→  unfold all     The signs beside the text do it too.
+          At the top of the window are the lines that the code is part of; a click goes there.
 
         Finding
           ⌘F  find         ⌘R  replace         ⌘G / F3  next        ⇧⌘G / ⇧F3  previous
@@ -478,7 +468,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
           In Options: encoding, locking the file, safe save (saves that have to move data write a new copy
           instead of shifting it inside the file), the screens of text kept ready, which files are read
           into memory, finding in any case and by regular expressions, and the edit journal.
-          The memory choices are for every window and remembered; they are in RawEdit > Settings (⌘,) too.
+          The memory choices are for every window and remembered; they are in RawEdit > Settings (⌘,) too, with
+          saving by itself, the tab width, the colours and the shortcuts.
           They count from the next file that is opened or reloaded: a file that is open stays as it is.
 
         The terminal version's keys work here too
@@ -628,6 +619,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		add(edit, "Indent Lines", #selector(Window.indentLines(_:)), "]")
 		add(edit, "Outdent Lines", #selector(Window.outdentLines(_:)), "[")
         add(edit, "Overwrite Mode", #selector(Window.toggleOverwrite(_:)), "o", [.command, .option])
+		edit.addItem(.separator())
+		let listed = Dictionary(grouping: Command.list) { $0.group }
+		let lines = NSMenu(title: "Lines"), text = NSMenu(title: "Text")
+		add(edit, "Lines", nil).submenu = lines
+		addListed(lines, listed[.lines] ?? [], lineBefore: ["duplicateLine", "insertLineAbove", "joinLines", "removeEmptyLines", "comment"])
+		add(edit, "Text", nil).submenu = text
+		addListed(text, listed[.text] ?? [], lineBefore: ["camelCase", "sortLines"])
 
         // Everything a command-line option sets is here or, if it is about how the
         // document looks, in the View menu, so that nothing needs a terminal. Each
@@ -674,6 +672,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add(wrap, mode.menuTitle, #selector(Window.chooseWrap(_:)), tag: index)
         }
         option(add(view, "Wrap at Column…", #selector(Window.chooseWrapColumn(_:))), "--wrap-column")
+		let folding = NSMenu(title: "Folding")
+		add(view, "Folding", nil).submenu = folding
+		addListed(folding, listed[.folding] ?? [], lineBefore: ["foldingSigns"])
         view.addItem(.separator())
 		// Of Markdown and HTML files; which one it was is remembered for each by itself.
 		let preview = NSMenu(title: "Preview")
@@ -710,6 +711,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		headingMenu.delegate = self
 		add(go, "Go to Heading", nil).submenu = headingMenu
         go.addItem(.separator())
+		addListed(go, (listed[.go] ?? []).filter { ["nextEmptyLine", "previousEmptyLine"].contains($0.id) })
+        go.addItem(.separator())
         let up = arrow(NSUpArrowFunctionKey)
         let down = arrow(NSDownArrowFunctionKey)
         add(go, "Back 1%", #selector(Window.jumpByPercent(_:)), up, [.command, .option], tag: -1)
@@ -725,6 +728,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let help = menu("Help")
         add(help, "RawEdit Keys", #selector(showKeys(_:)), "?")
         NSApp.helpMenu = help
+		let table = ShortcutTable(bar)
+		table.apply(settings.shortcuts)
+		madeTable = table
+		shortcutTable = table
         return bar
     }
 }

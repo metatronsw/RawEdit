@@ -468,7 +468,7 @@ Lekérdezés: `Document.isInMemory`; az állapotsorban `MEM` (mindkét felülete
   (`Session.memoryNotice`). A fájlból memóriába olvasott dokumentum mentéskor is
   ott marad, ha közben `.never` lett a beállítás. A Macen ez egy közös választás
   minden ablakra és a később megnyitott fájlokra (`AppDelegate.setMemory`);
-  2027-01-01 óta megjegyzi („Memory”, „MemoryLimit”), a parancssori kapcsoló
+  2027-01-01 óta megjegyzi (a beállításfájlban), a parancssori kapcsoló
   csak az adott futásra szól. A RawEdit > Settings… (⌘,, `SettingsWindow.swift`) ugyanezt állítja, MB-ban.
 - **Zárolás futás közben** (`Document.setLocked`): memóriában lévő dokumentumnál a
   fájl csak a zár kedvéért nyílik meg újra (`DiskCopy.lockFile`).
@@ -531,6 +531,30 @@ ami a kódból nem látszik azonnal.
   óriási beillesztés naplójára (1 GB beillesztés = 1 GB napló); `fsync` vagy
   `F_FULLFSYNC` macOS-en; a megtalált napló végigolvasása megnyitáskor a napló
   méretével arányos; Windows.
+
+## Sorműveletek, összecsukás, beállítások (2027-01-01)
+
+A felhasználó kérése; a részletek az én döntéseim, finomításuk még hátravan. Ami a kódból nem látszik azonnal:
+
+- **A közös magban van minden, amit lehet** (a felhasználó kérése); a terminál csak **olvassa** a közös beállításfájlt,
+  új menüje vagy saját új billentyűje nincs (a `shortcuts`-ban kaphat).
+- **Beállításfájl**: `Settings` (RawEditSession), `~/.config/rawedit/config.json`, minden rendszeren ugyanott; írni csak
+  `Settings.update`-tel szabad (újraolvassa, az ismeretlen kulcsokat megtartja). A Macen `AppSettings.swift`:
+  `remember { }`; a parancssori kapcsoló csak az adott futásra szól. A betű, a lapok módja, az ablakok helye maradt a
+  `UserDefaults`-ban. **A tesztek `AppDelegate(settingsPath: settingsPath())`-tal dolgoznak**, hogy a felhasználó fájljához ne nyúljanak.
+- **Gyorsbillentyűk** (`ShortcutTable`): a táblázat a kész menüből és a `Command.list` `keys` csoportjából készül, ezért
+  új menüpont magától bekerül. Azonosító: a `Command.list`-é, másnál `app.` + a cím. A menüpont az első ⌘-s billentyűt
+  mutatja, a többit a `panel.onKey` adja. Mentés csak ütközés nélkül. Új parancs alapbillentyűje: `AppDelegate.listedKeys`.
+- **Összecsukás és felső sorok** (`Structure.swift`): behúzás szerint, nem elemzővel, ezért nyelvtől és mérettől
+  független; Markdownban a címsorok szerint. Ahol nincs felismert fájltípus, nincs (`TextStructure.none`). A terminálban ki van kapcsolva.
+- **Automatikus mentés** (`Session.saveIfDue`): soha nem kérdez; ami kérdést kívánna, elvenné a visszavonást vagy 32
+  MB-nál többet írna, azt a felhasználóra hagyja. Alapból ki.
+- **Megjegyzésjel** (`CommentStyle`): kiterjesztés, fájlnév, nyelv, végül a szöveg alapján; különben `//`.
+- Korlátok: sorművelet 64 MB (`scanLimit`), „Fold All” 16 MB (`foldLimit`).
+- **Rendezés**: `Editor.lineSorter`; a `Session`-é a rendszer sorrendje több szálon (`LineSorting`), nélküle a karakterek számai szerint.
+- A Settings IDE lapja szándékosan üres, a helye van meg.
+- Mérve (release, 4 MB kód, 160 × 50): görgetés +0,1 ms, betű +0,03 ms az összecsukás jeleivel és a felső sorokkal; 175
+  ezer sor rendezése 0,9 s (`measureFoldingAndLines`, `measureSorting`).
 
 ## Kódszínezés
 
@@ -652,8 +676,8 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 343 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 218, motor 30, nézet 24, HTML 13, Markdown
-  24, programok 34). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
+- `make test`: 378 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 243, motor 30, nézet 27, HTML 13, Markdown
+  24, programok 41). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az

@@ -1,3 +1,5 @@
+import RawEditSession
+
 enum Key: Equatable {
     case text(String)
     case enter, tab, backspace, delete, insert, escape
@@ -12,6 +14,35 @@ struct KeyEvent: Equatable {
     var shift = false
     var alt = false
     var control = false
+}
+
+extension KeyEvent {
+	/// As it is written in the settings.
+	var chord: KeyChord? {
+		var modifiers: KeyChord.Modifiers = []
+		if shift { modifiers.insert(.shift) }
+		if alt { modifiers.insert(.option) }
+		if control { modifiers.insert(.control) }
+		switch key {
+		case .text(let text): return KeyChord(key: text, modifiers)
+		case .control(let letter): return KeyChord(key: String(letter), modifiers.union(.control))
+		case .function(let number): return KeyChord(key: "f\(number)", modifiers)
+		case .enter: return KeyChord(key: "return", modifiers)
+		case .tab: return KeyChord(key: "tab", modifiers)
+		case .backspace: return KeyChord(key: "backspace", modifiers)
+		case .delete: return KeyChord(key: "delete", modifiers)
+		case .insert: return KeyChord(key: "insert", modifiers)
+		case .escape: return KeyChord(key: "escape", modifiers)
+		case .up: return KeyChord(key: "up", modifiers)
+		case .down: return KeyChord(key: "down", modifiers)
+		case .left: return KeyChord(key: "left", modifiers)
+		case .right: return KeyChord(key: "right", modifiers)
+		case .home: return KeyChord(key: "home", modifiers)
+		case .end: return KeyChord(key: "end", modifiers)
+		case .pageUp: return KeyChord(key: "pageup", modifiers)
+		case .pageDown: return KeyChord(key: "pagedown", modifiers)
+		}
+	}
 }
 
 struct MouseEvent: Equatable {

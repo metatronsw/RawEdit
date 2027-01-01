@@ -181,6 +181,27 @@ miss a comment or a string that began very far back. In Markdown it does not:
 what is open where (a code block, a list) is found out in the background.
 JavaScript and Swift are coloured in files up to 256 KB.
 
+## Settings
+
+What is remembered is in one JSON file for every version, `~/.config/rawedit/config.json` (`$XDG_CONFIG_HOME` is
+honoured, and `$RAWEDIT_CONFIG` names another file). The macOS app writes it from its Settings window; the terminal
+version only reads it. It can be edited by hand, everything in it can be left out, and command-line options count more.
+
+```json
+{
+  "editor": { "tabWidth": 4, "indentWithSpaces": false, "lineNumbers": true, "tildes": true,
+              "syntaxColours": true, "wrap": "word", "folding": true, "enclosingLines": 5 },
+  "files": { "memory": "automatic", "memoryLimit": "10M", "autosave": "pause", "autosaveSeconds": 30,
+             "safeSave": false, "journal": true },
+  "shortcuts": { "duplicateLine": ["cmd+d", "ctrl+d"], "deleteLine": ["ctrl+shift+k"] }
+}
+```
+
+`memory` is `automatic`, `always` or `never`; `autosave` is `off`, `pause` (after so many seconds without an edit) or
+`interval`. A shortcut has the keys of one function, any number of them; `ctrl`, `alt`, `shift` and `cmd` (which a
+terminal never gets) go in front. The terminal version has no folding and no keys of its own for working on lines:
+they can be given here (`deleteLine`, `duplicateLine`, `moveLineUp`, `comment`, `sortLines`, …).
+
 ## The macOS app
 
 `RawEdit.app` shows the same document, text and hex views as the terminal
@@ -205,6 +226,20 @@ RawEdit.app/Contents/MacOS/RawEdit --hex FILE +120
 
 **Save As** has the encoding beside the name and the folder: with another one than the file has, the text is converted
 (in the background, whatever its size), and what that encoding does not have is asked about first.
+
+**Edit > Lines** works on the line of the cursor or the lines of the selection: delete, copy, cut, paste as a line,
+overwrite with the clipboard, duplicate, move up and down, insert one above or below, join, split at a given text (or at
+spaces), remove empty lines (in the selection or the whole document), comment and uncomment with the sign of the language.
+**Edit > Text** changes the selection to UPPERCASE, lowercase, Capitalized, camelCase, PascalCase or snake_case, and
+sorts lines. **Go** has the next and the previous empty line. Each is a single undo step.
+
+Code can be **folded** with the signs beside the text (**View > Folding**), by its indentation; Markdown by its
+headings. While scrolling, the lines that the code is part of stay at the top of the window, and a click goes to them.
+
+**RawEdit > Settings** (⌘,) has pages for files (memory, saving by itself, safe save, the journal), the editor (tab
+width, tabs or spaces, font, what is shown), the colours for light and dark windows, and the shortcuts: a table of
+every function, where keys can be changed, exported and imported as JSON. A table in which one key has two functions
+cannot be saved.
 
 **View > Font** sets the font of the text, for every window and remembered: any installed one of fixed width, since the
 text is drawn in a grid. A new window has the place and size of the one used last, also in the next run.

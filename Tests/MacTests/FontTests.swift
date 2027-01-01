@@ -8,7 +8,7 @@ import Testing
 	let defaults = UserDefaults.standard, before = defaults.string(forKey: "FontName")
 	defer { defaults.set(before, forKey: "FontName") }
 	defaults.removeObject(forKey: "FontName")
-	let app = AppDelegate()
+	let app = AppDelegate(settingsPath: settingsPath())
 	app.frameName = "RawEditFontTests"
 	defer { NSWindow.removeFrame(usingName: app.frameName) }
 	_ = app.makeMenus()
@@ -26,11 +26,11 @@ import Testing
 	app.newDocument(nil)
 	#expect(app.controllers.map(\.panel.fontName) == ["Menlo", "Menlo"])
 	// In the next run too.
-	#expect(AppDelegate().fontName == "Menlo")
+	#expect(AppDelegate(settingsPath: settingsPath()).fontName == "Menlo")
 	_ = snapshot(app.controllers[0].window.contentView!, "font-menlo")
 
 	app.chooseFont(try #require(item("System")))
-	#expect(app.controllers.allSatisfy { $0.panel.fontName == nil } && AppDelegate().fontName == nil)
+	#expect(app.controllers.allSatisfy { $0.panel.fontName == nil } && AppDelegate(settingsPath: settingsPath()).fontName == nil)
 	for controller in app.controllers { controller.window.orderOut(nil) }
 }
 

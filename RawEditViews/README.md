@@ -44,6 +44,10 @@ panel.palette = { isDark in EditorPalette(paper: …, ink: …) }
   `panel.perform(.indent)` when the selection holds a line end
   (`session.document.snapshot().firstRange(of: [0x0A], in: selection)` is not nil);
   otherwise a selected word would be indented instead of replaced.
+- **Keys**: `panel.onKey` is asked first, with a `KeyChord`; true keeps the key from the panel. `KeyChord(event)` and
+  `chord.menuKey` turn them from events and into menu items.
+- **Colours**: `panel.palette`; `EditorPalette.themed(_:)` changes some by name (`EditorPalette.Part`), and
+  `EditorTheme.all` has a few sets.
 - **Mouse**: double click selects a word, triple click a line; dragging on extends by these.
 - **Read-only**: `session.isReadOnly`.
 - **Crashes**: `Document(bytes:journalPath:name:)` writes every edit to a journal; see

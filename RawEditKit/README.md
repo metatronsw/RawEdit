@@ -99,6 +99,17 @@ make, set `editor.gridRules = .browser`; `GridRules.rowStarts` gives them withou
 and, for a switch, whether it is on. An `Editor` without a session has `state(of:)` and
 `perform(_:)` too, for all that needs no file, question or search.
 
+The groups `lines`, `text` and `folding` have what works on whole lines, on the selection and on folded code. Folding
+(`editor.showsFolding`) and the enclosing lines at the top (`editor.pinnedLines`, drawn from `frame.pinned`) are off
+until they are turned on. The group `keys` is for lists of keys, not for menus.
+
+### Settings and keys
+
+`Settings` is the JSON file that the front ends of RawEdit share; nothing reads it but the program that asks
+(`Settings(contentsOf:)`, `Settings.update(_:_:)`, `LaunchOptions(settings)`), so yours can have its own or none.
+`KeyChord` and `Shortcuts` tell which key belongs to which command, find keys that belong to two (`conflicts`), and
+read and write such tables.
+
 ### Markdown of any size
 
 What is open (a code block, a list, a quote) is kept in an index, for a place about every 64 KB,

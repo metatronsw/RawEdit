@@ -259,7 +259,19 @@ public final class EditorController {
 			}
 		}
 		if delegate?.editorController(self, handles: command) == true { return }
-		if case .pasteClipboard = command { return pasteFromPasteboard() }
+		switch command {
+		case .pasteClipboard: return pasteFromPasteboard()
+		// What another program copied is for these too.
+		case .pasteLines, .overwriteLines:
+			if let (text, raw) = surface?.pasteboard() {
+				if exchangesRawBytes, let raw {
+					editor.clipboard = raw
+				} else if let text {
+					editor.clipboard = editor.encoding.encode(pastedLineEnds.applied(to: text))
+				}
+			}
+		default: break
+		}
 		if case .busy = session.interaction {
 			// Only Esc gets through while something slow is running.
 			if case .escape = command { session.cancelBusy() }

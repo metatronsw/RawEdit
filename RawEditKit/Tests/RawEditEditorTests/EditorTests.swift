@@ -63,7 +63,9 @@ func checkRender(_ editor: Editor, _ note: String) throws {
         if top + r < all.count {
             let cells = all[top + r].cells
             for c in 0..<editor.textWidth where c + scroll < cells.count { expected[c] = cells[c + scroll].scalar }
-        } else if gutter == 0 {
+			let mark = cells.count + 1 - scroll
+			if all[top + r].isFolded, expected.indices.contains(mark) { expected[mark] = Editor.foldMark[0] }
+        } else if gutter == 0, editor.showEndMarks {
             // Past the end of the document; without line numbers the mark is in the text's first column.
             expected[0] = "~"
         }

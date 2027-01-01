@@ -3,6 +3,42 @@ import RawEditText
 #endif
 
 extension Editor {
+	/// How many lines `togglePinnedLines` keeps at the top.
+	public static let usualPinnedLines = 5
+
+	/// Lines are indented by spaces (see `indentText`); then the Tab key makes spaces too, up to the next stop.
+	public var indentsWithSpaces: Bool {
+		let units = indentText.utf8
+		return !units.isEmpty && units.allSatisfy { $0 == 0x20 }
+	}
+
+	/// Sets how wide a tab is, and whether lines are indented by one or by so many spaces.
+	public func setIndentation(width: Int, spaces: Bool) {
+		let width = min(max(width, 1), 16)
+		tabWidth = width
+		indentText = spaces ? String(repeating: " ", count: width) : "\t"
+	}
+
+	func insertTab() throws {
+		guard indentsWithSpaces else { return try insert(text: "\t") }
+		sync()
+		let width = max(indentText.utf8.count, 1)
+		let from = selection?.lowerBound ?? cursor
+		var column = 0
+		if case .found(let feed) = try document.snapshot().lineFeed(before: from, directScan: 64 << 10), from - feed <= 64 << 10 {
+			column = try displayColumn(of: from, lineStart: feed + 1)
+		} else if from <= 64 << 10 {
+			column = try displayColumn(of: from, lineStart: 0)
+		}
+		try insert(text: String(repeating: " ", count: width - column % width))
+	}
+
+	private func displayColumn(of offset: Int, lineStart: Int) throws -> Int {
+		try TextLayout.advance(
+			document.snapshot(), params, from: TextLayout.Position(byte: lineStart, column: 0), toByte: offset, contentEnd: offset
+		).column
+	}
+
 	/// Puts `indentText` in front of the lines that the selection (or the cursor)
 	/// touches, or takes one level away; one undo step, and the selection stays on its
 	/// text. Text view only. False if nothing changed.

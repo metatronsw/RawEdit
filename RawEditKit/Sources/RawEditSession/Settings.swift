@@ -1,0 +1,191 @@
+import Foundation
+import RawEditCore
+import RawEditEditor
+
+/// What is remembered between runs: one JSON file for every front end, which people may edit too.
+///
+///     {
+///       "editor":    { "tabWidth": 4, "indentWithSpaces": false, "lineNumbers": true, … },
+///       "files":     { "memory": "automatic", "memoryLimit": "10M", "autosave": "off", … },
+///       "theme":     { "light": { "paper": "#FFFFFF", … }, "dark": { … } },
+///       "shortcuts": { "deleteLine": ["cmd+shift+backspace"], … }
+///     }
+///
+/// Everything may be missing, and what is not known is kept when the file is written.
+public struct Settings {
+	private var sections: [String: Any]
+	public init() { sections = [:] }
+
+	// MARK: The file
+
+	/// `$RAWEDIT_CONFIG`, or `rawedit/config.json` in `$XDG_CONFIG_HOME` or `~/.config`; the same on every system.
+	public static func path(environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
+		if let path = environment["RAWEDIT_CONFIG"], !path.isEmpty { return (path as NSString).expandingTildeInPath }
+		let folder = environment["XDG_CONFIG_HOME"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? NSHomeDirectory() + "/.config"
+		return folder + "/rawedit/config.json"
+	}
+
+	public struct NotSettings: LocalizedError {
+		public var errorDescription: String? { "It is not a JSON object." }
+	}
+
+	/// Empty if there is no such file.
+	public init(contentsOf path: String) throws {
+		self.init()
+		guard FileManager.default.fileExists(atPath: path) else { return }
+		let data = try Data(contentsOf: URL(fileURLWithPath: path))
+		guard let found = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw NotSettings() }
+		sections = found
+	}
+
+	/// Changes the file as it is now, so that what was written there by someone else in the meantime stays. One that
+	/// cannot be read is kept beside it as `….unreadable`. Returns what is in it then.
+	@discardableResult
+	public static func update(_ path: String, _ change: (inout Settings) -> Void) throws -> Settings {
+		let files = FileManager.default
+		var settings: Settings
+		do {
+			settings = try Settings(contentsOf: path)
+		} catch {
+			settings = Settings()
+			try? files.removeItem(atPath: path + ".unreadable")
+			try files.copyItem(atPath: path, toPath: path + ".unreadable")
+		}
+		change(&settings)
+		// A link (to where someone keeps such files) stays one.
+		let target = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+		try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+		try data(settings.sections).write(to: target, options: .atomic)
+		return settings
+	}
+
+	static func data(_ object: [String: Any]) throws -> Data {
+		var data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+		data.append(0x0A)
+		return data
+	}
+
+	// MARK: Values
+
+	private subscript(section: String, key: String) -> Any? {
+		get { (sections[section] as? [String: Any])?[key] }
+		set {
+			var values = sections[section] as? [String: Any] ?? [:]
+			values[key] = newValue
+			sections[section] = values.isEmpty ? nil : values
+		}
+	}
+	/// (`true` is no number, and 1 is not `true`.)
+	private func bool(_ section: String, _ key: String) -> Bool? {
+		guard let number = self[section, key] as? NSNumber, number === kTrue || number === kFalse else { return nil }
+		return number.boolValue
+	}
+	private func int(_ section: String, _ key: String, _ range: ClosedRange<Int>) -> Int? {
+		guard bool(section, key) == nil, let value = self[section, key] as? Int, range.contains(value) else { return nil }
+		return value
+	}
+
+	/// How wide a tab is, and how far a line is indented.
+	public var tabWidth: Int? {
+		get { int("editor", "tabWidth", 1...16) }
+		set { self["editor", "tabWidth"] = newValue }
+	}
+	public var indentWithSpaces: Bool? {
+		get { bool("editor", "indentWithSpaces") }
+		set { self["editor", "indentWithSpaces"] = newValue }
+	}
+	public var lineNumbers: Bool? {
+		get { bool("editor", "lineNumbers") }
+		set { self["editor", "lineNumbers"] = newValue }
+	}
+	public var tildes: Bool? {
+		get { bool("editor", "tildes") }
+		set { self["editor", "tildes"] = newValue }
+	}
+	public var syntaxColours: Bool? {
+		get { bool("editor", "syntaxColours") }
+		set { self["editor", "syntaxColours"] = newValue }
+	}
+	public var wrap: WrapMode? {
+		get { (self["editor", "wrap"] as? String).flatMap(WrapMode.init) }
+		set { self["editor", "wrap"] = newValue?.rawValue }
+	}
+	/// Signs beside the text that fold lines. (Not in the terminal.)
+	public var folding: Bool? {
+		get { bool("editor", "folding") }
+		set { self["editor", "folding"] = newValue }
+	}
+	/// How many of the lines that the top of the view is part of stay there. (Not in the terminal.)
+	public var enclosingLines: Int? {
+		get { int("editor", "enclosingLines", 0...20) }
+		set { self["editor", "enclosingLines"] = newValue }
+	}
+
+	public var memory: Document.Options.Memory? {
+		get { (self["files", "memory"] as? String).flatMap { name in Settings.memoryNames.first { $0.0 == name }?.1 } }
+		set { self["files", "memory"] = newValue.flatMap { kind in Settings.memoryNames.first { $0.1 == kind }?.0 } }
+	}
+	private static let memoryNames: [(String, Document.Options.Memory)] = [("automatic", .automatic), ("always", .always), ("never", .never)]
+	/// In bytes; written as `64M` where it is even.
+	public var memoryLimit: Int? {
+		get {
+			let value = self["files", "memoryLimit"]
+			guard let size = (value as? String).flatMap(LaunchOptions.byteSize) ?? value as? Int, size > 0 else { return nil }
+			return size
+		}
+		set { self["files", "memoryLimit"] = newValue.map(LaunchOptions.sizeText) }
+	}
+	public var autosave: Session.Autosave? {
+		get {
+			guard let when = (self["files", "autosave"] as? String).flatMap(Session.Autosave.When.init) else { return nil }
+			return Session.Autosave(when, seconds: int("files", "autosaveSeconds", 1...86400) ?? Session.Autosave.usualSeconds)
+		}
+		set {
+			self["files", "autosave"] = newValue?.when.rawValue
+			self["files", "autosaveSeconds"] = newValue?.seconds
+		}
+	}
+	public var safeSave: Bool? {
+		get { bool("files", "safeSave") }
+		set { self["files", "safeSave"] = newValue }
+	}
+	public var journal: Bool? {
+		get { bool("files", "journal") }
+		set { self["files", "journal"] = newValue }
+	}
+
+	/// Only what differs from what the keys are at first.
+	public var shortcuts: Shortcuts {
+		get { (try? Shortcuts(json: sections["shortcuts"] as? [String: Any] ?? [:])) ?? Shortcuts() }
+		set { sections["shortcuts"] = newValue.keys.isEmpty ? nil : newValue.json }
+	}
+
+	/// Colours by name, as `#RRGGBB`; only what differs from the usual ones.
+	public func colours(isDark: Bool) -> [String: String] {
+		let theme = (sections["theme"] as? [String: Any])?[isDark ? "dark" : "light"] as? [String: Any] ?? [:]
+		return theme.compactMapValues { $0 as? String }
+	}
+	public mutating func setColours(_ colours: [String: String], isDark: Bool) {
+		self["theme", isDark ? "dark" : "light"] = colours.isEmpty ? nil : colours
+	}
+}
+
+private let kTrue = NSNumber(value: true), kFalse = NSNumber(value: false)
+
+extension LaunchOptions {
+	/// As remembered; what the command line says comes on top of it.
+	public init(_ settings: Settings) {
+		self.init()
+		if let value = settings.tabWidth { tabWidth = value }
+		if let value = settings.indentWithSpaces { indentsWithSpaces = value }
+		if let value = settings.lineNumbers { lineNumbers = value }
+		if let value = settings.tildes { tildes = value }
+		if let value = settings.syntaxColours { syntaxColors = value }
+		if let value = settings.wrap { wrap = value }
+		if let value = settings.memory { memory = value }
+		if let value = settings.memoryLimit { memoryLimit = value }
+		if let value = settings.autosave { autosave = value }
+		if let value = settings.safeSave { saveMode = value ? .safeRewrite : .inPlace }
+		if let value = settings.journal { journal = value }
+	}
+}

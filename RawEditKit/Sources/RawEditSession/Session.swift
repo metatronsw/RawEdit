@@ -145,6 +145,31 @@ public final class Session {
 	/// and the program's alike.
 	public var ignoresCase = false
 
+	/// When the document is saved without being asked to.
+	public struct Autosave: Equatable, Sendable {
+		public enum When: String, CaseIterable, Sendable {
+			case off
+			/// So long after the last change.
+			case pause
+			/// So long after the last save, or the first change after it.
+			case interval
+		}
+		public var when: When
+		public var seconds: Int
+		public static let usualSeconds = 30
+		public init(_ when: When = .off, seconds: Int = Autosave.usualSeconds) {
+			self.when = when
+			self.seconds = max(seconds, 1)
+		}
+	}
+	public var autosave = Autosave()
+	/// Since when there is something to save; nil while there is not.
+	private var unsavedSince: Date?
+	/// The `contentVersion` that could not be saved: it is not tried again and again.
+	private var autosaveFailed: Int?
+	/// More than this is not written without a question, as it takes time.
+	static let bigAutosave = 32 << 20
+
 	/// How the text of a search is read, for the user's searches and the program's alike.
 	public var searchSyntax = Editor.SearchSyntax.plain
 
@@ -200,6 +225,7 @@ public final class Session {
         self.editor = editor
         self.saveMode = saveMode
 		reportedContent = document.contentVersion
+		editor.lineSorter = LineSorting.order
         pendingLine = startLine.flatMap { $0 > 0 ? $0 : nil }
     }
 
@@ -617,7 +643,8 @@ public final class Session {
 		defer { reportChange() }
         document.syncJournal()
         if case .none = interaction, message.isEmpty, noteJournalProblem() { return true }
-        guard document.path != nil, document.hasChangedOnDisk() else { return false }
+		guard document.path != nil else { return false }
+		guard document.hasChangedOnDisk() else { return saveIfDue() }
         // Nothing to reload when the file is gone; what is open stays as it is.
         let removed = document.sizeOnDisk() == nil
         if document.isModified || removed {
@@ -662,6 +689,37 @@ public final class Session {
         }
         return true
     }
+
+	/// Saves by itself if it is time to. Never asks anything: what would need a question, or take long, waits for the user.
+	private func saveIfDue(now: Date = Date()) -> Bool {
+		guard document.isModified else {
+			unsavedSince = nil
+			return false
+		}
+		let since = unsavedSince ?? lastModified ?? now
+		unsavedSince = since
+		guard autosave.when != .off, !isReadOnly, case .none = interaction, editor.composed == nil,
+			autosaveFailed != document.contentVersion
+		else { return false }
+		let from = autosave.when == .pause ? lastModified ?? since : since
+		guard now.timeIntervalSince(from) >= Double(autosave.seconds) else { return false }
+		let plan = document.savePlan(mode: saveMode)
+		guard plan.keepsUndo, plan.bytesToWrite <= Session.bigAutosave, !document.isInMemory || document.count <= Session.bigSave else {
+			return false
+		}
+		do {
+			_ = try document.save(mode: saveMode)
+			unsavedSince = nil
+			editor.chooseLanguage(forPath: document.path)
+			warnedAboutExternalChange = false
+			rememberTail()
+			startIndexer()
+		} catch {
+			autosaveFailed = document.contentVersion
+			say(.autosaveFailed, ["error": .error(error)])
+		}
+		return true
+	}
 
 	/// Shows the file as it is on disk now. In memory only what differs is changed (`isInPlace`): the cursor and the view
 	/// stay with their text, and it can be undone. `isOther` is false if the content is the same as before.
@@ -744,12 +802,15 @@ public final class Session {
         } catch {
             say(.error, ["error": .error(error)])
         }
-        if let notice = editor.notice {
-			say(notice)
-            editor.notice = nil
-        }
+		sayNotice()
         if message.isEmpty { _ = noteJournalProblem() }
     }
+
+	private func sayNotice() {
+		guard let notice = editor.notice else { return }
+		say(notice)
+		editor.notice = nil
+	}
 
 	func reportChange() {
 		guard document.contentVersion != reportedContent else { return }
@@ -769,6 +830,17 @@ public final class Session {
 		case .cut:
 			if let bytes = try editor.copy() { copyToSystemClipboard(bytes) }
 			try editor.cut()
+		case .copyLines:
+			if let bytes = try editor.copyLines() {
+				copyToSystemClipboard(bytes)
+				say(.copied, ["bytes": .number(bytes.count)])
+			}
+		case .cutLines:
+			if let bytes = try editor.copyLines() {
+				copyToSystemClipboard(bytes)
+				try editor.deleteLines()
+			}
+		case .splitLines: promptSplit()
 
 		case .save: save()
 		case .saveAs(let path, let encoding): saveAs(path, encoding: encoding)
@@ -861,6 +933,16 @@ public final class Session {
 		case .never: return CodedText(.memoryNever)
 		case .automatic:
 			return CodedText(.memoryUpTo, ["size": .plain(LaunchOptions.sizeText(document.options.memoryLimit))])
+		}
+	}
+
+	private func promptSplit() {
+		guard editor.mode == .text else { return }
+		ask(.askSplit) { [self] answer in
+			guard let text = answer else { return }
+			// A tab cannot be typed there.
+			do { try editor.splitLines(at: text == "\\t" ? "\t" : text) } catch { say(.error, ["error": .error(error)]) }
+			sayNotice()
 		}
 	}
 

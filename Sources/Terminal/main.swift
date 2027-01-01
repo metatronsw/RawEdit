@@ -1,4 +1,6 @@
 import Foundation
+import RawEditCore
+import RawEditEditor
 import RawEditSession
 
 func fail(_ text: String) -> Never {
@@ -6,8 +8,18 @@ func fail(_ text: String) -> Never {
 	exit(1)
 }
 
+// What the macOS app keeps too; here it is only read.
+var settings = Settings()
+var problem: String?
+do {
+	settings = try Settings(contentsOf: Settings.path())
+} catch {
+	problem = TextTable.english.string(CodedText(
+		.settingsUnreadable, ["path": .plain(Settings.path()), "error": .plain(error.localizedDescription)]))
+}
+
 let options: LaunchOptions
-switch LaunchOptions.parse(Array(CommandLine.arguments.dropFirst())) {
+switch LaunchOptions.parse(Array(CommandLine.arguments.dropFirst()), settings: settings) {
 case .help:
 	print(LaunchOptions.usage)
 	exit(0)
@@ -35,6 +47,7 @@ do {
 	fail("rawedit: \(error)")
 }
 
-App(terminal: terminal, session: session).run()
+if let problem { session.message = problem }
+App(terminal: terminal, session: session, shortcuts: settings.shortcuts).run()
 terminal.restore()
 #endif

@@ -36,6 +36,9 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
     var onToggleLineNumbers: (() -> Void)?
 	/// So are the tildes past the end.
 	var onToggleEndMarks: (() -> Void)?
+	/// So are the signs for folding, and the lines at the top.
+	var onToggleFolding: (() -> Void)?
+	var onTogglePinnedLines: (() -> Void)?
 	/// The user chose what is shown of files of this kind.
 	var onPageMode: ((PageKind, MarkdownSplitPanel.Mode) -> Void)?
 	/// The user chose light or dark for a web page.
@@ -333,6 +336,12 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		case .toggleEndMarks:
 			guard let onToggleEndMarks else { return false }
 			onToggleEndMarks()
+		case .toggleFolding:
+			guard let onToggleFolding else { return false }
+			onToggleFolding()
+		case .togglePinnedLines:
+			guard let onTogglePinnedLines else { return false }
+			onTogglePinnedLines()
 		default: return false
 		}
 		return true
@@ -555,6 +564,27 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		session.message = "Tildes past the end: " + (shown ? "on" : "off")
 		refresh()
 	}
+	func setFolding(_ shown: Bool) {
+		guard editor.showsFolding != shown else { return }
+		editor.showsFolding = shown
+		if !shown { try? editor.foldAll(false) }
+		try? editor.reveal()
+		refresh()
+	}
+
+	func setPinnedLines(_ count: Int) {
+		guard editor.pinnedLines != count else { return }
+		editor.pinnedLines = count
+		refresh()
+	}
+
+	func setPalette(_ palette: @escaping (_ isDark: Bool) -> EditorPalette) { panel.palette = palette }
+
+	/// Any command of `Command.list`, from an item that `AppDelegate.addListed` made.
+	@objc func performListed(_ sender: NSMenuItem) {
+		if let listed = sender.representedObject as? ListedItem { perform(listed.command) }
+	}
+
     @objc func chooseWrap(_ sender: NSMenuItem) { perform(.setWrap(WrapMode.allCases[sender.tag])) }
     @objc func chooseEncoding(_ sender: NSMenuItem) { perform(.setEncoding(TextEncoding.allCases[sender.tag])) }
 
@@ -597,7 +627,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		case #selector(toggleMemoryNever(_:)): return .toggleMemoryNever
 		case #selector(chooseMemoryLimit(_:)): return .memoryLimit
 		case #selector(toggleJournal(_:)): return .toggleJournal
-		default: return nil
+		default: return (item.representedObject as? ListedItem)?.command
 		}
 	}
 

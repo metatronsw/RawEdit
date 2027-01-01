@@ -187,7 +187,7 @@ let sample = """
 @MainActor
 @Test func everyMenuCommandHasAReceiverAndItsOwnKey() throws {
     _ = NSApplication.shared
-    let delegate = AppDelegate()
+    let delegate = AppDelegate(settingsPath: settingsPath())
     let bar = delegate.makeMenus()
     #expect(bar.items.map { $0.title } == ["RawEdit", "File", "Edit", "Options", "View", "Go", "Window", "Help"])
 
@@ -225,7 +225,7 @@ let sample = """
     walk(bar)
     #expect(count > 40)
 	// Other programs build their menus from the list; here it has to say the same.
-	for listed in Command.list { #expect(titles.contains(listed.title.english), "\(listed.id) is not in the menus") }
+	for listed in Command.list where listed.group != .keys { #expect(titles.contains(listed.title.english), "\(listed.id) is not in the menus") }
 }
 
 /// Gives the main thread back for a while, so that sheets come up and the results

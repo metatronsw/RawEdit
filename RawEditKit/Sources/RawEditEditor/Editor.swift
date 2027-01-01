@@ -66,6 +66,41 @@ public final class Editor {
 	public var fixedLanguage: CodeLanguageKind? {
 		didSet { if usesSyntaxColours { language = fixedLanguage } }
 	}
+	/// What tells which lines belong together. `chooseLanguage` sets it by the file's name.
+	public var structure = TextStructure.none {
+		didSet {
+			guard structure != oldValue else { return }
+			folds.removeAll()
+			nesting.removeAll()
+		}
+	}
+	/// A column of signs beside the text that fold the lines below a line, or unfold them.
+	public var showsFolding = false
+	/// So many of the lines that the top of the view is part of stay in view above it; 0 for none.
+	public var pinnedLines = 0
+	var folds = Folds()
+	var nesting = Nesting()
+	/// The starts of the pinned lines that were drawn last.
+	private var drawnPins: [Int] = []
+	/// The headings of Markdown, kept until something changes.
+	private var keptHeadings: [MarkdownMark]?
+	/// The `contentVersion` that `folds` and `nesting` are for.
+	private var structureVersion = 0
+	/// The mouse went down on a sign for folding: until it does again, it selects nothing.
+	private var clickWasFold = false
+	/// The name of the file, as given to `chooseLanguage`.
+	private(set) var path: String?
+	/// How comments are marked, where neither the file's name nor its language tells.
+	public var comments: CommentStyle?
+	/// Lines that begin with a `#` are instructions to the compiler.
+	private(set) var hashIsForCompiler = false
+	/// Puts lines into the order of an alphabet, or the reverse of it: their numbers as they come then, equal ones as
+	/// they came. Without one it goes by the numbers of the characters.
+	public var lineSorter: ((_ lines: [String], _ descending: Bool) -> [Int])?
+	/// How much is read at once for an empty line, or to take them all out.
+	var scanLimit = 64 << 20
+	/// How much can be folded at once.
+	var foldLimit = 16 << 20
     /// Colours what is on screen; see `Colouring` for how and for its limits.
     var colours = Colouring()
 	/// What is open where in a Markdown document; filled by `blockJob`.
@@ -109,7 +144,7 @@ public final class Editor {
     /// The byte as the first hex digit left it, while the second one is awaited.
     private var hexPendingByte: UInt8 = 0
     private var preferredColumn: Int?
-    private var cache: [Row] = []
+    private(set) var cache: [Row] = []
     private var cacheVersion = -1
     private var cacheParams: LayoutParams?
     /// What is known about the columns of the long lines in view, by line start.
@@ -154,6 +189,12 @@ public final class Editor {
     /// document names, or else what the file's name tells (its extension, or the whole
     /// name). None if neither tells, or if syntax colours are switched off.
     public func chooseLanguage(forPath path: String?) {
+		self.path = path
+		defer {
+			let kind = fixedLanguage ?? language ?? path.flatMap { CodeHighlight.language(forPath: $0) }
+			structure = TextStructure.of(path: path, language: kind)
+			hashIsForCompiler = CommentStyle.of(path: path, language: kind) == .slashes
+		}
         guard usesSyntaxColours else {
             language = nil
             return
@@ -191,8 +232,9 @@ public final class Editor {
     /// Derived from the file size so it does not jump around while the line index is
     /// still being built.
     public var gutterWidth: Int {
-        guard showLineNumbers else { return 0 }
-        return max(Editor.digits(max(document.count / 20, 9999)), Editor.digits(knownLineCount)) + 1
+		let signs = showsFolding ? 1 : 0
+        guard showLineNumbers else { return signs * 2 }
+        return max(Editor.digits(max(document.count / 20, 9999)), Editor.digits(knownLineCount)) + 1 + signs
     }
 
     var textWidth: Int { max(width - gutterWidth, 4) }
@@ -200,7 +242,7 @@ public final class Editor {
     var params: LayoutParams {
         LayoutParams(
             encoding: encoding, width: max(wrapColumn ?? textWidth, 1), wrap: wrap, tabWidth: tabWidth,
-            longLineLimit: longLineLimit, rules: gridRules)
+            longLineLimit: longLineLimit, rules: gridRules, folds: folds.hidden)
     }
 
     private var hexOffsetDigits: Int { max(8, Editor.digits(document.count, radix: 16)) }
@@ -219,6 +261,12 @@ public final class Editor {
 
     /// Brings cached state in line with the document and the layout settings.
     func sync() {
+		if structureVersion != document.contentVersion {
+			structureVersion = document.contentVersion
+			folds.removeAll()
+			nesting.removeAll()
+			keptHeadings = nil
+		}
         let current = params
         let count = document.count
         // The document changed by something other than an edit made here (a reload, a
@@ -844,7 +892,7 @@ public final class Editor {
     }
 
     /// Index of the row holding `offset`, laying out whatever is needed to get there.
-    private func rowIndex(for offset: Int) throws -> Int {
+    func rowIndex(for offset: Int) throws -> Int {
         if !covers(offset) {
             let near = 64 << 10
             if let last = cache.last, offset >= last.end, offset - last.end < near {
@@ -954,14 +1002,27 @@ public final class Editor {
 		})
 	}
 
-    private func didEdit(at offset: Int, removed: Int? = nil, inserted: Int? = nil) {
-		let rows = mode == .text && removed != nil && cacheParams == params ? cache : []
+    func didEdit(at offset: Int, removed: Int? = nil, inserted: Int? = nil) {
+		var rows = mode == .text && removed != nil && cacheParams == params ? cache : []
+		if !folds.isEmpty {
+			// Lines that come into view have to be laid out, however many there are: later, as far as they are seen.
+			let isInLine = offset > 0 && (try? document.bytes(in: offset - 1..<offset)) != [0x0A]
+			if folds.edited(at: offset, removed: removed, inserted: inserted, isInLine: isInLine) { rows = [] }
+			if let feed = emptiedFold(after: offset + (inserted ?? 0)) {
+				folds.remove(from: feed)
+				rows = []
+			}
+		}
+		nesting.removeAll()
+		keptHeadings = nil
+		structureVersion = document.contentVersion
         invalidateCache(from: offset)
 		if let removed, let inserted, !rows.isEmpty { keepRowsBelow(rows, from: offset, removed: removed, inserted: inserted) }
         invalidateMaps(from: offset, removed: removed, inserted: inserted)
         colours.edited(at: offset, removed: removed, inserted: inserted)
 		if language == .markdown { blocks.edited(at: offset, removed: removed, inserted: inserted) }
 		blocksVersion = document.contentVersion
+		if !folds.isEmpty, !rows.isEmpty { cacheParams = params }
 		// The last rows stay what they are if the edit ended before them.
 		if let known = tail, !known.fits, let inserted, offset + inserted < document.count - known.full {} else { tail = nil }
         cacheVersion = document.version
@@ -969,6 +1030,27 @@ public final class Editor {
         preferredColumn = nil
         hexLowNibble = false
     }
+
+	/// A line feed was typed in front of the one that lines are folded under: they would hang on an empty line.
+	private func emptiedFold(after offset: Int) -> Int? {
+		guard let fold = folds.all.first(where: { $0.lowerBound > offset && $0.lowerBound - offset <= 2 }),
+			offset > 0, (try? document.bytes(in: offset - 1..<offset)) == [0x0A]
+		else { return nil }
+		return fold.lowerBound
+	}
+
+	/// Of a Markdown document, as far as its index has got; in order.
+	var headingMarks: [MarkdownMark] {
+		if let keptHeadings { return keptHeadings }
+		let marks = language == .markdown ? blocks.marks.filter { $0.level > 0 } : []
+		keptHeadings = marks
+		return marks
+	}
+
+	func placeCursor(_ offset: Int) {
+		cursor = offset
+		preferredColumn = nil
+	}
 
     // MARK: Background prefetch
 
@@ -1007,7 +1089,7 @@ public final class Editor {
                 // The bytes of the new rows; a long line among them is left to be coloured
                 // when it is shown (only its visible columns are).
                 func span(_ rows: [Row]) -> Range<Int>? {
-                    guard let first = rows.first, let last = rows.last, !rows.contains(where: { $0.isLong }) else { return nil }
+                    guard let first = rows.first, let last = rows.last, !rows.contains(where: { $0.isLong || $0.isFolded }) else { return nil }
                     return first.start..<last.end
                 }
                 result.colours = try Colouring.prefetch(
@@ -1085,6 +1167,7 @@ public final class Editor {
 		sync()
 		guard language == .markdown else { return false }
 		blocks.adopt(result.result)
+		keptHeadings = nil
 		return mode == .text && topOffset < visibleEnd && colours.isOutdated(topOffset..<drawnEnd, blocks)
 	}
 
@@ -1160,6 +1243,10 @@ public final class Editor {
             topOffset = topRow * b
             return
         }
+		if let part = try TextLayout.hiddenPart(document.snapshot(), folds.hidden, at: cursor) {
+			_ = folds.open(at: min(cursor, part.upperBound - 1))
+			return try reveal(center: center)
+		}
 
         var cursorIndex = try rowIndex(for: cursor)
         var topIndex: Int
@@ -1177,6 +1264,14 @@ public final class Editor {
         }
         topOffset = cache[topIndex].start
         cursorIndex = find(cursor)
+		// Not under the lines that stay at the top.
+		if pinnedLines > 0, structure != .none {
+			while topIndex > 0, cursorIndex - topIndex < pinnedLines, cursorIndex - topIndex < (try pinned(from: topIndex)).count {
+				topIndex -= 1
+				topOffset = cache[topIndex].start
+			}
+			cursorIndex = find(cursor)
+		}
 		if cache[cursorIndex].start == topOffset { topShift = 0 }
 
         try revealColumn(of: cache[cursorIndex], center: center)
@@ -1303,7 +1398,7 @@ public final class Editor {
 
 	/// The same for the text view: `index` in the cache, or the furthest that is allowed.
 	/// Lays out what the view would show from there.
-	private func clampedTop(_ index: Int) throws -> Int {
+	func clampedTop(_ index: Int) throws -> Int {
 		while index + height > cache.count, let last = cache.last, !last.isLast {
 			try extendForward(index + height - cache.count)
 		}
@@ -1571,6 +1666,12 @@ public final class Editor {
                 preferredColumn = nil
             }
         }
+		if mode == .text {
+			switch movement {
+			case .right, .wordRight, .documentEnd: leaveFolds(forward: true)
+			default: leaveFolds(forward: false)
+			}
+		}
         if scrolled != 0 { try scroll(rows: scrolled) }
         try reveal()
     }
@@ -1578,6 +1679,7 @@ public final class Editor {
     /// Places the cursor at a frame position (mouse click).
     public func click(column: Int, row: Int, extend: Bool = false) throws {
         sync()
+		if try clickFolds(column: column, row: row, extend: extend) { return }
         typingRun = nil
         if extend {
             if anchor == nil { anchor = cursor }
@@ -1606,6 +1708,36 @@ public final class Editor {
         let index = try rowIndex(top, offsetBy: row)
         cursor = try offset(atColumn: max(column - gutterWidth + horizontalScroll, 0), in: cache[index])
     }
+
+	/// A click on a sign for folding, or on the one after a folded line.
+	private func clickFolds(column: Int, row: Int, extend: Bool) throws -> Bool {
+		if extend { return clickWasFold }
+		clickWasFold = false
+		guard mode == .text, showsFolding || !folds.isEmpty, row >= 0, row < max(height, drawnRows) else { return false }
+		let top = try rowIndex(for: topOffset)
+		guard top + row < cache.count else { return false }
+		let line = cache[top + row]
+		let gutter = gutterWidth
+		let isSign = showsFolding && line.startsLine && column == gutter - 2
+		let end = gutter + line.cells.count - horizontalScroll
+		let isMark = line.isFolded && !line.isLong && column > end && column <= end + Editor.foldMark.count
+		guard isSign || isMark, let start = try lineStart(ofRow: top + row) else { return false }
+		guard try isMark || line.isFolded ? true : isFoldable(at: start, in: document.snapshot()) else { return false }
+		clickWasFold = true
+		try toggleFold(at: start, exactly: true)
+		return true
+	}
+
+	/// What is drawn after a line that others are folded under.
+	static let foldMark: [Unicode.Scalar] = ["\u{22EF}"]
+
+	/// A click on one of the lines that stay at the top: goes there.
+	public func clickPinned(row: Int) throws {
+		sync()
+		guard drawnPins.indices.contains(row) else { return }
+		setSelection(anchor: nil, cursor: min(drawnPins[row], document.count))
+		try reveal()
+	}
 
     public func clearSelection() {
         anchor = nil
@@ -1645,7 +1777,7 @@ public final class Editor {
 		try reveal(center: true)
 	}
 
-	private func setSelection(anchor: Int?, cursor: Int) {
+	func setSelection(anchor: Int?, cursor: Int) {
 		typingRun = nil
 		match = nil
 		hexLowNibble = false
@@ -1740,15 +1872,18 @@ public final class Editor {
 
 	/// The lines that `range` touches, with their line feeds; nil if not known yet. A
 	/// range that ends at the start of a line does not touch that line.
-	private func lineBounds(_ range: Range<Int>, snapshot: TextSnapshot) throws -> Range<Int>? {
+	/// What is folded under the last of them belongs to it.
+	func lineBounds(_ range: Range<Int>, snapshot: TextSnapshot) throws -> Range<Int>? {
 		let lower: Int
-		switch try snapshot.lineFeed(before: range.lowerBound) {
+		switch try snapshot.lineFeed(before: TextLayout.hiddenPart(snapshot, folds.hidden, at: range.lowerBound).map { $0.lowerBound - 1 } ?? range.lowerBound) {
 		case .found(let at): lower = at + 1
 		case .none: lower = 0
 		case .unknown: return nil
 		}
 		switch try snapshot.lineFeed(atOrAfter: range.isEmpty ? range.upperBound : range.upperBound - 1) {
-		case .found(let at): return lower..<at + 1
+		case .found(let at):
+			let end = at + 1
+			return lower..<(folds.hidden.part(holding: end).map { $0.lowerBound == end ? $0.upperBound : end } ?? end)
 		case .none: return lower..<snapshot.count
 		case .unknown: return nil
 		}
@@ -2678,7 +2813,7 @@ public final class Editor {
         var screenColours: Colouring.Run?
         if let language {
             colours.beginFrame()
-            if !shown.contains(where: { $0.isLong }) {
+            if !shown.contains(where: { $0.isLong || $0.isFolded }) {
                 screenColours = try colours.run(covering: cache[top].start..<drawnEnd, snapshot, language, blocks)
             }
         }
@@ -2691,7 +2826,16 @@ public final class Editor {
             }
             let row = cache[index]
             for c in 0..<gutter { put(Cell(" ", .gutter), c, r, &frame) }
-            if row.startsLine, gutter > 0 {
+			if showsFolding, row.startsLine, structure != .none {
+				var last = index
+				while last + 1 < cache.count, !cache[last + 1].startsLine { last += 1 }
+				if cache[last].isFolded {
+					put(Cell("\u{25B8}", .gutter), gutter - 2, r, &frame)
+				} else if try isFoldable(at: row.start, in: snapshot) {
+					put(Cell("\u{25BE}", [.gutter, .dim]), gutter - 2, r, &frame)
+				}
+			}
+            if row.startsLine, showLineNumbers {
                 if !lineLookedUp {
                     lineNumber = try document.line(at: row.start)
                     lineLookedUp = true
@@ -2699,7 +2843,7 @@ public final class Editor {
                     lineNumber = n + 1
                 }
                 if let n = lineNumber {
-                    var c = gutter - 2
+                    var c = gutter - 2 - (showsFolding ? 1 : 0)
                     for digit in String(n + 1).unicodeScalars.reversed() {
                         guard c >= 0 else { break }
                         put(Cell(digit, .gutter), c, r, &frame)
@@ -2732,7 +2876,9 @@ public final class Editor {
                         tokens = TokenCursor(run, from: first)
                     }
                 } else if let run = try screenColours == nil
-					? colours.run(covering: row.start..<row.end, snapshot, language, blocks) : screenColours
+					? colours.run(
+						covering: row.start..<(row.isFolded ? max(row.start + Int(row.contentLength), row.start + 1) : row.end), snapshot, language, blocks)
+					: screenColours
 				{
                     tokens = TokenCursor(run, from: row.start)
                 }
@@ -2758,6 +2904,14 @@ public final class Editor {
                 let c = cells.count - first
                 if c >= 0, c < visible { put(Cell(" ", .selected), gutter + c, r, &frame) }
             }
+			// The number of the next line is not the next number.
+			if row.isFolded { lineLookedUp = false }
+			if row.isFolded, window?.reachedEnd ?? true {
+				for (index, sign) in Editor.foldMark.enumerated() {
+					let c = cells.count - first + 1 + index
+					if c >= 0, c < visible { put(Cell(sign, .dim), gutter + c, r, &frame) }
+				}
+			}
         }
 
         if covers(cursor) {
@@ -2769,7 +2923,49 @@ public final class Editor {
                 }
             }
         }
+		try drawPins(from: top, &frame)
     }
+
+	/// The lines that the top of the view is part of.
+	private func drawPins(from top: Int, _ frame: inout Frame) throws {
+		drawnPins = try pinned(from: top)
+		frame.pinned = []
+		guard !drawnPins.isEmpty else { return }
+		let gutter = gutterWidth, visible = textWidth
+		let snapshot = document.snapshot()
+		var params = params
+		params.wrap = .none
+		for start in drawnPins {
+			var cells = [Cell](repeating: .blank, count: frame.columns)
+			for c in 0..<min(gutter, cells.count) { cells[c] = Cell(" ", .gutter) }
+			if showLineNumbers, let n = try document.line(at: start) {
+				var c = gutter - 2 - (showsFolding ? 1 : 0)
+				for digit in String(n + 1).unicodeScalars.reversed() where c >= 0 {
+					cells[c] = Cell(digit, .gutter)
+					c -= 1
+				}
+			}
+			// No more of it than fits: each column is a few bytes at most, but for what has no width.
+			let near = try snapshot.bytes(in: start..<min(start + visible * 8 + 64, snapshot.count))
+			var end = start + (near.firstIndex(of: 0x0A) ?? near.count)
+			if end > start, near[end - start - 1] == 0x0D { end -= 1 }
+			let line = try TextLayout.window(
+				snapshot, params, from: TextLayout.Position(byte: start, column: 0), contentEnd: end, columns: 0..<visible)
+			var tokens: TokenCursor?
+			if let language, let last = line.offsets.last,
+				let run = try colours.run(covering: start..<min(last + 4, snapshot.count), snapshot, language, blocks)
+			{
+				tokens = TokenCursor(run, from: start)
+			}
+			for (c, cell) in line.cells.enumerated() where c < visible && gutter + c < cells.count {
+				var cell = cell
+				if c == visible - 1, c + 1 < line.cells.count, line.cells[c + 1].isContinuation { cell = .blank }
+				if let style = tokens?.style(at: line.offsets[c]) { cell.style.formUnion(style) }
+				cells[gutter + c] = cell
+			}
+			frame.pinned += cells
+		}
+	}
 
     private static let hexDigits = Array("0123456789ABCDEF".unicodeScalars)
 

@@ -319,5 +319,35 @@ public final class GridPainter {
 				context.fill(cell)
 			}
 		}
+		context.translateBy(x: 0, y: shift)
+		drawPinned(grid, in: context, dirty: dirty, palette: palette, state: state)
+	}
+
+	/// The lines that stay at the top, over what is there, with a thin line under them.
+	private func drawPinned(_ grid: Frame, in context: CGContext, dirty: CGRect, palette: EditorPalette, state: State) {
+		let rows = grid.pinnedRows
+		guard rows > 0 else { return }
+		var top = grid
+		top.cells = grid.pinned
+		top.rows = rows
+		top.pinned = []
+		top.topShift = 0
+		top.cursor = nil
+		top.composed = nil
+		let height = CGFloat(rows) * cellSize.height
+		let pixel = abs(context.convertToDeviceSpace(CGSize(width: 0, height: 1)).height)
+		let edge = pixel > 0 ? (height * pixel).rounded() / pixel : height
+		// As wide as the view, which can be wider than its cells.
+		let left = min(dirty.minX, 0), right = max(dirty.maxX, CGFloat(grid.columns) * cellSize.width)
+		let area = CGRect(x: left, y: 0, width: right - left, height: edge)
+		let seen = area.intersection(dirty)
+		if !seen.isEmpty {
+			context.saveGState()
+			context.clip(to: area)
+			draw(top, in: context, dirty: seen, palette: palette, state: state, clears: palette.paper.alpha < 1)
+			context.restoreGState()
+		}
+		context.setFillColor(palette.faint)
+		context.fill(CGRect(x: left, y: edge, width: right - left, height: 1))
 	}
 }

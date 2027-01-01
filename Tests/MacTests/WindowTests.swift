@@ -7,7 +7,7 @@ import Testing
 @MainActor
 private func makeApp(_ frameName: String) -> AppDelegate {
 	_ = NSApplication.shared
-	let app = AppDelegate()
+	let app = AppDelegate(settingsPath: settingsPath())
 	app.frameName = frameName
 	var files: [URL] = []
 	app.recentFiles = { files }

@@ -108,12 +108,53 @@ public enum Command: Equatable, Sendable {
     case toggleSyntaxColours
     /// The edit journal (every edit written beside the file at once), on or off.
     case toggleJournal
+
+	// Whole lines: the ones that the selection touches, or the cursor's (text view only)
+	case deleteLines
+	case copyLines
+	case cutLines
+	/// The clipboard as lines of their own, below.
+	case pasteLines
+	/// The clipboard in place of the lines.
+	case overwriteLines
+	case duplicateLines
+	case moveLinesUp
+	case moveLinesDown
+	case insertLineAbove
+	case insertLineBelow
+	case joinLines
+	/// Asks for what to break lines at.
+	case splitLines
+	case removeEmptyLines
+	case removeAllEmptyLines
+	case sortLines(descending: Bool)
+	case toggleComment
+	case toggleDocumentation
+	case nextEmptyLine
+	case previousEmptyLine
+	/// The letters of the selected text.
+	case changeCase(LetterCase)
+	/// From the cursor to where a movement leads; or the selection, if there is one.
+	case delete(to: Editor.Movement)
+
+	// Folding
+	case toggleFold
+	case foldAll
+	case unfoldAll
+	/// The column of signs that fold and unfold, on or off.
+	case toggleFolding
+	/// The lines that the top of the view is part of, kept in view, on or off.
+	case togglePinnedLines
+	/// A click on one of those.
+	case clickPinned(row: Int)
 }
 
 /// A command as a menu can offer it.
 public struct ListedCommand: Equatable, Sendable {
 	public enum Group: String, CaseIterable, Sendable {
-		case file, edit, find, go, view, wrap, encoding, options
+		case file, edit, lines, text, find, go, view, folding, wrap, encoding, options
+		/// What a menu leaves out, as only keys ask for it.
+		case keys
 	}
 
 	/// What the command is called; also in `Texts/en.json`, to be translated.
@@ -146,8 +187,8 @@ public struct CommandState: Equatable, Sendable {
 
 extension Command {
 	/// The commands to build menus from, in the order in which a menu would have them. Left out
-	/// is what only a key or the mouse asks for (moving, typing), and what needs a value from
-	/// elsewhere (a path, bytes, a place).
+	/// is what the mouse asks for, and what needs a value from elsewhere (a path, bytes, a place).
+	/// The ones of the group `keys` are for a list of keys, not for menus.
 	public static let list: [ListedCommand] = [
 		// file
 		ListedCommand(.commandSave, .file, .save),
@@ -164,6 +205,32 @@ extension Command {
 		ListedCommand(.commandIndent, .edit, .indent),
 		ListedCommand(.commandOutdent, .edit, .outdent),
 		ListedCommand(.commandOverwrite, .edit, .toggleOverwrite),
+		// lines
+		ListedCommand(.commandDeleteLine, .lines, .deleteLines),
+		ListedCommand(.commandCopyLine, .lines, .copyLines),
+		ListedCommand(.commandCutLine, .lines, .cutLines),
+		ListedCommand(.commandPasteLine, .lines, .pasteLines),
+		ListedCommand(.commandOverwriteLine, .lines, .overwriteLines),
+		ListedCommand(.commandDuplicateLine, .lines, .duplicateLines),
+		ListedCommand(.commandMoveLineUp, .lines, .moveLinesUp),
+		ListedCommand(.commandMoveLineDown, .lines, .moveLinesDown),
+		ListedCommand(.commandInsertLineAbove, .lines, .insertLineAbove),
+		ListedCommand(.commandInsertLineBelow, .lines, .insertLineBelow),
+		ListedCommand(.commandJoinLines, .lines, .joinLines),
+		ListedCommand(.commandSplitLines, .lines, .splitLines),
+		ListedCommand(.commandRemoveEmptyLines, .lines, .removeEmptyLines),
+		ListedCommand(.commandRemoveAllEmptyLines, .lines, .removeAllEmptyLines),
+		ListedCommand(.commandComment, .lines, .toggleComment),
+		ListedCommand(.commandDocumentationComment, .lines, .toggleDocumentation),
+		// text
+		ListedCommand(.commandUpperCase, .text, .changeCase(.upper)),
+		ListedCommand(.commandLowerCase, .text, .changeCase(.lower)),
+		ListedCommand(.commandCapitalize, .text, .changeCase(.capitalized)),
+		ListedCommand(.commandCamelCase, .text, .changeCase(.camel)),
+		ListedCommand(.commandPascalCase, .text, .changeCase(.pascal)),
+		ListedCommand(.commandSnakeCase, .text, .changeCase(.snake)),
+		ListedCommand(.commandSortLines, .text, .sortLines(descending: false)),
+		ListedCommand(.commandSortLinesDescending, .text, .sortLines(descending: true)),
 		// find
 		ListedCommand(.commandFind, .find, .find),
 		ListedCommand(.commandReplace, .find, .replace),
@@ -181,12 +248,20 @@ extension Command {
 		ListedCommand(.commandForward1, .go, .jump(byFraction: 0.01)),
 		ListedCommand(.commandBack10, .go, .jump(byFraction: -0.10)),
 		ListedCommand(.commandForward10, .go, .jump(byFraction: 0.10)),
+		ListedCommand(.commandNextEmptyLine, .go, .nextEmptyLine),
+		ListedCommand(.commandPreviousEmptyLine, .go, .previousEmptyLine),
 		// view
 		ListedCommand(.commandHex, .view, .toggleHex),
 		ListedCommand(.commandInvisibles, .view, .toggleInvisibles),
 		ListedCommand(.commandLineNumbers, .view, .toggleLineNumbers),
 		ListedCommand(.commandEndMarks, .view, .toggleEndMarks),
 		ListedCommand(.commandSyntaxColours, .view, .toggleSyntaxColours),
+		// folding
+		ListedCommand(.commandFold, .folding, .toggleFold),
+		ListedCommand(.commandFoldAll, .folding, .foldAll),
+		ListedCommand(.commandUnfoldAll, .folding, .unfoldAll),
+		ListedCommand(.commandFoldingSigns, .folding, .toggleFolding),
+		ListedCommand(.commandPinnedLines, .folding, .togglePinnedLines),
 		// wrap
 		ListedCommand(.commandWrapWords, .wrap, .setWrap(.word)),
 		ListedCommand(.commandWrapCharacters, .wrap, .setWrap(.character)),
@@ -206,6 +281,32 @@ extension Command {
 		ListedCommand(.commandMemoryNever, .options, .toggleMemoryNever),
 		ListedCommand(.commandMemoryLimit, .options, .memoryLimit),
 		ListedCommand(.commandJournal, .options, .toggleJournal),
+		// keys
+		ListedCommand(.commandWordLeft, .keys, .move(.wordLeft)),
+		ListedCommand(.commandWordRight, .keys, .move(.wordRight)),
+		ListedCommand(.commandLineStart, .keys, .move(.lineStart)),
+		ListedCommand(.commandLineEnd, .keys, .move(.lineEnd)),
+		ListedCommand(.commandPageUp, .keys, .move(.pageUp)),
+		ListedCommand(.commandPageDown, .keys, .move(.pageDown)),
+		ListedCommand(.commandDocumentStart, .keys, .move(.documentStart)),
+		ListedCommand(.commandDocumentEnd, .keys, .move(.documentEnd)),
+		ListedCommand(.commandSelectWordLeft, .keys, .move(.wordLeft, extend: true)),
+		ListedCommand(.commandSelectWordRight, .keys, .move(.wordRight, extend: true)),
+		ListedCommand(.commandSelectLineStart, .keys, .move(.lineStart, extend: true)),
+		ListedCommand(.commandSelectLineEnd, .keys, .move(.lineEnd, extend: true)),
+		ListedCommand(.commandSelectPageUp, .keys, .move(.pageUp, extend: true)),
+		ListedCommand(.commandSelectPageDown, .keys, .move(.pageDown, extend: true)),
+		ListedCommand(.commandSelectDocumentStart, .keys, .move(.documentStart, extend: true)),
+		ListedCommand(.commandSelectDocumentEnd, .keys, .move(.documentEnd, extend: true)),
+		ListedCommand(.commandScrollUp, .keys, .scrollRows(-1)),
+		ListedCommand(.commandScrollDown, .keys, .scrollRows(1)),
+		ListedCommand(.commandDeleteWordLeft, .keys, .delete(to: .wordLeft)),
+		ListedCommand(.commandDeleteWordRight, .keys, .delete(to: .wordRight)),
+		ListedCommand(.commandDeleteToLineStart, .keys, .delete(to: .lineStart)),
+		ListedCommand(.commandDeleteToLineEnd, .keys, .delete(to: .lineEnd)),
+		ListedCommand(.commandSelecting, .keys, .toggleSelecting),
+		ListedCommand(.commandNextWrap, .keys, .nextWrap),
+		ListedCommand(.commandNextEncoding, .keys, .nextEncoding),
 	]
 
 	/// The listed command of that id; nil if there is none.
@@ -218,8 +319,12 @@ extension Command {
 	public func changesContent(in mode: Editor.Mode) -> Bool {
 		switch self {
 		case .insert, .paste, .pasteRaw, .deleteBackward, .deleteForward, .deleteSelection, .undo, .redo, .cut,
-			.pasteClipboard, .replace, .toggleOverwrite:
+			.pasteClipboard, .replace, .toggleOverwrite, .delete:
 			return true
+		case .deleteLines, .cutLines, .pasteLines, .overwriteLines, .duplicateLines, .moveLinesUp, .moveLinesDown, .insertLineAbove,
+			.insertLineBelow, .joinLines, .splitLines, .removeEmptyLines, .removeAllEmptyLines, .sortLines, .toggleComment,
+			.toggleDocumentation, .changeCase:
+			return mode == .text
 		// In the hex view these two only move.
 		case .newline, .tab, .backTab, .indent, .outdent: return mode == .text
 		default: return false
@@ -271,7 +376,7 @@ extension Editor {
 			if mode == .hex {
 				hexPane = hexPane == .hex ? .ascii : .hex
 			} else {
-				try insert(text: "\t")
+				try insertTab()
 			}
 		case .backTab:
 			if mode == .hex {
@@ -341,7 +446,45 @@ extension Editor {
 			if fixedLanguage != nil { chooseLanguage(forPath: nil) }
 			say(usesSyntaxColours ? .coloursOn : .coloursOff)
 
-		case .save, .saveAs, .quit, .find, .replace, .findNext, .findPrevious, .toggleIgnoreCase, .toggleRegex,
+		case .deleteLines: try deleteLines()
+		case .copyLines:
+			if let bytes = try copyLines() { say(.copied, ["bytes": .number(bytes.count)]) }
+		case .cutLines: if try copyLines() != nil { try deleteLines() }
+		case .pasteLines: try pasteLines()
+		case .overwriteLines: try overwriteLines()
+		case .duplicateLines: try duplicateLines()
+		case .moveLinesUp: try moveLines(down: false)
+		case .moveLinesDown: try moveLines(down: true)
+		case .insertLineAbove: try insertLine(below: false)
+		case .insertLineBelow: try insertLine(below: true)
+		case .joinLines: try joinLines()
+		case .removeEmptyLines: try removeEmptyLines(everywhere: false)
+		case .removeAllEmptyLines: try removeEmptyLines(everywhere: true)
+		case .sortLines(let descending): try sortLines(descending: descending)
+		case .toggleComment: try toggleComment()
+		case .toggleDocumentation: try toggleComment(documentation: true)
+		case .nextEmptyLine: try goToEmptyLine(forward: true)
+		case .previousEmptyLine: try goToEmptyLine(forward: false)
+		case .changeCase(let letters): try changeCase(to: letters)
+		case .delete(let movement):
+			isSelecting = false
+			if selection == nil { try move(movement, extend: true) }
+			if selection == nil { clearSelection() } else { try deleteSelection() }
+
+		case .toggleFold: try toggleFold(at: cursor)
+		case .foldAll: try foldAll(true)
+		case .unfoldAll: try foldAll(false)
+		case .toggleFolding:
+			showsFolding.toggle()
+			if !showsFolding { try foldAll(false) }
+			try reveal()
+			say(showsFolding ? .foldingOn : .foldingOff)
+		case .togglePinnedLines:
+			pinnedLines = pinnedLines > 0 ? 0 : Editor.usualPinnedLines
+			say(pinnedLines > 0 ? .pinnedLinesOn : .pinnedLinesOff)
+		case .clickPinned(let row): try clickPinned(row: row)
+
+		case .splitLines, .save, .saveAs, .quit, .find, .replace, .findNext, .findPrevious, .toggleIgnoreCase, .toggleRegex,
 			.goTo, .goToByte, .goToLine, .goToColumn, .goToPercent, .wrapColumn, .bufferScreens, .toggleLock,
 			.toggleSafeSave, .toggleMemoryAlways, .toggleMemoryNever, .memoryLimit, .toggleJournal:
 			return false
@@ -355,7 +498,16 @@ extension Editor {
 		case .undo: return CommandState(isAvailable: document.canUndo)
 		case .redo: return CommandState(isAvailable: document.canRedo)
 		case .cut, .copy, .deleteSelection: return CommandState(isAvailable: selection != nil)
-		case .indent, .outdent, .goToLine, .goToColumn: return CommandState(isAvailable: mode == .text)
+		case .indent, .outdent, .goToLine, .goToColumn, .deleteLines, .copyLines, .cutLines, .pasteLines, .overwriteLines, .duplicateLines,
+			.moveLinesUp, .moveLinesDown, .insertLineAbove, .insertLineBelow, .joinLines, .splitLines, .removeAllEmptyLines,
+			.toggleComment, .nextEmptyLine, .previousEmptyLine:
+			return CommandState(isAvailable: mode == .text)
+		case .toggleDocumentation: return CommandState(isAvailable: mode == .text && commentStyle.documentation != nil)
+		case .removeEmptyLines, .changeCase, .sortLines: return CommandState(isAvailable: mode == .text && selection != nil)
+		case .toggleFold, .foldAll: return CommandState(isAvailable: mode == .text && structure != .none)
+		case .unfoldAll: return CommandState(isAvailable: mode == .text && foldCount > 0)
+		case .toggleFolding: return CommandState(isOn: showsFolding)
+		case .togglePinnedLines: return CommandState(isOn: pinnedLines > 0)
 		case .toggleOverwrite: return CommandState(isOn: overwrite)
 		case .toggleSelecting: return CommandState(isOn: isSelecting)
 		case .toggleHex: return CommandState(isOn: mode == .hex)

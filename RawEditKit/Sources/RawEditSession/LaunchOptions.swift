@@ -31,6 +31,11 @@ public struct LaunchOptions {
 	/// What is searched for is read as a regular expression.
 	public var regex = false
 
+	// From the settings; no option of the command line sets these.
+	public var tabWidth = 4
+	public var indentsWithSpaces = false
+	public var autosave = Session.Autosave()
+
     public init() {}
 
     public enum Outcome {
@@ -81,13 +86,17 @@ public struct LaunchOptions {
                              finished. It is removed on saving and on closing.
           --help
 
+        What holds without options is read from ~/.config/rawedit/config.json (or the
+        file that $RAWEDIT_CONFIG names), if there is one: tab width, memory, saving by
+        itself, keys and more. The macOS app writes it.
+
         """
 
     /// Reads command-line arguments (without the program name). With `lenient`,
     /// options that are not ours are skipped instead of refused (a graphical app
-    /// is handed some by the system).
-    public static func parse(_ arguments: [String], lenient: Bool = false) -> Outcome {
-        var options = LaunchOptions()
+    /// is handed some by the system). `settings` is what holds where no option says otherwise.
+    public static func parse(_ arguments: [String], lenient: Bool = false, settings: Settings = Settings()) -> Outcome {
+        var options = LaunchOptions(settings)
         var rest = arguments
         while !rest.isEmpty {
             let argument = rest.removeFirst()
@@ -209,6 +218,7 @@ public struct LaunchOptions {
         editor.showLineNumbers = lineNumbers
 		editor.showEndMarks = tildes
         editor.usesSyntaxColours = syntaxColors
+		editor.setIndentation(width: tabWidth, spaces: indentsWithSpaces)
         editor.chooseLanguage(forPath: path)
         if startHex {
             try editor.setMode(.hex)
@@ -216,6 +226,7 @@ public struct LaunchOptions {
         }
 		let session = Session(document: document, editor: editor, saveMode: saveMode, startLine: startLine)
 		session.ignoresCase = ignoreCase
+		session.autosave = autosave
 		if regex { session.searchSyntax = .regularExpression }
 		return session
     }

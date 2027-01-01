@@ -93,6 +93,10 @@ public struct Frame: Sendable {
 	public var topShift = 0.0
 	/// The cells of the text that an input method is working on.
 	public var composed: (columns: Range<Int>, row: Int)?
+	/// Lines that stay at the top of the view while it scrolls below them (see `Editor.pinnedLines`): `columns` cells
+	/// each. They cover what is in `cells` there, and do not move with `topShift`.
+	public var pinned: [Cell] = []
+	public var pinnedRows: Int { columns > 0 ? pinned.count / columns : 0 }
 
     public subscript(column: Int, row: Int) -> Cell {
         get { cells[row * columns + column] }
@@ -134,6 +138,8 @@ public struct Row: Sendable {
     /// The line's end is not known yet (no line feed within reach and the line index
     /// has not got that far); the row stands in for the rest of the document until then.
     var endIsProvisional = false
+	/// Lines are folded away under it; `end` is behind them.
+	var isFolded = false
 
     /// Column of the character at `offset`.
     func column(of offset: Int) -> Int {
@@ -217,4 +223,6 @@ struct LayoutParams: Sendable, Equatable {
     /// Unwrapped lines longer than this many bytes are laid out by visible columns only.
     var longLineLimit = TextLayout.longLineLimit
 	var rules = GridRules()
+	/// Parts that are out of view; see `Folds.hidden`.
+	var folds: [Range<Int>] = []
 }

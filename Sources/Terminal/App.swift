@@ -29,7 +29,15 @@ final class App {
     /// How long a lone ESC is held back to see whether it starts an escape sequence.
     private static let escapeWait: Int32 = 50
 
-    init(terminal: Terminal, session: Session) {
+	/// Keys from the settings that a terminal can have (⌘ it never gets). The ones below keep working beside them.
+	private let ownKeys: [KeyChord: Command]
+
+	static func commands(of shortcuts: Shortcuts) -> [KeyChord: Command] {
+		shortcuts.byChord.filter { !$0.key.modifiers.contains(.command) && !$0.key.isReserved }.compactMapValues { Command(id: $0) }
+	}
+
+    init(terminal: Terminal, session: Session, shortcuts: Shortcuts = Shortcuts()) {
+		ownKeys = App.commands(of: shortcuts)
         self.terminal = terminal
         self.session = session
         parser.backspaceIsControlH = terminal.backspaceIsControlH
@@ -185,6 +193,7 @@ final class App {
 
     /// The command a key stands for; nil for keys that do nothing or act on the terminal itself.
     private func command(for key: KeyEvent) -> Command? {
+		if !ownKeys.isEmpty, let chord = key.chord, let own = ownKeys[chord] { return own }
         let extend = key.shift
         switch key.key {
         case .up:
@@ -509,6 +518,9 @@ final class App {
         "  NO-JOURNAL in the status line: it cannot be written, edits are not protected.",
         "  Start with --no-journal to work without one.",
         "",
+		"  Settings (tab width, memory, saving by itself, more keys, …) are read from",
+		"  ~/.config/rawedit/config.json, if there is one; the README tells what can be in it.",
+		"",
         "  Press any key to return.",
     ]
 

@@ -74,8 +74,9 @@ enum TextLayout {
                     var lineFeed: Int?
                     if limit < count {
                         // The caller passed the end of this line.
-                        position = limit
-                        if try snapshot.bytes(in: limit - 1..<limit) == [0x0A] { lineFeed = limit - 1 }
+						let end = params.folds.part(endingAt: limit)?.lowerBound ?? limit
+                        position = end
+                        if try snapshot.bytes(in: end - 1..<end) == [0x0A] { lineFeed = end - 1 }
                     } else {
                         switch try snapshot.lineFeed(atOrAfter: position, directScan: directScan) {
                         case .found(let at):
@@ -205,15 +206,24 @@ enum TextLayout {
 				if hangsSpaces { isAfterSpace = decoded == " " }
             }
 
+			// What is folded away under this line belongs to its last row.
+			var isFolded = false
+			var endsInFold = false
+			if endsWithNewline, !params.folds.isEmpty, let fold = params.folds.part(holding: position), fold.lowerBound == position {
+				position = fold.upperBound
+				isFolded = true
+				if position == count { endsInFold = try snapshot.bytes(in: count - 1..<count) != [0x0A] }
+			}
             let row = Row(
                 start: rowStart, end: position, cells: cells, offsets: offsets,
                 contentLength: (contentEnd >= 0 ? contentEnd : position) - rowStart,
 				hangStart: Int32(hangStart),
                 startsLine: lineStart, endsWithNewline: endsWithNewline,
-                isLast: isTail && position == count && !endsWithNewline,
-                isLong: isLong, endIsProvisional: endIsProvisional)
+                isLast: endsInFold || (isTail && position == count && !endsWithNewline),
+                isLong: isLong, endIsProvisional: endIsProvisional, isFolded: isFolded)
             result.append(row)
             lineStart = endsWithNewline
+			if endsInFold { return result }
             if needCover {
                 if let target = mustCover, target < row.end || row.isLast { needCover = false }
             } else {
@@ -308,11 +318,22 @@ enum TextLayout {
         }
     }
 
+	/// The folded part that `offset` is in. The end of the document is in the last one if no line feed comes before it.
+	static func hiddenPart(_ snapshot: TextSnapshot, _ folds: [Range<Int>], at offset: Int) throws -> Range<Int>? {
+		if let part = folds.part(holding: offset) { return part }
+		guard offset == snapshot.count, let part = folds.last, part.upperBound == offset,
+			try snapshot.bytes(in: offset - 1..<offset) != [0x0A]
+		else { return nil }
+		return part
+	}
+
     /// Where to start laying out so that `offset` is reached, for the given settings.
     static func start(
         _ snapshot: TextSnapshot, _ params: LayoutParams, before offset: Int
     ) throws -> (offset: Int, startsLine: Bool) {
-        try params.wrap == .none ? lineStart(snapshot, before: offset) : anchor(snapshot, before: offset)
+		// Of a folded part, the line that it is folded under.
+		let offset = try hiddenPart(snapshot, params.folds, at: offset).map { $0.lowerBound - 1 } ?? offset
+        return try params.wrap == .none ? lineStart(snapshot, before: offset) : anchor(snapshot, before: offset)
     }
 
     /// Rows that end exactly at `rowStart`: the previous line (or the earlier part of this one).

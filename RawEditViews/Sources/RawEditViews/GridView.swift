@@ -43,6 +43,9 @@ public final class GridView: NSView {
 
     public weak var delegate: GridViewDelegate?
 	public var keys = Keys.terminal
+	/// Has the first word on every key that is not part of text an input method is working on. True: it was for the
+	/// program, and the view does nothing with it.
+	public var onKey: ((KeyChord) -> Bool)?
 	/// False: keys that would select something in order to delete it do nothing.
 	public var isEditable = true
 	/// Whether files dropped on the view are taken (and passed to the delegate).
@@ -65,6 +68,9 @@ public final class GridView: NSView {
 	/// cursor and the text of an input method are.
 	private var topShift = 0.0
 	private var cursorCell: (column: Int, row: Int)?
+	private var pinnedRows = 0
+	/// The button went down on one of the lines that stay at the top: dragging on selects nothing.
+	private var isOnPinned = false
     private var lastSize = CGSize.zero
 	/// What the mouse selects by since its button went down; nil for characters.
 	private var dragUnit: Editor.SelectionUnit?
@@ -106,6 +112,7 @@ public final class GridView: NSView {
 	/// What the renderer shows from now on.
 	func didShow(_ frame: Frame) {
 		topShift = frame.topShift
+		pinnedRows = frame.pinnedRows
 		cursorCell = frame.composed.map { ($0.columns.lowerBound, $0.row) } ?? frame.cursor
 	}
 
@@ -128,6 +135,7 @@ public final class GridView: NSView {
     public override func keyDown(with event: NSEvent) {
 		// An input method that is at work has the first word on every key.
 		if hasMarkedText() { return interpretKeyEvents([event]) }
+		if let onKey, let chord = KeyChord(event), onKey(chord) { return }
 		if keys == .system {
 			// The function keys (Insert, which arrives as Help, is one) are not text.
 			switch event.specialKey {
@@ -293,6 +301,10 @@ public final class GridView: NSView {
 
     public override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+		let point = convert(event.locationInWindow, from: nil)
+		let pinned = box.cell(at: point).row
+		isOnPinned = point.y >= 0 && pinned < pinnedRows
+		if isOnPinned { return send(.clickPinned(row: pinned)) }
         let (column, row) = cell(at: event)
 		let shift = event.modifierFlags.contains(.shift)
 		dragUnit = shift || event.clickCount < 2 ? nil : event.clickCount == 2 ? .word : .line
@@ -304,6 +316,7 @@ public final class GridView: NSView {
     }
 
     public override func mouseDragged(with event: NSEvent) {
+		if isOnPinned { return }
         let (column, row) = cell(at: event)
         // Dragging past the top or bottom edge scrolls on.
 		let y = convert(event.locationInWindow, from: nil).y
@@ -355,6 +368,80 @@ public final class GridView: NSView {
         delegate?.gridView(self, openFiles: paths)
         return true
     }
+}
+
+// MARK: Keys
+
+extension KeyChord {
+	private static func name(of key: NSEvent.SpecialKey) -> String? {
+		switch key {
+		case .upArrow: return "up"
+		case .downArrow: return "down"
+		case .leftArrow: return "left"
+		case .rightArrow: return "right"
+		case .home: return "home"
+		case .end: return "end"
+		case .pageUp: return "pageup"
+		case .pageDown: return "pagedown"
+		case .insert, .help: return "insert"
+		case .deleteForward: return "delete"
+		case .delete, .backspace: return "backspace"
+		case .tab, .backTab: return "tab"
+		case .carriageReturn, .newline, .enter: return "return"
+		default: return nil
+		}
+	}
+	/// The character that stands for a key in a menu.
+	private static let menuKeys: [String: Int] = [
+		"up": NSUpArrowFunctionKey, "down": NSDownArrowFunctionKey, "left": NSLeftArrowFunctionKey, "right": NSRightArrowFunctionKey,
+		"home": NSHomeFunctionKey, "end": NSEndFunctionKey, "pageup": NSPageUpFunctionKey, "pagedown": NSPageDownFunctionKey,
+		"insert": NSInsertFunctionKey, "delete": NSDeleteFunctionKey, "backspace": 8, "tab": 9, "return": 13, "escape": 27, "space": 32,
+		"plus": 0x2B,
+	]
+	private static let flags: [(Modifiers, NSEvent.ModifierFlags)] = [
+		(.control, .control), (.option, .option), (.shift, .shift), (.command, .command),
+	]
+
+	/// What was pressed; nil for a dead key and the like.
+	@MainActor
+	public init?(_ event: NSEvent) {
+		var modifiers: Modifiers = []
+		for (one, flag) in KeyChord.flags where event.modifierFlags.contains(flag) { modifiers.insert(one) }
+		if let key = event.specialKey {
+			if let name = KeyChord.name(of: key) {
+				self.init(key: name, modifiers)
+			} else if (NSF1FunctionKey...NSF24FunctionKey).contains(key.rawValue) {
+				self.init(key: "f\(key.rawValue - NSF1FunctionKey + 1)", modifiers)
+			} else {
+				return nil
+			}
+			return
+		}
+		guard let text = event.charactersIgnoringModifiers, text.count == 1 else { return nil }
+		self.init(key: text == "\u{1B}" ? "escape" : text, modifiers)
+	}
+
+	/// What a menu item shows, and answers to.
+	public var menuKey: (key: String, modifiers: NSEvent.ModifierFlags) {
+		var modifiers: NSEvent.ModifierFlags = []
+		for (one, flag) in KeyChord.flags where self.modifiers.contains(one) { modifiers.insert(flag) }
+		let code = KeyChord.menuKeys[key] ?? (key.count > 1 ? Int(key.dropFirst()).map { NSF1FunctionKey + $0 - 1 } : nil)
+		return (code.flatMap { Unicode.Scalar(UInt32($0)) }.map { String(Character($0)) } ?? key, modifiers)
+	}
+
+	public init?(menuKey key: String, modifiers flags: NSEvent.ModifierFlags) {
+		guard let first = key.unicodeScalars.first else { return nil }
+		var modifiers: Modifiers = []
+		for (one, flag) in KeyChord.flags where flags.contains(flag) { modifiers.insert(one) }
+		let code = Int(first.value)
+		if let name = KeyChord.menuKeys.first(where: { $0.value == code })?.key {
+			self.init(key: name, modifiers)
+		} else if (NSF1FunctionKey...NSF24FunctionKey).contains(code) {
+			self.init(key: "f\(code - NSF1FunctionKey + 1)", modifiers)
+		} else {
+			self.init(key: key, modifiers)
+		}
+	}
 }
 
 // MARK: Text input

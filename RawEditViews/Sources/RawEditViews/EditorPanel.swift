@@ -149,6 +149,12 @@ public final class EditorPanel: NSView, EditorSurface, EditorControllerDelegate,
 		}
 	}
 
+	/// See `GridView.onKey`.
+	public var onKey: ((KeyChord) -> Bool)? {
+		get { gridView.onKey }
+		set { gridView.onKey = newValue }
+	}
+
 	// MARK: Showing the document
 
 	/// The editor has the keyboard.
