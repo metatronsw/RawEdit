@@ -184,7 +184,8 @@ remembered). Everything a command-line option sets is in a menu: how the documen
 (hex view, control characters, line numbers, tildes past the end, syntax colours, wrap mode
 and column; also the text size), the rest in **Options** (encoding, file lock, safe save,
 the screens kept ready, which files are read into memory, how text is found, the edit
-journal; the memory choices count from the next file that is opened or reloaded), and **Help > RawEdit Keys** lists everything. The keys of the terminal
+journal; the memory choices are remembered, are in **RawEdit > Settings** (⌘,) too, and count
+from the next file that is opened or reloaded), and **Help > RawEdit Keys** lists everything. The keys of the terminal
 version (Ctrl-S, Ctrl-F, Ctrl-G, Ctrl-H and the rest of the table above) work in
 the window as well. Files can be opened from
 the Finder, dropped on a window, chosen in **File > Open Recent**, or given on the command line with the options
@@ -256,7 +257,10 @@ are read into memory when they are opened, and the status line shows `MEM`. Such
 a document no longer depends on its file: if another program deletes, replaces
 or cuts the file, what is open stays whole and can be saved again. Undo history
 survives every kind of save, and line numbers are known at once. Saving still
-writes only the changed bytes.
+writes only the changed bytes. If another program changes the file while nothing is
+unsaved, what differs is taken over within a second: the cursor and the view stay with
+their text, and undo brings the old text back. (A bigger file is shown anew, and its
+undo history ends.) With unsaved edits there is a warning, and saving asks.
 
 ## Architecture
 

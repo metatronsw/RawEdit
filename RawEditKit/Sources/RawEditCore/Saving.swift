@@ -512,7 +512,7 @@ extension Document {
     /// Undo and redo records point at parts of `original`, which a save replaces by
     /// the saved content. Copies those parts (each once) into the add buffer and
     /// points the records there.
-    private func keepOriginalBytesForUndo() throws {
+    func keepOriginalBytesForUndo() throws {
         var ranges: [Range<Int>] = []
         for step in undoStack + redoStack {
             for record in step.edits {

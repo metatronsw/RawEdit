@@ -29,8 +29,8 @@ panel.palette = { isDark in EditorPalette(paper: …, ink: …) }
 - **Saving**: on `editorPanelDidEdit` wait a little, then take `session.content()`,
   store the bytes, and call `session.markSaved(version:)`. It says false if the text
   was edited meanwhile; the text then stays modified.
-- **New text from outside**: `session.replaceContent(with:)`, one undo step. Cursor and
-  view stay with the text they are at.
+- **New text from outside**: `session.replaceContent(with:)`, one undo step. Only the
+  places that differ are changed; cursor and view stay with the text they are at.
 - **Finding**: `session.find`, `replaceFound`, `replaceAll`: results come as data.
   `session.ignoresCase` for upper and lower case alike.
 - **Lines**: `session.goTo(line:column:)`, `session.scrollTo(line:)`, `panel.topLine`,

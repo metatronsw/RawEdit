@@ -53,6 +53,8 @@ public final class MemorySource: ByteSource {
 
     public init(_ bytes: [UInt8]) { storage = bytes }
 
+	package var bytes: [UInt8] { storage }
+
     public var count: Int { storage.count }
 
     public func read(_ range: Range<Int>, into buffer: UnsafeMutableRawBufferPointer) throws {

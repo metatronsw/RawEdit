@@ -85,6 +85,9 @@ public final class Document: TextBuffer {
         var ioBufferSize = 1 << 20
         /// Largest amount of overwritten data kept in memory so undo survives a save.
         var undoKeepLimit = 256 << 20
+		/// With more than this typed, pasted and kept of earlier content, a reload ends the undo history: otherwise a
+		/// file that is written again and again by another program would take ever more memory.
+		var reloadKeepLimit = 64 << 20
         /// A protected save moves data in steps of this size; each step goes through the journal.
         var journalBatchSize = 8 << 20
         /// The most separate runs of data in one such step.
@@ -268,7 +271,10 @@ public final class Document: TextBuffer {
     /// Drops all edits and undo history and shows the file as it is on disk now.
     /// Its size now decides again whether it goes into memory.
     /// With `assumeAppendOnly` (log following) a file that only grew keeps its line index.
-    public func reloadFromDisk(assumeAppendOnly: Bool = false) throws {
+	///
+	/// A document that is in memory and stays there can do better: `asEdit` is given the new content and makes it the
+	/// document's by edits. Then the undo history goes on, and undo brings the old content back.
+	public func reloadFromDisk(assumeAppendOnly: Bool = false, asEdit edit: (([UInt8]) throws -> Void)? = nil) throws {
         guard let path else { throw RawEditError.noPath }
         let oldIndex = indexes[0]
         // Opened first: if the file is gone, the document (and its lock) stays as it is.
@@ -288,6 +294,23 @@ public final class Document: TextBuffer {
             }
             throw error
         }
+		if let edit, diskCopy != nil, loaded.copy != nil, groupDepth == 0, journal.sealed == nil,
+			let source = loaded.source as? MemorySource
+		{
+			// The file has the new content already: nothing for the journal to keep.
+			let journals = journal.enabled
+			journalEpochEnded(keepsAddBuffer: true)
+			journal.enabled = false
+			defer { journal.enabled = journals }
+			try edit(source.bytes)
+			try keepOriginalBytesForUndo()
+			let keepsUndo = add.count <= tuning.reloadKeepLimit
+			lineIndexer.cancel()
+			rebase(onto: source, index: NewlineIndex(source: source, shift: tuning.lineChunkShift), keepUndo: keepsUndo)
+			if !keepsUndo { snapshotVersion += 1 }
+			adopt(loaded, stampBefore: before)
+			return
+		}
         lineIndexer.cancel()
 		let oldCount = count
         let source = loaded.source

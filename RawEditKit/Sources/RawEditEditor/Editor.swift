@@ -2354,25 +2354,49 @@ public final class Editor {
 			}
 		}
 
-		let old = prefix..<count - suffix
-		let middle = Array(new[prefix..<new.count - suffix])
+		let hunks = differences(
+			try snapshot.bytes(in: prefix..<count - suffix), at: prefix, new, in: prefix..<new.count - suffix)
 		func moved(_ offset: Int) -> Int {
-			if offset <= old.lowerBound { return offset }
-			if offset >= old.upperBound { return offset - old.count + middle.count }
-			return old.lowerBound
+			var growth = 0
+			for hunk in hunks {
+				let old = hunk.old
+				if offset < old.lowerBound { break }
+				if offset == old.lowerBound {
+					// Whole lines that come in before this one push it down; what else comes in here goes behind.
+					let pushes = old.isEmpty && offset > 0 && offset < count
+						&& new[hunk.new.lowerBound - 1] == 0x0A && new[hunk.new.upperBound - 1] == 0x0A
+					if !pushes { break }
+				} else if offset < old.upperBound {
+					return old.lowerBound + growth
+				}
+				growth += hunk.new.count - old.count
+			}
+			return offset + growth
 		}
 		let newCursor = moved(cursor)
 		let newTop = moved(topOffset)
 		// A selection that the change cuts into is given up.
-		var newAnchor = anchor
-		if let selected = selection, selected.overlaps(old) || (old.isEmpty && selected.contains(old.lowerBound)) {
+		var newAnchor = anchor.map(moved)
+		if let selected = selection,
+			hunks.contains(where: { selected.overlaps($0.old) || ($0.old.isEmpty && selected.contains($0.old.lowerBound)) })
+		{
 			newAnchor = nil
-		} else {
-			newAnchor = anchor.map(moved)
 		}
 
-		document.replace(old, with: middle)
-		didEdit(at: old.lowerBound, removed: old.count, inserted: middle.count)
+		let first = hunks[0], last = hunks[hunks.count - 1]
+		if hunks.count == 1 {
+			document.replace(first.old, with: Array(new[first.new]))
+		} else {
+			var bytes: [UInt8] = [], ends: [Int] = []
+			for hunk in hunks {
+				bytes.append(contentsOf: new[hunk.new])
+				ends.append(bytes.count)
+			}
+			document.replace(ranges: hunks.map { $0.old }, with: bytes, ends: ends)
+		}
+		didEdit(
+			at: first.old.lowerBound, removed: last.old.upperBound - first.old.lowerBound,
+			inserted: last.new.upperBound - first.new.lowerBound)
 		cursor = newCursor
 		anchor = newAnchor
 		let shift = topShift
@@ -2383,6 +2407,56 @@ public final class Editor {
 		}
 		topShift = shift
 		return true
+	}
+
+	/// The places where `old`, which starts at `offset` of the document, differs from the part `range` of `new`: each
+	/// as small as it can be, in order, as places in the document and in `new`. At least one.
+	private func differences(_ old: [UInt8], at offset: Int, _ new: [UInt8], in range: Range<Int>) -> [LineDiff.Hunk] {
+		var hunks = old.isEmpty || range.isEmpty ? [] : LineDiff.hunks(from: old, to: Array(new[range]))
+		// Very many places cost more than what lies between them.
+		if hunks.isEmpty || hunks.count > 1000 { hunks = [LineDiff.Hunk(old: 0..<old.count, new: 0..<range.count)] }
+		var end = range.lowerBound
+		for i in 0..<hunks.count {
+			var a = hunks[i].old, b = hunks[i].new
+			b = b.lowerBound + range.lowerBound..<b.upperBound + range.lowerBound
+			// What is the same at either side, in whole characters.
+			var same = 0
+			while same < min(a.count, b.count), old[a.lowerBound + same] == new[b.lowerBound + same] { same += 1 }
+			var steps = 0
+			func continues(_ byte: UInt8) -> Bool { byte & 0xC0 == 0x80 }
+			while same > 0, steps < 4,
+				(same < a.count && continues(old[a.lowerBound + same])) || (same < b.count && continues(new[b.lowerBound + same]))
+			{
+				same -= 1
+				steps += 1
+			}
+			a = a.lowerBound + same..<a.upperBound
+			b = b.lowerBound + same..<b.upperBound
+			same = 0
+			while same < min(a.count, b.count), old[a.upperBound - 1 - same] == new[b.upperBound - 1 - same] { same += 1 }
+			steps = 0
+			while same > 0, steps < 4, continues(new[b.upperBound - same]) {
+				same -= 1
+				steps += 1
+			}
+			a = a.lowerBound..<a.upperBound - same
+			b = b.lowerBound..<b.upperBound - same
+			// Only in, or only out: the same change often fits a little before too, and there it is one of whole lines.
+			if a.isEmpty != b.isEmpty {
+				let count = max(a.count, b.count), most = min(count, b.lowerBound - end)
+				var back = 0
+				while back < most, b.lowerBound - back > 0, new[b.lowerBound - back - 1] != 0x0A,
+					new[b.lowerBound - back - 1] == (a.isEmpty ? new[b.upperBound - back - 1] : old[a.upperBound - back - 1])
+				{ back += 1 }
+				if b.lowerBound - back == 0 || new[b.lowerBound - back - 1] == 0x0A {
+					a = a.lowerBound - back..<a.upperBound - back
+					b = b.lowerBound - back..<b.upperBound - back
+				}
+			}
+			end = b.upperBound
+			hunks[i] = LineDiff.Hunk(old: a.lowerBound + offset..<a.upperBound + offset, new: b)
+		}
+		return hunks
 	}
 
 	/// Makes changes that somebody else made (see `TextBuffer.apply`). The cursor, the

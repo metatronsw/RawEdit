@@ -178,6 +178,7 @@ public final class Session {
 	private var blocksFailed: Int?
     private var runningIndexer: LineIndexer?
     private var warnedAboutExternalChange = false
+	private var sawEmptyFile = false
     /// The journal problem the user has been told about.
     private var reportedJournalProblem: CodedText?
     /// Last bytes of the file as we know it, to tell "appended to" from "rewritten".
@@ -622,28 +623,51 @@ public final class Session {
         }
         guard case .none = interaction else { return false }
         do {
+			let size = document.sizeOnDisk()
+			// Caught between being emptied and being written again, most likely: a second later it is clear.
+			if size == 0, document.count > 0, !sawEmptyFile {
+				sawEmptyFile = true
+				return false
+			}
+			sawEmptyFile = false
             let wasAtEnd = editor.cursor == document.count
             // Only growth with an unchanged old tail is treated as "appended" (keeps the line index).
             var appended = false
-            if let sample = tailSample, let size = document.sizeOnDisk(), size >= document.count,
+            if let sample = tailSample, let size, size >= document.count,
                 let path = document.path, let fresh = try? FileSource(path: path),
                 sample.range.upperBound <= fresh.count, (try? fresh.bytes(in: sample.range)) == sample.bytes
             {
                 appended = true
             }
-            try document.reloadFromDisk(assumeAppendOnly: appended)
-            if wasAtEnd { try editor.goTo(offset: document.count) } else { try editor.reveal() }
+			let (isInPlace, isOther) = try reload(assumeAppendOnly: appended)
+			if wasAtEnd, editor.cursor != document.count {
+				try editor.goTo(offset: document.count)
+			} else if !isInPlace {
+				try editor.reveal()
+			}
             // What was reloaded may begin with another `#!` line.
             editor.chooseLanguage(forPath: document.path)
-            say(appended ? .fileGrew : .fileReloaded)
+			if isOther { say(appended ? .fileGrew : .fileReloaded) }
             warnedAboutExternalChange = false
             rememberTail()
             startIndexer()
+			return isOther
         } catch {
             say(.reloadFailed, ["error": .error(error)])
         }
         return true
     }
+
+	/// Shows the file as it is on disk now. In memory only what differs is changed (`isInPlace`): the cursor and the view
+	/// stay with their text, and it can be undone. `isOther` is false if the content is the same as before.
+	private func reload(assumeAppendOnly: Bool = false) throws -> (isInPlace: Bool, isOther: Bool) {
+		var isInPlace = false, isOther = true
+		try document.reloadFromDisk(assumeAppendOnly: assumeAppendOnly) { [editor] content in
+			isInPlace = true
+			isOther = try editor.replaceContent(with: content)
+		}
+		return (isInPlace, isOther)
+	}
 
     // MARK: Questions
 
@@ -1426,7 +1450,8 @@ public final class Session {
                 if answer == "o" { performSave(mode: mode, force: true, unprotected: unprotected, then: then) }
                 if answer == "r" {
                     do {
-                        try document.reloadFromDisk()
+						_ = try reload()
+						warnedAboutExternalChange = false
                         editor.chooseLanguage(forPath: document.path)
                         try editor.reveal()
                         rememberTail()

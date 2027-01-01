@@ -46,15 +46,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 	private static let pageLookKey = "HTMLLook"
 
-    /// The memory options are one choice for every window and for files opened later.
-    private func memoryChanged(in changed: DocumentWindowController) {
-        let chosen = changed.session.document.options
-        options.memory = chosen.memory
-        options.memoryLimit = chosen.memoryLimit
-        for controller in controllers where controller !== changed {
-            controller.setMemoryOptions(chosen.memory, limit: chosen.memoryLimit)
-        }
-    }
+	private static let memoryKey = "Memory", memoryLimitKey = "MemoryLimit"
+	private static let memoryNames: [(name: String, kind: Document.Options.Memory)] = [
+		("automatic", .automatic), ("always", .always), ("never", .never),
+	]
+
+	/// The memory options are one choice for every window and for files opened later, remembered between runs.
+	func setMemory(_ memory: Document.Options.Memory, limit: Int) {
+		options.memory = memory
+		options.memoryLimit = limit
+		UserDefaults.standard.set(AppDelegate.memoryNames.first { $0.kind == memory }?.name, forKey: AppDelegate.memoryKey)
+		UserDefaults.standard.set(limit, forKey: AppDelegate.memoryLimitKey)
+		for controller in controllers { controller.setMemoryOptions(memory, limit: limit) }
+		if hasSettings { settingsWindow.update(memory: memory, limit: limit) }
+	}
+
+	/// As remembered, unless the command line says otherwise for this run.
+	func recallMemory(arguments: [String]) {
+		guard !arguments.contains(where: { ["--memory", "--no-memory", "--memory-limit"].contains($0) }) else { return }
+		let defaults = UserDefaults.standard
+		if let name = defaults.string(forKey: AppDelegate.memoryKey), let known = AppDelegate.memoryNames.first(where: { $0.name == name }) {
+			options.memory = known.kind
+		}
+		let limit = defaults.integer(forKey: AppDelegate.memoryLimitKey)
+		if limit > 0 { options.memoryLimit = limit }
+	}
+
+	var memoryOptions: (Document.Options.Memory, Int) { (options.memory, options.memoryLimit) }
+
+	private var hasSettings = false
+	private(set) lazy var settingsWindow: SettingsWindow = {
+		hasSettings = true
+		let settings = SettingsWindow()
+		settings.onMemory = { [weak self] in self?.setMemory($0, limit: $1) }
+		return settings
+	}()
+
+	@objc func showSettings(_ sender: Any?) { settingsWindow.show(memory: options.memory, limit: options.memoryLimit) }
 
 	/// Markdown pages are shown in WebKit instead of by RawEdit itself.
 	private static let webKitKey = "MarkdownWebKit"
@@ -159,6 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .help: print(LaunchOptions.usage)
         case .failure(let text): launchProblem = text
         }
+		recallMemory(arguments: CommandLine.arguments)
         let remembered = UserDefaults.standard.object(forKey: AppDelegate.lineNumbersKey) as? Bool ?? true
         lineNumbers = remembered && options.lineNumbers
 		endMarks = options.tildes && UserDefaults.standard.object(forKey: AppDelegate.endMarksKey) as? Bool ?? true
@@ -316,7 +345,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         controller.onShowHelp = { [weak self] in self?.showKeys(nil) }
         controller.onToggleLineNumbers = { [weak self] in self?.toggleLineNumbers() }
 		controller.onToggleEndMarks = { [weak self] in self?.toggleEndMarks() }
-        controller.onMemoryChanged = { [weak self] changed in self?.memoryChanged(in: changed) }
+        controller.onMemoryChanged = { [weak self] changed in
+			let chosen = changed.session.document.options
+			self?.setMemory(chosen.memory, limit: chosen.memoryLimit)
+		}
 		controller.onPageMode = { UserDefaults.standard.set($1.rawValue, forKey: $0.rawValue) }
 		controller.onToggleWebKit = { [weak self] in self?.toggleWebKit() }
 		controller.setWebKit(usesWebKit)
@@ -436,8 +468,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
           In Options: encoding, locking the file, safe save (saves that have to move data write a new copy
           instead of shifting it inside the file), the screens of text kept ready, which files are read
           into memory, finding in any case and by regular expressions, and the edit journal.
-          The memory choices are for every window, and count from the next file that is
-          opened or reloaded: a file that is open stays as it is.
+          The memory choices are for every window and remembered; they are in RawEdit > Settings (⌘,) too.
+          They count from the next file that is opened or reloaded: a file that is open stays as it is.
 
         The terminal version's keys work here too
           Ctrl-S save   Ctrl-Q close   Ctrl-Z / Ctrl-Y undo / redo   Ctrl-F find   Ctrl-R replace
@@ -456,7 +488,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         the file when saving; the message after a save tells how much was written.
 
         MEM in the status bar: the file was read into memory and no longer depends on the
-        file on disk; undo survives every save. Files up to 10 MB are; on the command line
+        file on disk; undo survives every save. When another program changes the file, what differs
+        is taken over within a second (if nothing is unsaved): the cursor and the view stay with
+        their text, and undo brings the old text back. Files up to 10 MB are in memory, or as
+        RawEdit > Settings says; on the command line
         --memory-limit SIZE (64M) sets another limit, --memory reads any file, --no-memory none.
 
         Edit journal (Options menu): every edit is written at once to NAME.rawedit-journal
@@ -536,6 +571,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let app = menu("RawEdit")
         add(app, "About RawEdit", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
         app.addItem(.separator())
+		add(app, "Settings…", #selector(showSettings(_:)), ",")
+		app.addItem(.separator())
         add(app, "Hide RawEdit", #selector(NSApplication.hide(_:)), "h")
         add(app, "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
         add(app, "Show All", #selector(NSApplication.unhideAllApplications(_:)))

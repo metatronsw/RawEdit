@@ -446,6 +446,11 @@ Lekérdezés: `Document.isInMemory`; az állapotsorban `MEM` (mindkét felülete
   tartalom egy új `MemorySource` lesz (a tábla egy darabra esik össze), a
   visszavonási rekordok által hivatkozott régi eredeti részek pedig egyszer
   átmásolódnak a hozzáadott pufferbe (`keepOriginalBytesForUndo`).
+- **Kíméletes újratöltés** (2027-01-01, `Session.reload`, `Document.reloadFromDisk(asEdit:)`): memóriában lévő
+  dokumentumnál csak az eltérő helyek cserélődnek, egy visszavonási lépésként (`Editor.replaceContent`, soronként a
+  `LineDiff` keresi meg őket): a kurzor, a kép és a visszavonás megmarad. Ilyenkor a napló áll, mert a fájlban már az új
+  tartalom van. 64 MB (`reloadKeepLimit`) gyűjtött szöveg fölött az előzmény elvész. Az üresen talált fájlt a `tick`
+  csak a következő másodpercben hiszi el. Mérve: 10 MB, 20 helyen változva: 0,05 s. Fájlból olvasónál a régi út maradt.
 - **Külső változás**: a figyelés a `FileStamp` alapján ugyanaz. A bélyeg a
   beolvasás *előtti*, hogy az olvasás közbeni változás később feltűnjön. Ha a fájl
   eltűnt, a `tick()` egyszer figyelmeztet, és nem próbál újratölteni (ez fájl
@@ -456,8 +461,9 @@ Lekérdezés: `Document.isInMemory`; az állapotsorban `MEM` (mindkét felülete
   megnyitáskor vagy újratöltéskor számít, és ezt az üzenet ki is mondja
   (`Session.memoryNotice`). A fájlból memóriába olvasott dokumentum mentéskor is
   ott marad, ha közben `.never` lett a beállítás. A Macen ez egy közös választás
-  minden ablakra és a később megnyitott fájlokra (`AppDelegate.memoryChanged`);
-  futások között nem jegyzi meg.
+  minden ablakra és a később megnyitott fájlokra (`AppDelegate.setMemory`);
+  2027-01-01 óta megjegyzi („Memory”, „MemoryLimit”), a parancssori kapcsoló
+  csak az adott futásra szól. A RawEdit > Settings… (⌘,, `SettingsWindow.swift`) ugyanezt állítja, MB-ban.
 - **Zárolás futás közben** (`Document.setLocked`): memóriában lévő dokumentumnál a
   fájl csak a zár kedvéért nyílik meg újra (`DiskCopy.lockFile`).
 - A tesztek a `RawEditKit/Tests/RawEditCoreTests/MemoryTests.swift`-ben vannak; a régi
@@ -640,8 +646,8 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 334 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 212, motor 30, nézet 24, HTML 13, Markdown
-  24, programok 31). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
+- `make test`: 341 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 218, motor 30, nézet 24, HTML 13, Markdown
+  24, programok 32). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az
