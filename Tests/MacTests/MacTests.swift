@@ -317,7 +317,7 @@ func questionsAreAskedInSheets() async throws {
     try await answer("0x4")
     #expect(controller.session.editor.cursor == 4)
 
-    // Closing with changes asks; the second answer is "discard".
+    // Closing with changes asks; the second answer is "delete".
     var closed = false
     controller.onClose = { _ in closed = true }
     window.performClose(nil)
@@ -326,7 +326,7 @@ func questionsAreAskedInSheets() async throws {
     #expect(!closed && window.isVisible)
     window.performClose(nil)
     try await pause()
-    try await press("Don't Save")
+    try await press("Delete")
     #expect(closed && !window.isVisible)
 }
 

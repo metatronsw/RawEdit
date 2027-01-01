@@ -55,7 +55,8 @@ public enum Command: Equatable, Sendable {
 
     // File
     case save
-    case saveAs(path: String)
+	/// Another encoding than the document's: the text is written in that one, and the document goes on with it.
+	case saveAs(path: String, encoding: TextEncoding? = nil)
     /// Close this document; asks first if there are unsaved changes.
     case quit
 

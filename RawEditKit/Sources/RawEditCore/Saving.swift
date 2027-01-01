@@ -201,6 +201,56 @@ extension Document {
 		}
     }
 
+	// MARK: Content that is not the document's any more
+
+	/// Where to write what `save(to:written:)` is to put in place: beside the file, or in a folder of our own.
+	public func placeForNewContent(of newPath: String) throws -> String {
+		let target = Document.destination(of: newPath), name = ".rawedit-\(UUID().uuidString).tmp"
+		if Document.canCreate(target + name) { return target + name }
+		guard FileManager.default.isWritableFile(atPath: target), let own = ownFile(JournalLocation.ownName(for: target) + name) else {
+			throw RawEditError.io(operation: "create", path: target, reason: String(cString: strerror(EACCES)))
+		}
+		try FileManager.default.createDirectory(
+			atPath: (own as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+		return own
+	}
+
+	/// "Save as" with other bytes than the document has: the same text in another encoding. They are in the file
+	/// `written` already, which becomes `newPath`. The document goes on with that, and its undo history ends.
+	public func save(to newPath: String, written: String) throws {
+		let manager = FileManager.default, target = Document.destination(of: newPath)
+		try Document.coordinated(newPath, options, writes: true) {
+			if let permissions = (try? manager.attributesOfItem(atPath: target))?[.posixPermissions] {
+				try? manager.setAttributes([.posixPermissions: permissions], ofItemAtPath: written)
+			}
+			if (written as NSString).deletingLastPathComponent != (target as NSString).deletingLastPathComponent {
+				try writeCopy(written, over: target, progress: nil)
+				try? manager.removeItem(atPath: written)
+				return
+			}
+			#if os(Windows)
+			if manager.fileExists(atPath: target) {
+				_ = try manager.replaceItemAt(URL(fileURLWithPath: target), withItemAt: URL(fileURLWithPath: written))
+			} else {
+				try manager.moveItem(atPath: written, toPath: target)
+			}
+			#else
+			if rename(written, target) != 0 {
+				throw RawEditError.io(operation: "rename", path: target, reason: String(cString: strerror(errno)))
+			}
+			#endif
+		}
+		let before = path
+		path = newPath
+		do {
+			try reloadFromDisk()
+			journal.hosted = nil
+		} catch {
+			path = before
+			throw error
+		}
+	}
+
 	// MARK: Where nothing can be put beside the file
 
 	/// A folder of our own, for what cannot be beside the file.

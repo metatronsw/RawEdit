@@ -307,6 +307,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         controller.onOpenFiles = { [weak self, weak controller] paths in
             for path in paths { self?.open(path: path, on: controller) }
         }
+		controller.recentFolders = { [weak self] in
+			var seen = Set<URL>()
+			return (self?.recentFiles() ?? []).map { $0.deletingLastPathComponent() }.filter { seen.insert($0).inserted }
+		}
 		controller.onPathChanged = { [weak self] in self?.noteRecent($0) }
 		controller.onFrameChanged = { [weak self] in self?.noteFrame(of: $0) }
         controller.onShowHelp = { [weak self] in self?.showKeys(nil) }
@@ -383,6 +387,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Files
           ⌘N  new          ⌘O  open          ⌘S  save          ⇧⌘S  save as          ⌘W  close
           Files can also be dropped on a window; File > Open Recent has the last ones.
+          Save As can write another encoding: the text is converted, and undo begins anew. It asks first if
+          there are characters that the encoding does not have.
 
         Editing
           ⌘Z  undo         ⇧⌘Z  redo         ⌘X ⌘C ⌘V  cut, copy, paste      ⌘A  select all

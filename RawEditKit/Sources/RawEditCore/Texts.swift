@@ -91,6 +91,7 @@ extension TextCode {
 		case .askNotProtected: return "This save cannot be protected ({reason}); interrupting it would damage the file."
 		case .answerSaveAnyway: return "save anyway"
 		case .askUnsaved: return "There are unsaved changes."
+		case .askLost: return "{count} characters do not exist in {name}: each would be saved as a ?."
 		case .answerSaveAndQuit: return "save and quit"
 
 		// Labels where a line of text is asked for
@@ -149,6 +150,8 @@ extension TextCode {
 		case .savedCopy: return "Saved: wrote a new copy ({size})"
 		case .undoCleared: return " (undo history cleared)"
 		case .savedAs: return "Saved {size} to {path}"
+		case .savedConverted: return "Saved {size} to {path} in {name} (undo history cleared)"
+		case .converting: return "Writing in {name}… {percent}% (Esc cancels)"
 		case .saveFailed: return "Save failed: {error}"
 		case .saving: return "Saving… {percent}% of {size}"
 

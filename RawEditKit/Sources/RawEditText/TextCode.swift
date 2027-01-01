@@ -82,6 +82,7 @@ public enum TextCode: String, CaseIterable, Sendable {
 	case askNotProtected = "ask.notProtected"
 	case answerSaveAnyway = "answer.saveAnyway"
 	case askUnsaved = "ask.unsaved"
+	case askLost = "ask.lost"
 	case answerSaveAndQuit = "answer.saveAndQuit"
 
 	// Labels where a line of text is asked for
@@ -140,6 +141,8 @@ public enum TextCode: String, CaseIterable, Sendable {
 	case savedCopy = "message.savedCopy"
 	case undoCleared = "message.undoCleared"
 	case savedAs = "message.savedAs"
+	case savedConverted = "message.savedConverted"
+	case converting = "message.converting"
 	case saveFailed = "message.saveFailed"
 	case saving = "message.saving"
 

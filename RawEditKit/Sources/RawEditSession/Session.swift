@@ -167,6 +167,8 @@ public final class Session {
 	private var findPrompt: (id: Int, thenReplace: Bool)?
     private var jobID = 0
     private var busyCancel: CancelFlag?
+	private var conversion: Conversion?
+	private var answeredEncoding: TextEncoding?
     private var interactionID = 0
     private var prefetching = false
     private var measuring = false
@@ -404,12 +406,12 @@ public final class Session {
 		}
     }
 
-    private func beginBusy(_ code: TextCode) -> (id: Int, cancel: CancelFlag) {
+    private func beginBusy(_ code: TextCode, _ values: [String: CodedText.Value] = [:]) -> (id: Int, cancel: CancelFlag) {
         jobID += 1
         interactionID += 1
         let cancel = CancelFlag()
         busyCancel = cancel
-        interaction = .busy(id: interactionID, text: texts.string(CodedText(code)))
+        interaction = .busy(id: interactionID, text: texts.string(CodedText(code, values)))
         return (jobID, cancel)
     }
 
@@ -519,6 +521,44 @@ public final class Session {
             replacement = nil
             say(.error, ["error": .plain(text)])
             return true
+		case .converting(let id, let percent):
+			guard id == jobID, case .busy(let shown, _) = interaction, let conversion else { return false }
+			interaction = .busy(id: shown, text: texts.string(CodedText(
+				.converting, ["name": .plain(conversion.encoding.displayName), "percent": .number(percent)])))
+			return true
+		case .converted(let id, let result):
+			guard id == jobID, isBusy, let conversion else {
+				// Cancelled at the last moment.
+				try? FileManager.default.removeItem(atPath: result.written)
+				return false
+			}
+			interaction = .none
+			self.conversion = nil
+			let drop = { _ = try? FileManager.default.removeItem(atPath: result.written) }
+			guard result.version == document.version else {
+				drop()
+				say(.changedMeanwhile)
+				return true
+			}
+			if !result.hasChanged {
+				// The same bytes in both: an ordinary save, which keeps the undo history.
+				drop()
+				editor.encoding = conversion.encoding
+				let asks = confirmsOverwrite
+				confirmsOverwrite = false
+				saveAs(conversion.target, then: conversion.then)
+				confirmsOverwrite = asks
+			} else if result.lost > 0 {
+				choose(
+					CodedText(.askLost, ["count": .number(result.lost), "name": .plain(conversion.encoding.displayName)]),
+					[("y", CodedText(.answerSaveAnyway)), ("n", CodedText(.answerCancel))]
+				) { [self] answer in
+					if answer == "y" { finish(conversion, result) } else { drop() }
+				}
+			} else {
+				finish(conversion, result)
+			}
+			return true
         case .found(let id, let range, let version):
             guard id == jobID, isBusy else { return false }
             interaction = .none
@@ -631,6 +671,13 @@ public final class Session {
         prompt.done(text)
     }
 
+	/// The same for `.savePath`, with the encoding to save in.
+	public func answer(savePath path: String, encoding: TextEncoding) {
+		answeredEncoding = encoding
+		answer(prompt: path)
+		answeredEncoding = nil
+	}
+
     /// The user's answer to the choice that `interaction` shows; nil if they
     /// cancelled. A key that is not one of the options is ignored.
     public func answer(choice key: Character?) {
@@ -685,7 +732,7 @@ public final class Session {
 			try editor.cut()
 
 		case .save: save()
-		case .saveAs(let path): saveAs(path)
+		case .saveAs(let path, let encoding): saveAs(path, encoding: encoding)
 		case .quit: quit()
 
 		case .find: promptFind(thenReplace: false)
@@ -1203,7 +1250,9 @@ public final class Session {
         guard document.path != nil else {
             ask(.askSaveAs, kind: .savePath) { [self] answer in
                 guard let path = answer, !path.isEmpty else { return }
-                saveAs(path, then: then)
+				let encoding = answeredEncoding
+				answeredEncoding = nil
+				saveAs(path, encoding: encoding, then: then)
             }
             return
         }
@@ -1236,9 +1285,10 @@ public final class Session {
     }
 
     /// Writes the whole document to another file and goes on with that one.
-    private func saveAs(_ path: String, then: (() -> Void)? = nil) {
+	private func saveAs(_ path: String, encoding: TextEncoding? = nil, then: (() -> Void)? = nil) {
         let target = (path as NSString).expandingTildeInPath
         let write = { [self] in
+			if let encoding, encoding != editor.encoding { return convert(to: encoding, target: target, then: then) }
             do {
                 try document.save(to: target, progress: progressReporter())
                 editor.chooseLanguage(forPath: target)
@@ -1262,6 +1312,73 @@ public final class Session {
             if answer == "o" { write() }
         }
     }
+
+	/// A "save as" in another encoding, while its file is being written.
+	private struct Conversion {
+		var target: String
+		var written: String
+		var encoding: TextEncoding
+		var then: (() -> Void)?
+	}
+
+	/// What the writing of it came to.
+	struct Converted: Sendable {
+		var written: String
+		var lost: Int
+		var hasChanged: Bool
+		var cursor: Int
+		var version: Int
+	}
+
+	/// Written in the background into a file of its own, whatever the size; only then is anything replaced.
+	private func convert(to encoding: TextEncoding, target: String, then: (() -> Void)?) {
+		let written: String
+		do {
+			written = try document.placeForNewContent(of: target)
+		} catch {
+			return say(.saveFailed, ["error": .error(error)])
+		}
+		let snapshot = document.snapshot(), version = document.version, old = editor.encoding, cursor = editor.cursor
+		let (id, cancel) = beginBusy(.converting, ["name": .plain(encoding.displayName), "percent": .number(0)])
+		conversion = Conversion(target: target, written: written, encoding: encoding, then: then)
+		background { post in
+			do {
+				var converter = TextConverter(from: old, to: encoding, mark: cursor)
+				var told = Date()
+				let isWritten = try snapshot.write(to: written, isCancelled: { cancel.isSet }) { position in
+					guard Date().timeIntervalSince(told) > 0.2 else { return }
+					told = Date()
+					post(.converting(id: id, percent: position * 100 / max(snapshot.count, 1)))
+				} changing: { converter.convert($0, isLast: $1) }
+				guard isWritten else { return }
+				post(.converted(id: id, Converted(
+					written: written, lost: converter.lost, hasChanged: converter.hasChanged, cursor: converter.newMark ?? 0,
+					version: version)))
+			} catch {
+				post(.failed(id: id, text: "\(error)"))
+			}
+		}
+	}
+
+	private func finish(_ conversion: Conversion, _ result: Converted) {
+		do {
+			try document.save(to: conversion.target, written: conversion.written)
+			editor.encoding = conversion.encoding
+			editor.chooseLanguage(forPath: conversion.target)
+			try editor.goTo(offset: min(result.cursor, document.count))
+			say(.savedConverted, [
+				"size": .plain(humanSize(document.count)), "path": .plain(conversion.target),
+				"name": .plain(conversion.encoding.displayName),
+			])
+			warnedAboutExternalChange = false
+			rememberTail()
+			startIndexer()
+			conversion.then?()
+		} catch {
+			try? FileManager.default.removeItem(atPath: conversion.written)
+			say(.saveFailed, ["error": .error(error)])
+		}
+	}
 
     /// The save runs on this thread, so progress is handed straight to the front end.
     private func progressReporter() -> (Int, Int) -> Void {
@@ -1364,6 +1481,8 @@ enum Note: Sendable {
     case found(id: Int, range: Range<Int>?, version: Int)
     case foundAll(id: Int, found: Editor.Replacements, version: Int)
     case failed(id: Int, text: String)
+	case converting(id: Int, percent: Int)
+	case converted(id: Int, Session.Converted)
     case indexProgress
 	/// The result of a `find` or `replaceAll` that a program asked for.
 	case requested(id: Int, result: Result<RequestResult, Error>, version: Int)

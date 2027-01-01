@@ -117,6 +117,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		window.isDocumentEdited = status.isModified
 		if hasFindPanel { findPanel.update() }
 		if session.document.path != pagePath { pathChanged() }
+		setChosenTags()
 
 		if session.isFinished {
 			close()
@@ -336,7 +337,8 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		switch interaction {
 		case .none, .busy: break
 		case .prompt(let prompt): if prompt.kind == .savePath { askForSavePath() } else { askForText(prompt) }
-		case .choice(let choice): askToChoose(choice)
+		case .choice(let choice):
+			if choice.coded.code == .askUnsaved, session.document.path == nil { askToKeep() } else { askToChoose(choice) }
 		}
 	}
 
@@ -397,36 +399,74 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
         }
     }
 
-    private func askForSavePath() {
-        let panel = NSSavePanel()
-        panel.canCreateDirectories = true
-        panel.beginSheetModal(for: window) { [weak self] response in
-            onMainThread {
-                guard let self else { return }
-                self.session.answer(prompt: response == .OK ? panel.url?.path : nil)
-                self.afterAnswer()
-            }
-        }
-    }
+	/// The sheet about saving that is up.
+	private(set) var saveSheet: SaveSheet?
+	/// Folders of files that were used lately, for that sheet.
+	var recentFolders: () -> [URL] = { [] }
+	/// Tags go onto the file once it is there.
+	private var chosenTags: (path: String, tags: [String])?
+
+	private func showSaveSheet(asksToKeep: Bool = false, done: @escaping (SaveSheet.Answer) -> Void) {
+		let sheet = SaveSheet(
+			file: session.document.path.map { URL(fileURLWithPath: $0) }, encoding: session.editor.encoding, asksToKeep: asksToKeep,
+			recentFolders: recentFolders())
+		saveSheet = sheet
+		sheet.begin(on: window) { [weak self] answer in
+			guard let self else { return }
+			self.saveSheet = nil
+			if case .save(let choice) = answer { self.chosenTags = (choice.file.path, choice.tags) }
+			done(answer)
+		}
+	}
+
+	private func setChosenTags() {
+		guard let (path, tags) = chosenTags, case .none = session.interaction else { return }
+		chosenTags = nil
+		// Saving did not work, or was given up.
+		guard session.document.path == path, !session.document.isModified else { return }
+		let file = NSURL(fileURLWithPath: path)
+		var before: AnyObject?
+		try? file.getResourceValue(&before, forKey: .tagNamesKey)
+		if tags != before as? [String] ?? [] { try? file.setResourceValue(tags, forKey: .tagNamesKey) }
+	}
+
+	private func askForSavePath() {
+		showSaveSheet { [weak self] answer in
+			guard let self else { return }
+			if case .save(let choice) = answer {
+				self.session.answer(savePath: choice.file.path, encoding: choice.encoding)
+			} else {
+				self.session.answer(prompt: nil)
+			}
+			self.afterAnswer()
+		}
+	}
+
+	/// A new document is being closed: whether to keep it, and where, is one question.
+	private func askToKeep() {
+		showSaveSheet(asksToKeep: true) { [weak self] answer in
+			guard let self else { return }
+			switch answer {
+			case .save(let choice):
+				self.session.answer(choice: "s")
+				self.session.answer(savePath: choice.file.path, encoding: choice.encoding)
+			case .delete: self.session.answer(choice: "d")
+			case .cancel: self.session.answer(choice: "c")
+			}
+			self.afterAnswer()
+		}
+	}
 
     // MARK: Menu commands
 
     @objc func saveDocument(_ sender: Any?) { perform(.save) }
 
     @objc func saveDocumentAs(_ sender: Any?) {
-        guard case .none = session.interaction else { return }
-        let panel = NSSavePanel()
-        panel.canCreateDirectories = true
-        if let path = session.document.path {
-            panel.directoryURL = URL(fileURLWithPath: path).deletingLastPathComponent()
-            panel.nameFieldStringValue = (path as NSString).lastPathComponent
-        }
-        panel.beginSheetModal(for: window) { [weak self] response in
-            onMainThread {
-                guard let self, response == .OK, let path = panel.url?.path else { return }
-                self.perform(.saveAs(path: path))
-            }
-        }
+        guard case .none = session.interaction, saveSheet == nil else { return }
+		showSaveSheet { [weak self] answer in
+			guard case .save(let choice) = answer else { return }
+			self?.perform(.saveAs(path: choice.file.path, encoding: choice.encoding))
+		}
     }
 
     @objc func undo(_ sender: Any?) { perform(.undo) }

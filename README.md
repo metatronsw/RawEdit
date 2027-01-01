@@ -194,6 +194,9 @@ above:
 RawEdit.app/Contents/MacOS/RawEdit --hex FILE +120
 ```
 
+**Save As** has the encoding beside the name and the folder: with another one than the file has, the text is converted
+(in the background, whatever its size), and what that encoding does not have is asked about first.
+
 **View > Font** sets the font of the text, for every window and remembered: any installed one of fixed width, since the
 text is drawn in a grid. A new window has the place and size of the one used last, also in the next run.
 

@@ -201,6 +201,9 @@ Rétegek, lefelé függnek:
 - `FindPanel.swift`: a keresés és a csere saját kis ablaka (nem lap, logó nélkül), a
   dokumentum fölött marad; a `Session` program felőli hívásait használja (`find`,
   `replaceFound`, `replaceAll`, `count`), nem a kérdéseit. A terminál a kérdéseknél maradt.
+- `SaveSheet.swift` (2027-01-01): a mentés lapja a TextEdit mintájára, saját ablakként, mert a rendszerének nincs nyilvános
+  harmadik gombja (a belső `_setDontSaveButtonTitle:` kipróbálva: nem jelenik meg). **Delete csak új, soha nem mentett
+  dokumentum bezárásakor van** (a felhasználó kérése); meglévő fájlnál a Save / Don't Save / Cancel kérdés maradt.
 - `StatusBarView.swift`: lábléc; a kattintható részek (`HoverButton`) egér alatt
   kiemelődnek, a mutató kézzé válik.
 - `AppDelegate.swift`: menük, megnyitás, kilépés, súgó. File > Open Recent a rendszer listájából. Az ablak helye és mérete
@@ -242,6 +245,9 @@ Rétegek, lefelé függnek:
   - Mérés: `RAWEDIT_REGEX_BENCH=fájl swift test … -c release --filter measureRegular`.
 - **Számlálás**: `Session.count` háttérszálon, a kereséstől függetlenül; kérés nélkül csak a
   `memoryLimit` méretéig (`countsUnasked`).
+- **Mentés más kódolásban** (`Command.saveAs(path:encoding:)`, `TextConverter`; a terminálban nincs hozzá kérdés): háttérben,
+  darabokban ír egy ideiglenes fájlba, és csak a végén cserél (`Document.save(to:written:)`); a visszavonás ilyenkor
+  elvész, kivéve ha egy bájt sem változott. Amit a kódolás nem ismer, arra előbb rákérdez (`askLost`).
 - **Be- és kihúzás** (`Indenting.swift`): az érintett sorok egyetlen cserével, egy
   visszavonási lépésben; 16 MB (`indentLimit`) kijelölés fölött nem fut. A terminálban
   behúzásra nincs billentyű (a Shift-Tab kihúz), és dupla kattintás sincs.
@@ -633,8 +639,8 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 324 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 206, motor 30, nézet 24, HTML 13, Markdown
-  24, programok 27). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
+- `make test`: 332 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 211, motor 30, nézet 24, HTML 13, Markdown
+  24, programok 30). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az
