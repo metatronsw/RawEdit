@@ -37,10 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		UserDefaults.standard.set(endMarks, forKey: AppDelegate.endMarksKey)
 	}
 
-	/// How the next Markdown file is shown: as the last one was.
-	private static let markdownModeKey = "MarkdownMode"
-	private var markdownMode: MarkdownSplitPanel.Mode {
-		UserDefaults.standard.string(forKey: AppDelegate.markdownModeKey).flatMap(MarkdownSplitPanel.Mode.init) ?? .source
+	/// How the next file of this kind is shown: as the last one was.
+	private func pageMode(_ kind: DocumentWindowController.PageKind) -> MarkdownSplitPanel.Mode {
+		UserDefaults.standard.string(forKey: kind.rawValue).flatMap(MarkdownSplitPanel.Mode.init) ?? .source
 	}
 
     /// The memory options are one choice for every window and for files opened later.
@@ -170,10 +169,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         controller.onToggleLineNumbers = { [weak self] in self?.toggleLineNumbers() }
 		controller.onToggleEndMarks = { [weak self] in self?.toggleEndMarks() }
         controller.onMemoryChanged = { [weak self] changed in self?.memoryChanged(in: changed) }
-		controller.onMarkdownMode = { UserDefaults.standard.set($0.rawValue, forKey: AppDelegate.markdownModeKey) }
+		controller.onPageMode = { UserDefaults.standard.set($1.rawValue, forKey: $0.rawValue) }
 		controller.onToggleWebKit = { [weak self] in self?.toggleWebKit() }
 		controller.setWebKit(usesWebKit)
-		controller.setMarkdownMode(markdownMode)
+		if let kind = controller.pageKind { controller.setPageMode(pageMode(kind)) }
         let window = controller.window
         window.setFrameAutosaveName("Document")
         if let front = controllers.last?.window {
@@ -274,8 +273,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
           ⌥⌘1  ⌥⌘2  ⌥⌘3  Markdown files: the text, the text and its preview, only the preview. The preview
           follows the text; Go to Heading (Go menu) moves both, Show in Text (right click) goes back to the text.
           With only the preview in view ⌘F finds on it; ⌘P prints it. Pictures come from the disk or the text, nothing
-          is loaded from the network, and raw HTML is left out. The preview is drawn by RawEdit itself; View > Markdown
+          is loaded from the network, and raw HTML is left out. The preview is drawn by RawEdit itself; View > Preview
           can show it in WebKit instead (up to 2 MB).
+          HTML files have their web page there in the same way, made from the text as it is, saved or not. Styles,
+          pictures and scripts come from the folder of the site: the outermost one above the file with an index.html.
+          At first no script runs and nothing comes from the network; View > Preview allows both for the window.
+          ⌥⌘R loads the page again after another file of the site has changed.
           Syntax colours by file extension, name or #! line: JSON, XML, HTML, CSS, Markdown, shell scripts,
           configuration files; JavaScript, Swift up to 256 KB.
 
@@ -464,13 +467,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         option(add(view, "Wrap at Column…", #selector(Window.chooseWrapColumn(_:))), "--wrap-column")
         view.addItem(.separator())
-		let markdown = NSMenu(title: "Markdown")
-		add(view, "Markdown", nil).submenu = markdown
-		add(markdown, "Text Only", #selector(Window.chooseMarkdownMode(_:)), "1", [.command, .option], tag: 0)
-		add(markdown, "Text and Preview", #selector(Window.chooseMarkdownMode(_:)), "2", [.command, .option], tag: 1)
-		add(markdown, "Preview Only", #selector(Window.chooseMarkdownMode(_:)), "3", [.command, .option], tag: 2)
-		markdown.addItem(.separator())
-		add(markdown, "Preview in WebKit", #selector(Window.toggleWebKit(_:)))
+		// Of Markdown and HTML files; which one it was is remembered for each by itself.
+		let preview = NSMenu(title: "Preview")
+		add(view, "Preview", nil).submenu = preview
+		add(preview, "Text Only", #selector(Window.choosePageMode(_:)), "1", [.command, .option], tag: 0)
+		add(preview, "Text and Preview", #selector(Window.choosePageMode(_:)), "2", [.command, .option], tag: 1)
+		add(preview, "Preview Only", #selector(Window.choosePageMode(_:)), "3", [.command, .option], tag: 2)
+		preview.addItem(.separator())
+		add(preview, "HTML: Reload Page", #selector(Window.reloadPage(_:)), "r", [.command, .option])
+		add(preview, "HTML: Run Scripts (This Window)", #selector(Window.toggleScripts(_:)))
+		add(preview, "HTML: Load from the Network (This Window)", #selector(Window.toggleNetwork(_:)))
+		preview.addItem(.separator())
+		add(preview, "Markdown: Show in WebKit", #selector(Window.toggleWebKit(_:)))
         view.addItem(.separator())
         add(view, "Bigger", #selector(biggerText(_:)), "+")
         add(view, "Smaller", #selector(smallerText(_:)), "-")

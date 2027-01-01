@@ -48,7 +48,7 @@ make                      # optimalizált build: .build/release/rawedit
 make run FILE=valami.txt  # ARGS="--hex" kapcsolókat ad át
 make test                 # minden teszt: előbb a közös mag (RawEditKit), aztán a felületek
 make test-kit             # csak a közös mag tesztjei
-make test-views           # a RawEditViews és a két Markdown-csomag tesztjei (macOS)
+make test-views           # a RawEditViews, a két Markdown-csomag és a RawEditHTML tesztjei (macOS)
 make app                  # macOS: RawEdit.app ebbe a mappába (ad hoc aláírással)
 make debug-app            # ugyanaz optimalizálás nélkül, ellenőrzésekkel
 make run-app FILE=...     # macOS: megépíti és megnyitja
@@ -73,7 +73,7 @@ make static               # Linux: --static-swift-stdlib (a fejlesztői gépen n
 
 ## Felépítés
 
-Öt Swift-csomag van egy tárban:
+Hat Swift-csomag van egy tárban:
 
 - **`RawEditKit/`**: a közös mag, önálló csomag (macOS, iOS, Linux), függőség nélkül.
   Más projekt (ThinkNodes) helyi útvonalról húzza be; külön tárat a felhasználó most
@@ -86,6 +86,9 @@ make static               # Linux: --static-swift-stdlib (a fejlesztői gépen n
 - **`RawEditMarkdownEngine/`**: a bemásolt cmark-gfm (C) és a `MarkdownHTML.render`; csak a
   RawEdit appé és a ThinkNodesé (2026-12-31 óta). **Swift-cmark mellé nem húzható be**: a két
   példány C-nevei ütköznének; a ThinkNodes azt már elhagyta.
+- **`RawEditHTML/`** (2027-01-01): a HTML-fájl weblapja szerkesztés közben, WebKitben, csak macOS. Két termék: a
+  `RawEditHTML` (`HTMLPreview`) semmitől nem függ, a `RawEditHTMLPanel` teszi a szerkesztő mellé. **A ThinkNodesnak nem
+  kell: más csomag nem függhet tőle** (a felhasználó kérése), csak a RawEdit app. Leírása: `RawEditHTML/README.md`.
 - **a gyökér `Package.swift`**: a programok (`rawedit`, `RawEditMac`), a magra építve.
   A tesztjeik: `Tests/TerminalTests`, `Tests/MacTests`.
 
@@ -274,7 +277,7 @@ A `PLAN-NATIVE.md` 3. lépése; az eredménye és a mérések a 12.9-ben. Ami a 
 
 A `PLAN-NATIVE.md` 7–12. lépése, az eredmények ott a 12.13–12.18-ban. Ami a kódból nem látszik azonnal:
 
-- **Az app alapból a saját lapot mutatja** (`MarkdownView`, Core Text); a WebKites a View > Markdown > Preview in
+- **Az app alapból a saját lapot mutatja** (`MarkdownView`, Core Text); a WebKites a View > Preview > Markdown: Show in
   WebKit alatt van, arra vonatkozik a következő fejezet nagy része. Közös vezérlő mindkét rendszeren: `PageController`.
 - **`RawEditPage`**: csak a látható blokkok tördelődnek, a többi magassága becslés (`guess`). A sorok azért egyeznek
   más klienssel, mert a szélességet a betű táblázata adja, alávágás és összevont betű nélkül; ezeket bekapcsolni tilos.
@@ -297,7 +300,7 @@ A `PLAN-NATIVE.md` 7–12. lépése, az eredmények ott a 12.13–12.18-ban. Ami
 
 ## A WebKites Markdown-nézet és a motor (2026-12-30)
 
-A terv a `PLAN-MARKDOWN.md`. View > Markdown (⌥⌘1–3), csak a Macen; a mód megmarad
+A terv a `PLAN-MARKDOWN.md`. View > Preview (⌥⌘1–3), csak a Macen; a mód megmarad
 (`UserDefaults`, „MarkdownMode”), Go > Go to Heading. Ami a kódból nem látszik azonnal:
 
 - **A cmark forrása változatlan**; frissíteni a fájlok újramásolásával kell (a csomag
@@ -326,6 +329,22 @@ A terv a `PLAN-MARKDOWN.md`. View > Markdown (⌥⌘1–3), csak a Macen; a mód
   folyamatban. Ezért 2 MB a korlát; közben mindig csak a legújabb szöveg kerül sorra.
 - Nincs: a forrás követése a lapról, HTML-kivitel,
   Mermaid, képletek, iPad. Hálózati kép (pl. jelvény) szándékosan nem látszik.
+
+## A HTML-fájl weblapja (2027-01-01)
+
+View > Preview, ugyanazokkal a billentyűkkel, mint a Markdown; a módja külön megmarad („HTMLMode”). A felhasználó
+döntései: a szkript és a hálózat alapból tiltva, a kapcsolójuk csak az ablakra szól és nem jegyződik meg (másik
+fájlnál visszaáll); helyi fájl a webhely mappájából jöhet (`HTMLFiles.site`). Ami a kódból nem látszik azonnal:
+
+- **Minden a `rawedit-page:` sémán át jön**: a lap maga a memóriából, a többi a lemezről. Minden szerkesztés teljes
+  újratöltés; a görgetés helyét a mi szkriptünk még az első kirajzolás előtt visszaállítja.
+- **A hálózatot tiltólista (`WKContentRuleList`) zárja**; ha nem készül el, a lap be sem töltődik. A `preconnect` és a
+  `dns-prefetch` **átmenne rajta**, ezért kiadáskor kitakarjuk a szövegből (`withoutConnections`). macOS 13-on egy
+  engedélyezett szkript így is nyithat üres kapcsolatot; 14-től egy sehová nem vezető proxy zárja (nincs kipróbálva).
+- **Linket csak a felhasználó kattintása nyit** (`hasJustBeenUsed`): egy szkript különben a böngészőn át küldhetne ki adatot.
+- **Beragadt szkript**: ha az új lapot 3 s-ig senki nem veszi át, új `WKWebView` jön a helyére (`renew`).
+- **Követés**: a törzs eleje, vége és az `id`-s elemek az ismert helyek (`HTMLMarks`), köztük arányosan.
+- Mérés: `RAWEDIT_HTML_BENCH=1`, `measurePages`; MB-onként kb. 0,6 s a WebKité, ezért 4 MB a korlát.
 
 ## Fontos tervezési döntések
 
@@ -608,8 +627,8 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 305 teszt (Swift Testing) öt csomagban (2027-01-01, macOS: mag 206, motor 30, nézet 23, Markdown
-  24, programok 22). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
+- `make test`: 317 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 206, motor 30, nézet 23, HTML 11, Markdown
+  24, programok 23). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az

@@ -202,12 +202,18 @@ changes the selected hit and closes it, **Replace All** changes every one in a
 single undo step.
 
 **Markdown** files can have their formatted page beside the text, or in place of it
-(**View > Markdown**, ⌥⌘1, ⌥⌘2 and ⌥⌘3; the choice is remembered). The page is made by
+(**View > Preview**, ⌥⌘1, ⌥⌘2 and ⌥⌘3; the choice is remembered). The page is made by
 GitHub's rules, follows the text as it is scrolled and changes as it is edited;
 **Go > Go to Heading** moves both, ⌘F searches the page when it is alone, and
 **File > Print Markdown Preview** (⌘P) prints it. Pictures come from the disk or the text itself, nothing is
 loaded from the network, and raw HTML is left out. RawEdit draws the page itself, for files up to 64 MB;
-**View > Markdown > Preview in WebKit** shows it in WebKit instead, up to 2 MB.
+**View > Preview > Markdown: Show in WebKit** shows it in WebKit instead, up to 2 MB.
+
+**HTML** files have their web page there in the same way, up to 4 MB. It is made from the text as it is, saved or
+not, while it is edited. Styles, pictures and scripts come from the folder of the site: the outermost one above the
+file that has an `index.html`, or else the file's own. At first no script of the page runs and nothing is loaded
+from the network; **View > Preview** allows either, for that window only. ⌥⌘R loads the page again after another file
+of the site has changed.
 
 Drawing goes through a small protocol (`FrameRenderer`), so the Core Text
 renderer can be exchanged for another one without touching the rest of the app.
@@ -259,6 +265,7 @@ RawEdit is a core with front ends attached:
 | `RawEditPage` | The layout of a formatted Markdown page: lines, places, heights. No UI. |
 | `RawEditViews` | The editor as a view for any Mac, iPad or iPhone program: grid, scrolling, keyboard, mouse, touch and pasteboard. |
 | `RawEditMarkdown` | The formatted page of a Markdown text, for any such program; on a Mac also beside that view, or in WebKit. |
+| `RawEditHTML` | The web page of an HTML text while it is edited, in WebKit; for any Mac program, also beside that view. |
 | `RawEditMarkdownEngine` | Markdown to HTML: the sources of GitHub's cmark-gfm (see its `COPYING`) and a Swift function. |
 | `RawEditMac` | The macOS front end (AppKit): windows, menus, dialogs, a status bar. |
 | `Sources/iOS` | A small app for iPad and iPhone around the same views (scheme `iOS` of the Xcode project). |

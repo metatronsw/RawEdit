@@ -107,7 +107,8 @@ test-views:
 	if [ "$$(uname)" = Darwin ]; then \
 		$(SWIFT) test --package-path RawEditViews --scratch-path "$(abspath $(BUILD))/views" && \
 		$(SWIFT) test --package-path RawEditMarkdown --scratch-path "$(abspath $(BUILD))/markdown" && \
-		$(SWIFT) test --package-path RawEditMarkdownEngine --scratch-path "$(abspath $(BUILD))/engine"; fi
+		$(SWIFT) test --package-path RawEditMarkdownEngine --scratch-path "$(abspath $(BUILD))/engine" && \
+		$(SWIFT) test --package-path RawEditHTML --scratch-path "$(abspath $(BUILD))/html"; fi
 
 install: release
 	install -d "$(BINDIR)"

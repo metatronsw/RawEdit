@@ -41,6 +41,7 @@
 		5EED17000000000000000304 /* RawEditMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000303 /* RawEditMarkdown */; };
 		5EED17000000000000000306 /* RawEditMarkdownWeb in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000305 /* RawEditMarkdownWeb */; };
 		5EED17000000000000000404 /* RawEditMarkdownEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000403 /* RawEditMarkdownEngine */; };
+		5EED17000000000000000704 /* RawEditHTMLPanel in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000703 /* RawEditHTMLPanel */; };
 		5EED17000000000000000502 /* MarkdownSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000501 /* MarkdownSource.swift */; };
 		5EED17000000000000000602 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000601 /* main.swift */; };
 		5EED17000000000000000604 /* FilesController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000603 /* FilesController.swift */; };
@@ -80,6 +81,7 @@
 		5EED17000000000000000201 /* FindPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FindPanel.swift; path = Sources/Mac/App/FindPanel.swift; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000301 /* RawEditMarkdown – Markdown preview */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = "RawEditMarkdown – Markdown preview"; path = RawEditMarkdown; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000401 /* RawEditMarkdownEngine – Markdown to HTML */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = "RawEditMarkdownEngine – Markdown to HTML"; path = RawEditMarkdownEngine; sourceTree = SOURCE_ROOT; };
+		5EED17000000000000000701 /* RawEditHTML – web page of an HTML text */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = "RawEditHTML – web page of an HTML text"; path = RawEditHTML; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000501 /* MarkdownSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MarkdownSource.swift; path = Sources/Mac/App/MarkdownSource.swift; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000601 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = main.swift; path = Sources/iOS/main.swift; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000603 /* FilesController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FilesController.swift; path = Sources/iOS/FilesController.swift; sourceTree = SOURCE_ROOT; };
@@ -99,6 +101,7 @@
 				5EED17000000000000000304 /* RawEditMarkdown in Frameworks */,
 				5EED17000000000000000306 /* RawEditMarkdownWeb in Frameworks */,
 				5EED17000000000000000404 /* RawEditMarkdownEngine in Frameworks */,
+				5EED17000000000000000704 /* RawEditHTMLPanel in Frameworks */,
 				5EED17000000000000000035 /* RawEditEditor in Frameworks */,
 				5EED17000000000000000036 /* RawEditSession in Frameworks */,
 			);
@@ -213,6 +216,7 @@
 				5EED17000000000000000101 /* RawEditViews – editor view */,
 				5EED17000000000000000301 /* RawEditMarkdown – Markdown preview */,
 				5EED17000000000000000401 /* RawEditMarkdownEngine – Markdown to HTML */,
+				5EED17000000000000000701 /* RawEditHTML – web page of an HTML text */,
 				5EED17000000000000000019 /* macOS app */,
 				5EED17000000000000000609 /* iPad and iPhone app */,
 				5EED17000000000000000024 /* Terminal version */,
@@ -254,6 +258,7 @@
 				5EED17000000000000000303 /* RawEditMarkdown */,
 				5EED17000000000000000305 /* RawEditMarkdownWeb */,
 				5EED17000000000000000403 /* RawEditMarkdownEngine */,
+				5EED17000000000000000703 /* RawEditHTMLPanel */,
 				5EED17000000000000000032 /* RawEditEditor */,
 				5EED17000000000000000033 /* RawEditSession */,
 			);
@@ -328,6 +333,7 @@
 				5EED17000000000000000102 /* XCLocalSwiftPackageReference "RawEditViews" */,
 				5EED17000000000000000302 /* XCLocalSwiftPackageReference "RawEditMarkdown" */,
 				5EED17000000000000000402 /* XCLocalSwiftPackageReference "RawEditMarkdownEngine" */,
+				5EED17000000000000000702 /* XCLocalSwiftPackageReference "RawEditHTML" */,
 			);
 			productRefGroup = 5EED1700000000000000002E /* Products */;
 			projectDirPath = "";
@@ -623,6 +629,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = RawEditMarkdown;
 		};
+		5EED17000000000000000702 /* XCLocalSwiftPackageReference "RawEditHTML" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = RawEditHTML;
+		};
 		5EED17000000000000000402 /* XCLocalSwiftPackageReference "RawEditMarkdownEngine" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = RawEditMarkdownEngine;
@@ -665,6 +675,10 @@
 		5EED17000000000000000305 /* RawEditMarkdownWeb */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RawEditMarkdownWeb;
+		};
+		5EED17000000000000000703 /* RawEditHTMLPanel */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RawEditHTMLPanel;
 		};
 		5EED17000000000000000403 /* RawEditMarkdownEngine */ = {
 			isa = XCSwiftPackageProductDependency;

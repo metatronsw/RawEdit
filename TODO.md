@@ -42,21 +42,13 @@ képek.
 
 ## Élő weblap a HTML-kód mellett
 
-A HTML színezése kész (a benne lévő CSS és JavaScript is). Kell mellé a weblap WebKitben, ugyanabban az osztott
-nézetben, mint a Markdown lapja. Külön megbeszélés után kezdhető.
+Kész a Macen (2027-01-01, `RawEditHTML/`). Ami még lehetne:
 
-- [ ] Az osztott nézet HTML-fájlra is (`MarkdownSplitPanel.makePage` másféle lapot is fogad); a View menüben a
-  Markdown mellett vagy vele közös néven.
-- [ ] A lap a szerkesztett, még nem mentett szövegből készül, gépelés után kb. 0,3 s-mal; a görgetés helye megmarad.
-- [ ] A fájl melletti képek, CSS- és JS-fájlok betöltése, csak a fájl mappájából és alóla.
-- [ ] **JavaScript**: javaslat: alapból tiltva, kapcsolóval engedhető.
-- [ ] **Hálózat**: javaslat: alapból tiltva, külön kapcsolóval engedhető.
-- [ ] Méretkorlát, mert a WebKit nagy lapon lassú; mérés után.
-- [ ] Követés: csak arányosan, mert a HTML-nél nincs pontos megfeleltetés sor és hely között.
 - [ ] iPaden is, `WKWebView`-val.
-
-Korlát marad: futó szkript mellett minden frissítés újraindítja a lapot (kitöltött űrlap elveszik); fejlesztői szervert
-igénylő projektek (React, Vue) nem működnek így.
+- [ ] Magától újratöltés, ha a webhely másik fájlja (például a CSS) megváltozik; ma ⌥⌘R.
+- [ ] `alert()` és társai, a szkriptek hibái és a `console` kiírása; ma nem látszanak.
+- [ ] A lap nyomtatása, és keresés rajta, amikor csak az látszik.
+- [ ] macOS 14-en kipróbálni, hogy a proxy a szkriptből nyitott üres kapcsolatot is megállítja.
 
 ## Szkriptelés: Lua és Swift
 

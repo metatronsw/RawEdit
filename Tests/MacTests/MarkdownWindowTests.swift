@@ -65,17 +65,17 @@ private let text = """
 @Test func aMarkdownFileHasItsPageBesideIt() async throws {
 	let controller = try openFile("sample.md", text)
 	defer { try? FileManager.default.removeItem(at: controller.window.representedURL!.deletingLastPathComponent()) }
-	#expect(controller.isMarkdown)
+	#expect(controller.pageKind == .markdown)
 	#expect(controller.split.mode == .source)
 
 	func item(_ tag: Int) -> NSMenuItem {
-		let item = NSMenuItem(title: "", action: #selector(DocumentWindowController.chooseMarkdownMode(_:)), keyEquivalent: "")
+		let item = NSMenuItem(title: "", action: #selector(DocumentWindowController.choosePageMode(_:)), keyEquivalent: "")
 		item.tag = tag
 		return item
 	}
 	var chosen: [String] = []
-	controller.onMarkdownMode = { chosen.append($0.rawValue) }
-	controller.chooseMarkdownMode(item(1))
+	controller.onPageMode = { chosen.append("\($0) \($1)") }
+	controller.choosePageMode(item(1))
 	let both = item(1)
 	#expect(controller.validateMenuItem(both) && both.state == .on)
 	try await wait("headings") { controller.split.headings.map(\.title) == ["RawEdit előnézet", "Kód"] }
@@ -108,7 +108,7 @@ private let text = """
 
 	// Finding is done on the page while only that is in view.
 	controller.setWebKit(false)
-	controller.chooseMarkdownMode(item(2))
+	controller.choosePageMode(item(2))
 	try await wait("own page") { controller.split.page is MarkdownView && controller.split.headings.count == 2 }
 	controller.perform(.find)
 	#expect(controller.split.mode == .page)
@@ -121,22 +121,22 @@ private let text = """
 	#expect(controller.panel.isHidden)
 	controller.perform(.move(.documentEnd))
 	#expect(controller.split.mode == .both)
-	#expect(chosen == ["both", "page"])
+	#expect(chosen == ["markdown both", "markdown page"])
 
 	// Under another kind of name only the text is left.
 	let other = controller.window.representedURL!.deletingLastPathComponent().appendingPathComponent("sample.txt")
 	controller.perform(.saveAs(path: other.path))
-	#expect(!controller.isMarkdown)
+	#expect(controller.pageKind == nil)
 	#expect(controller.split.mode == .source)
 	#expect(!controller.validateMenuItem(item(1)))
 	controller.requestClose()
 }
 
 @MainActor
-@Test func onlyMarkdownFilesHaveAPage() throws {
+@Test func otherFilesHaveNoPage() throws {
 	let controller = try openFile("sample.json", "{}")
 	defer { try? FileManager.default.removeItem(at: controller.window.representedURL!.deletingLastPathComponent()) }
-	controller.setMarkdownMode(.both)
+	controller.setPageMode(.both)
 	#expect(controller.split.mode == .source)
 	controller.requestClose()
 }
@@ -155,7 +155,7 @@ func measureMarkdownPages() async throws {
 		let controller = try openFile("big.md", all)
 		controller.setWebKit(isWeb)
 		start = Date()
-		controller.setMarkdownMode(.both)
+		controller.setPageMode(.both)
 		try await wait("page of \(size)") { !controller.split.headings.isEmpty }
 		let shown = Date().timeIntervalSince(start)
 		// The first call lays the page out and measures the places, the second only moves.

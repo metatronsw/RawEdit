@@ -1,6 +1,8 @@
 import AppKit
 import RawEditCore
 import RawEditEditor
+import RawEditHTML
+import RawEditHTMLPanel
 import RawEditMarkdown
 import RawEditMarkdownWeb
 import RawEditSession
@@ -13,7 +15,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
     let session: Session
     let window: NSWindow
 	let panel: EditorPanel
-	/// Holds the panel, and the formatted page of a Markdown file beside it.
+	/// Holds the panel, and the page of a Markdown or HTML file beside it.
 	let split: MarkdownSplitPanel
 	/// The file the page was last set up for.
 	private var pagePath: String?
@@ -30,8 +32,8 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
     var onToggleLineNumbers: (() -> Void)?
 	/// So are the tildes past the end.
 	var onToggleEndMarks: (() -> Void)?
-	/// The user chose what is shown of a Markdown file.
-	var onMarkdownMode: ((MarkdownSplitPanel.Mode) -> Void)?
+	/// The user chose what is shown of files of this kind.
+	var onPageMode: ((PageKind, MarkdownSplitPanel.Mode) -> Void)?
     /// The memory options of this window's document were changed (they are the app's).
     var onMemoryChanged: ((DocumentWindowController) -> Void)?
     var onShowHelp: (() -> Void)?
@@ -124,14 +126,54 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		split.zoom = size / AppDelegate.defaultFontSize
 	}
 
-	// MARK: Markdown
+	// MARK: The page beside the text
 
-	var isMarkdown: Bool { session.document.path.map(MarkdownSource.isMarkdown) ?? false }
+	/// The files that have one.
+	enum PageKind: String { case markdown = "MarkdownMode", html = "HTMLMode" }
+
+	var pageKind: PageKind? {
+		guard let path = session.document.path else { return nil }
+		if MarkdownSource.isMarkdown(path) { return .markdown }
+		return ["html", "htm", "xhtml"].contains((path as NSString).pathExtension.lowercased()) ? .html : nil
+	}
 
 	private func pathChanged() {
 		pagePath = session.document.path
 		makePage()
-		if !isMarkdown { split.mode = .source }
+		if pageKind == nil { split.mode = .source }
+	}
+
+	/// What a web page may do; only for this window and never remembered, so that a file from elsewhere begins without.
+	private(set) var runsScripts = false
+	private(set) var usesNetwork = false
+
+	@objc func toggleScripts(_ sender: Any?) {
+		runsScripts.toggle()
+		split.webPage?.runsScripts = runsScripts
+	}
+	@objc func toggleNetwork(_ sender: Any?) {
+		usesNetwork.toggle()
+		split.webPage?.usesNetwork = usesNetwork
+	}
+	/// For when another file of the site has changed.
+	@objc func reloadPage(_ sender: Any?) { split.webPage?.reload() }
+
+	private func makeWebPage(_ path: String) {
+		let file = URL(fileURLWithPath: path)
+		var source = HTMLPreview.Source(files: HTMLFiles(file: file, folder: HTMLFiles.site(of: file)))
+		source.openFile = { [weak self] file in
+			// As in Markdown: what has a page opens here, anything else is only shown where it is.
+			if ["html", "htm", "xhtml"].contains(file.pathExtension.lowercased()), FileManager.default.fileExists(atPath: file.path) {
+				self?.onOpenFiles?([file.path])
+			} else {
+				NSWorkspace.shared.activateFileViewerSelecting([file])
+			}
+		}
+		// Another file begins without what this one was allowed.
+		runsScripts = false
+		usesNetwork = false
+		split.tooLargeText = "Files over \(LaunchOptions.sizeText(HTMLPreview.limit)) have no preview."
+		split.makePage = { HTMLPreview(source: source) }
 	}
 
 	/// The page is WebKit's instead of RawEdit's own.
@@ -142,10 +184,11 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 	func setWebKit(_ isOn: Bool) {
 		guard isOn != usesWebKit else { return }
 		usesWebKit = isOn
-		makePage()
+		if pageKind != .html { makePage() }
 	}
 
 	private func makePage() {
+		if pageKind == .html, let path = pagePath { return makeWebPage(path) }
 		let source = MarkdownSource.file(at: pagePath) { [weak self] path in self?.onOpenFiles?([path]) }
 		let usesWebKit = usesWebKit
 		split.tooLargeText = "Files over \(LaunchOptions.sizeText(usesWebKit ? MarkdownPreview.limit : MarkdownView.limit)) have no preview."
@@ -180,16 +223,17 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		return true
 	}
 
-	/// Shows a Markdown file this way; any other file has only its text.
-	func setMarkdownMode(_ mode: MarkdownSplitPanel.Mode) {
-		guard isMarkdown else { return }
+	/// Shows a file that has a page this way; any other has only its text.
+	func setPageMode(_ mode: MarkdownSplitPanel.Mode) {
+		guard pageKind != nil else { return }
 		split.mode = mode
 	}
 
-	@objc func chooseMarkdownMode(_ sender: NSMenuItem) {
+	@objc func choosePageMode(_ sender: NSMenuItem) {
+		guard let kind = pageKind else { return }
 		let mode = MarkdownSplitPanel.Mode.allCases[sender.tag]
-		setMarkdownMode(mode)
-		onMarkdownMode?(mode)
+		setPageMode(mode)
+		onPageMode?(kind, mode)
 	}
 
 	/// The item's tag is the heading's place in the list.
@@ -468,9 +512,16 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 			item.state = usesWebKit ? .on : .off
 			return true
 		case #selector(printDocument(_:)): return ownPage != nil
-		case #selector(chooseMarkdownMode(_:)):
-			item.state = isMarkdown && MarkdownSplitPanel.Mode.allCases[item.tag] == split.mode ? .on : .off
-			return isMarkdown
+		case #selector(choosePageMode(_:)):
+			item.state = pageKind != nil && MarkdownSplitPanel.Mode.allCases[item.tag] == split.mode ? .on : .off
+			return pageKind != nil
+		case #selector(toggleScripts(_:)):
+			item.state = runsScripts ? .on : .off
+			return split.webPage != nil && split.mode != .source
+		case #selector(toggleNetwork(_:)):
+			item.state = usesNetwork ? .on : .off
+			return split.webPage != nil && split.mode != .source
+		case #selector(reloadPage(_:)): return split.webPage != nil && split.mode != .source
 		case #selector(switchHexColumn(_:)): return editor.mode == .hex
 		case #selector(chooseWrapColumn(_:)):
 			item.title = "Wrap at Column" + (editor.wrapColumn.map { " \($0)" } ?? "") + "…"
