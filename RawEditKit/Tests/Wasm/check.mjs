@@ -1,4 +1,5 @@
 // check.mjs MODULE FILE NAME WRAPS SEED STEPS EVERY: the same as main.swift, on the module.
+// check.mjs MODULE highlight.json: the checksum of the colours of each case.
 import { readFileSync } from 'node:fs'
 
 const [path, file, name, ...rest] = process.argv.slice(2)
@@ -14,6 +15,16 @@ const put = bytes => {
 	const at = x.t_buffer(bytes.length)
 	new Uint8Array(x.memory.buffer).set(bytes, at)
 	return at
+}
+if (name === undefined) {
+	for (const { ext, source } of JSON.parse(readFileSync(file)).cases) {
+		const text = new TextEncoder().encode(source), end = new TextEncoder().encode(ext)
+		const at = put(text), endAt = put(end)
+		console.log(x.t_colours(at, text.length, endAt, end.length) >>> 0)
+		x.t_free(at)
+		x.t_free(endAt)
+	}
+	process.exit(0)
 }
 const text = readFileSync(file), label = new TextEncoder().encode(name)
 const at = put(text), labelAt = put(label)

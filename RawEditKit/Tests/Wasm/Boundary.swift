@@ -25,3 +25,6 @@ private func bytes(_ pointer: UnsafeRawPointer, _ count: Int) -> [UInt8] {
 @_cdecl("t_size") public func size() -> Int { trial.size }
 @_cdecl("t_pieces") public func pieces() -> Int { trial.pieces }
 @_cdecl("t_count") public func count(_ index: Int) -> Int { trial.counts[index] }
+@_cdecl("t_colours") public func colours(_ text: UnsafeRawPointer, _ count: Int, _ ext: UnsafeRawPointer, _ extCount: Int) -> UInt32 {
+	colourSum(bytes(text, count), ext: bytes(ext, extCount))
+}

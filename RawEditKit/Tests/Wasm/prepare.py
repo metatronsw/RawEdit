@@ -24,8 +24,10 @@ for path in files:
 	assert not os.path.exists(f"{out}/{name}"), f"two files are called {name}"
 	with open(path, encoding="utf-8") as file:
 		text = file.read()
-	text = re.sub(r"\brethrows\b", "throws(RawEditError)", text)
-	text = re.sub(r"\bthrows\b(?!\()", "throws(RawEditError)", text)
+	# Not inside of a string: these are also words that the colours know.
+	text = re.sub(
+		r'"(?:\\.|[^"\\\n])*"|\brethrows\b|\bthrows\b(?!\()',
+		lambda found: found[0] if found[0].startswith('"') else "throws(RawEditError)", text)
 	if "(any Error)?" in text:  # an error that is caught and passed on
 		text = text.replace("(any Error)?", "RawEditError?").replace("do {", "do throws(RawEditError) {")
 	with open(f"{out}/{name}", "w", encoding="utf-8") as file:
