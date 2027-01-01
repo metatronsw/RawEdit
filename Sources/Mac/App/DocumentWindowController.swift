@@ -28,6 +28,10 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
     /// A close that was asked for through `requestClose` has been settled.
     var onCloseRequestEnded: ((_ closed: Bool) -> Void)?
     var onOpenFiles: (([String]) -> Void)?
+	/// The document was saved under another name.
+	var onPathChanged: ((String) -> Void)?
+	/// The window was moved, resized or brought to the front.
+	var onFrameChanged: ((NSWindow) -> Void)?
     /// Line numbers are switched for every window at once.
     var onToggleLineNumbers: (() -> Void)?
 	/// So are the tildes past the end.
@@ -141,6 +145,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 
 	private func pathChanged() {
 		pagePath = session.document.path
+		if let pagePath { onPathChanged?(pagePath) }
 		makePage()
 		if pageKind == nil { split.mode = .source }
 	}
@@ -569,6 +574,11 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
         session.perform(.quit)
         refresh()
     }
+
+	func windowDidMove(_ notification: Notification) { onFrameChanged?(window) }
+	func windowDidBecomeMain(_ notification: Notification) { onFrameChanged?(window) }
+	func windowDidEndLiveResize(_ notification: Notification) { onFrameChanged?(window) }
+	func windowDidResize(_ notification: Notification) { if !window.inLiveResize { onFrameChanged?(window) } }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if session.isFinished { return true }

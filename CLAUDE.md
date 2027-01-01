@@ -203,7 +203,9 @@ Rétegek, lefelé függnek:
   `replaceFound`, `replaceAll`, `count`), nem a kérdéseit. A terminál a kérdéseknél maradt.
 - `StatusBarView.swift`: lábléc; a kattintható részek (`HoverButton`) egér alatt
   kiemelődnek, a mutató kézzé válik.
-- `AppDelegate.swift`: menük, megnyitás, kilépés, súgó.
+- `AppDelegate.swift`: menük, megnyitás, kilépés, súgó. File > Open Recent a rendszer listájából. Az ablak helye és mérete
+  (`place`, `noteFrame`): az utoljára használt ablaké marad meg, az üres ablak helyére nyíló fájl az üresét kapja;
+  `setFrameAutosaveName` nem jó rá, mert egyszerre csak egy ablakot szolgál ki.
 - `Support/macOS/Info.plist`: a `make app` ezt teszi a csomagba, az ikonnal
   (`AppIcon.icns`) együtt. Az ikon forrása a felhasználó 1024 × 1024-es képe
   (`AppIcon.png`); ha az változik, `make icon` készíti újra az `.icns`-t.
@@ -630,8 +632,8 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 319 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 206, motor 30, nézet 23, HTML 13, Markdown
-  24, programok 23). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
+- `make test`: 321 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 206, motor 30, nézet 23, HTML 13, Markdown
+  24, programok 25). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az
@@ -691,7 +693,7 @@ Még nem készült el (korábban szóba került, de nincs megrendelve):
 - a felhasználó saját Metal rácskonzolja mint megjelenítő (`FrameRenderer`
   megvalósításaként; a képernyőn kívüli pufferelés maradjon);
 - Linux grafikus felület (a `RawEditSession`-re épülhet, mint a másik kettő);
-- Mac: „Open Recent" menü, vízszintes görgetősáv; a
+- Mac: vízszintes görgetősáv; a
   mentés a főszálon fut (nagy mentés alatt az ablak nem válaszol, csak a
   folyamatot írja ki);
 - Windows terminál és zárolás, UTF-16;

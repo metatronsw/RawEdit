@@ -4,6 +4,7 @@ import RawEditEditor
 import RawEditHTML
 import RawEditMarkdown
 import RawEditSession
+import UniformTypeIdentifiers
 
 /// The application: the menu bar, the open windows, opening files and quitting.
 @MainActor
@@ -127,7 +128,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Opens `path` in a window of its own (a file that does not exist yet is
     /// created on its first save). A file that is open already comes to the front.
-    func open(path: String) {
+	/// `dropped` is the window it was dropped on.
+    func open(path: String, on dropped: DocumentWindowController? = nil) {
         let full = URL(fileURLWithPath: path).standardizedFileURL.path
         if let existing = controllers.first(where: { $0.session.document.path == full }) {
             existing.window.makeKeyAndOrderFront(nil)
@@ -149,25 +151,95 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let blank = controllers.filter {
                 $0.session.document.path == nil && $0.session.document.count == 0 && !$0.session.document.isModified
             }
-            add(session)
+			let place = blank.first { $0 === dropped } ?? blank.first { $0.window.isMainWindow } ?? blank.last
+			add(session, inPlaceOf: place)
             for controller in blank { controller.requestClose() }
-            if FileManager.default.fileExists(atPath: full) {
-                NSDocumentController.shared.noteNewRecentDocumentURL(URL(fileURLWithPath: full))
-            }
+			noteRecent(full)
         } catch {
             show(problem: "\(full) cannot be opened: \(error)")
         }
     }
 
-    private func add(_ session: Session) {
+	// MARK: Recent files
+
+	/// The system's list: it is also in the Dock menu, and System Settings says how long it is.
+	var recentFiles: () -> [URL] = { NSDocumentController.shared.recentDocumentURLs }
+	var addRecentFile: (URL) -> Void = { NSDocumentController.shared.noteNewRecentDocumentURL($0) }
+
+	private func noteRecent(_ path: String) {
+		if FileManager.default.fileExists(atPath: path) { addRecentFile(URL(fileURLWithPath: path)) }
+	}
+
+	@objc func openRecent(_ sender: NSMenuItem) {
+		guard let file = sender.representedObject as? URL else { return }
+		// A path without a file would open as a new, empty document.
+		guard FileManager.default.fileExists(atPath: file.path) else {
+			return show(problem: "\(file.path) is not there any more.")
+		}
+		open(path: file.path)
+	}
+
+	@objc func clearRecentFiles(_ sender: Any?) { NSDocumentController.shared.clearRecentDocuments(sender) }
+
+	private func fillRecentMenu() {
+		recentMenu.removeAllItems()
+		let files = recentFiles()
+		for file in files {
+			let name = file.lastPathComponent
+			let isAlone = files.filter { $0.lastPathComponent == name }.count == 1
+			let title = isAlone ? name : "\(name) — \(file.deletingLastPathComponent().path)"
+			let item = NSMenuItem(title: title, action: #selector(openRecent(_:)), keyEquivalent: "")
+			item.representedObject = file
+			item.toolTip = file.path
+			// By its name only: nothing waits here for a disk that does not answer.
+			let icon = NSWorkspace.shared.icon(for: UTType(filenameExtension: file.pathExtension) ?? .plainText)
+			icon.size = NSSize(width: 16, height: 16)
+			item.image = icon
+			recentMenu.addItem(item)
+		}
+		if !files.isEmpty { recentMenu.addItem(.separator()) }
+		recentMenu.addItem(NSMenuItem(
+			title: "Clear Menu", action: files.isEmpty ? nil : #selector(clearRecentFiles(_:)), keyEquivalent: ""))
+	}
+
+	// MARK: Where windows are
+
+	/// The place and size of the window used last, kept between runs. Not by `setFrameAutosaveName`: that serves only
+	/// one window at a time.
+	var frameName = "Document"
+
+	private func noteFrame(of window: NSWindow) {
+		guard window.isVisible, !window.styleMask.contains(.fullScreen) else { return }
+		window.saveFrame(usingName: frameName)
+	}
+
+	private func place(_ window: NSWindow, inPlaceOf blank: NSWindow?) {
+		if let blank, !blank.styleMask.contains(.fullScreen) { return window.setFrame(blank.frame, display: false) }
+		if !window.setFrameUsingName(frameName) { window.center() }
+		guard let front = (controllers.first { $0.window.isMainWindow } ?? controllers.last)?.window, front !== blank,
+			!front.styleMask.contains(.fullScreen) else { return }
+		// As large as the one before and next to it, not on top of it.
+		window.setFrame(front.frame, display: false)
+		window.setFrameTopLeftPoint(window.cascadeTopLeft(from: NSPoint(x: front.frame.minX, y: front.frame.maxY)))
+		guard let room = (front.screen ?? NSScreen.main)?.visibleFrame else { return }
+		var origin = window.frame.origin
+		origin.x = max(min(origin.x, room.maxX - window.frame.width), room.minX)
+		origin.y = max(min(origin.y, room.maxY - window.frame.height), room.minY)
+		window.setFrameOrigin(origin)
+	}
+
+	/// `blank` is an empty window that this one replaces.
+    private func add(_ session: Session, inPlaceOf blank: DocumentWindowController? = nil) {
         let controller = DocumentWindowController(session: session, fontSize: fontSize)
         controller.onClose = { [weak self] closed in
             self?.controllers.removeAll { $0 === closed }
         }
         controller.onCloseRequestEnded = { [weak self] closed in self?.closeRequestEnded(closed) }
-        controller.onOpenFiles = { [weak self] paths in
-            for path in paths { self?.open(path: path) }
+        controller.onOpenFiles = { [weak self, weak controller] paths in
+            for path in paths { self?.open(path: path, on: controller) }
         }
+		controller.onPathChanged = { [weak self] in self?.noteRecent($0) }
+		controller.onFrameChanged = { [weak self] in self?.noteFrame(of: $0) }
         controller.onShowHelp = { [weak self] in self?.showKeys(nil) }
         controller.onToggleLineNumbers = { [weak self] in self?.toggleLineNumbers() }
 		controller.onToggleEndMarks = { [weak self] in self?.toggleEndMarks() }
@@ -180,13 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		controller.onPageLook = { UserDefaults.standard.set($0.rawValue, forKey: AppDelegate.pageLookKey) }
 		if let kind = controller.pageKind { controller.setPageMode(pageMode(kind)) }
         let window = controller.window
-        window.setFrameAutosaveName("Document")
-        if let front = controllers.last?.window {
-            // Next to the one before, not on top of it.
-            window.setFrameTopLeftPoint(window.cascadeTopLeft(from: NSPoint(x: front.frame.minX, y: front.frame.maxY)))
-        } else if !window.setFrameUsingName("Document") {
-            window.center()
-        }
+		place(window, inPlaceOf: blank?.window)
         controllers.append(controller)
         window.makeKeyAndOrderFront(nil)
     }
@@ -247,7 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static let keys = """
         Files
           ⌘N  new          ⌘O  open          ⌘S  save          ⇧⌘S  save as          ⌘W  close
-          Files can also be dropped on a window.
+          Files can also be dropped on a window; File > Open Recent has the last ones.
 
         Editing
           ⌘Z  undo         ⇧⌘Z  redo         ⌘X ⌘C ⌘V  cut, copy, paste      ⌘A  select all
@@ -348,9 +414,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Menus
 
 	private var headingMenu = NSMenu()
+	private(set) var recentMenu = NSMenu()
 
-	/// The headings of the front window's Markdown preview.
+	/// The recent files, and the headings of the front window's Markdown preview.
 	func menuNeedsUpdate(_ menu: NSMenu) {
+		if menu === recentMenu { return fillRecentMenu() }
 		guard menu === headingMenu else { return }
 		menu.removeAllItems()
 		let front = controllers.first { $0.window.isMainWindow }
@@ -400,6 +468,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let file = menu("File")
         add(file, "New", #selector(newDocument(_:)), "n")
         add(file, "Open…", #selector(openDocument(_:)), "o")
+		recentMenu = NSMenu(title: "Open Recent")
+		recentMenu.delegate = self
+		add(file, "Open Recent", nil).submenu = recentMenu
         file.addItem(.separator())
         add(file, "Close", #selector(NSWindow.performClose(_:)), "w")
         add(file, "Save", #selector(Window.saveDocument(_:)), "s")

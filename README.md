@@ -187,12 +187,14 @@ the screens kept ready, which files are read into memory, how text is found, the
 journal; the memory choices count from the next file that is opened or reloaded), and **Help > RawEdit Keys** lists everything. The keys of the terminal
 version (Ctrl-S, Ctrl-F, Ctrl-G, Ctrl-H and the rest of the table above) work in
 the window as well. Files can be opened from
-the Finder, dropped on a window, or given on the command line with the options
+the Finder, dropped on a window, chosen in **File > Open Recent**, or given on the command line with the options
 above:
 
 ```sh
 RawEdit.app/Contents/MacOS/RawEdit --hex FILE +120
 ```
+
+A new window has the place and size of the one used last, also in the next run.
 
 Finding and replacing have a small window that stays open while **Next** and
 **Prev** go from hit to hit. It counts the matches in the background: by itself in
