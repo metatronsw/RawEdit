@@ -338,7 +338,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		case .none, .busy: break
 		case .prompt(let prompt): if prompt.kind == .savePath { askForSavePath() } else { askForText(prompt) }
 		case .choice(let choice):
-			if choice.coded.code == .askUnsaved, session.document.path == nil { askToKeep() } else { askToChoose(choice) }
+			if choice.coded.code == .askUnsaved { askToSaveChanges() } else { askToChoose(choice) }
 		}
 	}
 
@@ -380,7 +380,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
         alert.messageText = choice.text
         // The words a Mac user expects, where the session's own are those of a terminal.
         let usual: [TextCode: String] = [
-			.answerSaveAndQuit: "Save", .answerDiscard: "Don't Save", .answerGo: "Continue",
+			.answerGo: "Continue",
 		]
         for (index, option) in choice.options.enumerated() {
             let title = usual[option.text.code] ?? option.title.prefix(1).uppercased() + option.title.dropFirst()
@@ -406,9 +406,9 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 	/// Tags go onto the file once it is there.
 	private var chosenTags: (path: String, tags: [String])?
 
-	private func showSaveSheet(asksToKeep: Bool = false, done: @escaping (SaveSheet.Answer) -> Void) {
+	private func showSaveSheet(_ purpose: SaveSheet.Purpose = .save, done: @escaping (SaveSheet.Answer) -> Void) {
 		let sheet = SaveSheet(
-			file: session.document.path.map { URL(fileURLWithPath: $0) }, encoding: session.editor.encoding, asksToKeep: asksToKeep,
+			file: session.document.path.map { URL(fileURLWithPath: $0) }, encoding: session.editor.encoding, purpose: purpose,
 			recentFolders: recentFolders())
 		saveSheet = sheet
 		sheet.begin(on: window) { [weak self] answer in
@@ -442,15 +442,14 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		}
 	}
 
-	/// A new document is being closed: whether to keep it, and where, is one question.
-	private func askToKeep() {
-		showSaveSheet(asksToKeep: true) { [weak self] answer in
+	/// A document with changes is being closed: whether to save it, and where, is one question.
+	private func askToSaveChanges() {
+		showSaveSheet(session.document.path == nil ? .closeNew : .closeChanged) { [weak self] answer in
 			guard let self else { return }
 			switch answer {
 			case .save(let choice):
-				self.session.answer(choice: "s")
-				self.session.answer(savePath: choice.file.path, encoding: choice.encoding)
-			case .delete: self.session.answer(choice: "d")
+				self.session.answerUnsaved(savePath: choice.file.path, encoding: choice.encoding)
+			case .discard: self.session.answer(choice: "d")
 			case .cancel: self.session.answer(choice: "c")
 			}
 			self.afterAnswer()

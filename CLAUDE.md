@@ -202,8 +202,9 @@ Rétegek, lefelé függnek:
   dokumentum fölött marad; a `Session` program felőli hívásait használja (`find`,
   `replaceFound`, `replaceAll`, `count`), nem a kérdéseit. A terminál a kérdéseknél maradt.
 - `SaveSheet.swift` (2027-01-01): a mentés lapja a TextEdit mintájára, saját ablakként, mert a rendszerének nincs nyilvános
-  harmadik gombja (a belső `_setDontSaveButtonTitle:` kipróbálva: nem jelenik meg). **Delete csak új, soha nem mentett
-  dokumentum bezárásakor van** (a felhasználó kérése); meglévő fájlnál a Save / Don't Save / Cancel kérdés maradt.
+  harmadik gombja (a belső `_setDontSaveButtonTitle:` kipróbálva: nem jelenik meg). A bal gomb új, soha nem
+  mentett dokumentum bezárásakor Delete, meglévő, módosított fájlénál Don't Save, sima mentésnél nincs (a felhasználó
+  kérése). Meglévő fájlnál a ⌘S kérdés nélkül ment; bezáráskor változatlan hely és kódolás mellett a szokásos gyors mentés fut.
 - `StatusBarView.swift`: lábléc; a kattintható részek (`HoverButton`) egér alatt
   kiemelődnek, a mutató kézzé válik.
 - `AppDelegate.swift`: menük, megnyitás, kilépés, súgó. File > Open Recent a rendszer listájából. Az ablak helye és mérete
@@ -639,8 +640,8 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 332 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 211, motor 30, nézet 24, HTML 13, Markdown
-  24, programok 30). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
+- `make test`: 334 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 212, motor 30, nézet 24, HTML 13, Markdown
+  24, programok 31). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az

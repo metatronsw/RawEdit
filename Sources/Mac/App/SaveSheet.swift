@@ -3,8 +3,8 @@ import RawEditEditor
 import RawEditViews
 import UniformTypeIdentifiers
 
-/// Where and how to save a document, in one sheet: name, tags, folder and encoding. For a new document that is being
-/// closed also the question whether to keep it, laid out as in TextEdit. The system's own save panel has no public way
+/// Where and how to save a document, in one sheet: name, tags, folder and encoding. For a document that is being
+/// closed also the question whether to save it, laid out as in TextEdit. The system's own save panel has no public way
 /// to a third button. Its browser for folders is behind the arrow.
 @MainActor
 final class SaveSheet: NSObject, NSTextFieldDelegate {
@@ -13,7 +13,9 @@ final class SaveSheet: NSObject, NSTextFieldDelegate {
 		var encoding: TextEncoding
 		var tags: [String]
 	}
-	enum Answer: Equatable { case save(Choice), delete, cancel }
+	enum Answer: Equatable { case save(Choice), discard, cancel }
+	/// What the sheet is for. In the last two it can also be answered with giving the changes up.
+	enum Purpose { case save, closeNew, closeChanged }
 
 	static let encodingNames: [TextEncoding: String] = [
 		.utf8: "Unicode (UTF-8)", .latin1: "Western (ISO Latin 1)", .latin2: "Central European (ISO Latin 2)",
@@ -31,22 +33,24 @@ final class SaveSheet: NSObject, NSTextFieldDelegate {
 	private let saveButton = NSButton(title: "Save", target: nil, action: nil)
 	private(set) var folder: URL
 	private let recentFolders: [URL]
-	private let asksToKeep: Bool
+	private let purpose: Purpose
+	/// The file as it is: its name stays as it is, whatever names should look like.
+	private let file: URL?
 	private var done: ((Answer) -> Void)?
 	private weak var parent: NSWindow?
 
-	/// `asksToKeep`: a new document is being closed, and can also be given up.
-	init(file: URL?, encoding: TextEncoding, asksToKeep: Bool, recentFolders: [URL] = []) {
+	init(file: URL?, encoding: TextEncoding, purpose: Purpose, recentFolders: [URL] = []) {
 		let defaults = UserDefaults.standard
 		folder = file?.deletingLastPathComponent()
 			?? defaults.string(forKey: SaveSheet.folderKey).map { URL(fileURLWithPath: $0, isDirectory: true) }
 			?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-		self.asksToKeep = asksToKeep
+		self.purpose = purpose
+		self.file = file
 		self.recentFolders = recentFolders
 		window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 457, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
 		super.init()
 		window.isReleasedWhenClosed = false
-		nameField.stringValue = file?.lastPathComponent ?? "Untitled.txt"
+		nameField.stringValue = file.map(SaveSheet.shownName) ?? "Untitled.txt"
 		nameField.delegate = self
 		nameField.usesSingleLineMode = true
 		nameField.cell?.isScrollable = true
@@ -66,6 +70,14 @@ final class SaveSheet: NSObject, NSTextFieldDelegate {
 
 	var encoding: TextEncoding { TextEncoding.allCases[max(encodingButton.indexOfSelectedItem, 0)] }
 	private var tags: [String] { (tagField.objectValue as? [String] ?? []).filter { !$0.isEmpty } }
+
+	static func shownName(_ file: URL) -> String { file.lastPathComponent.replacingOccurrences(of: ":", with: "/") }
+
+	/// The name to save under.
+	private var chosenName: String {
+		if let file, nameField.stringValue == SaveSheet.shownName(file) { return file.lastPathComponent }
+		return SaveSheet.fileName(nameField.stringValue, addsExtension: extensionBox.state == .on)
+	}
 
 	/// A name as it is typed: a slash is shown by the Finder where the disk has a colon. A name that begins with a dot has
 	/// all it needs.
@@ -99,12 +111,16 @@ final class SaveSheet: NSObject, NSTextFieldDelegate {
 			return line
 		}
 		var top = content.topAnchor, gap: CGFloat = 20
-		if asksToKeep {
+		if purpose != .save {
+			let isNew = purpose == .closeNew
 			let icon = NSImageView(image: NSApp.applicationIconImage ?? NSImage())
-			let question = NSTextField(wrappingLabelWithString: "Do you want to keep this new document “Untitled”?")
+			let question = NSTextField(wrappingLabelWithString: isNew
+				? "Do you want to keep this new document “Untitled”?" : "Do you want to save the changes made to “\(nameField.stringValue)”?")
 			question.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
 			let detail = NSTextField(
-				wrappingLabelWithString: "You can choose to save your changes or delete this document immediately. You can’t undo this action.")
+				wrappingLabelWithString: isNew
+					? "You can choose to save your changes or delete this document immediately. You can’t undo this action."
+					: "Your changes will be lost if you don’t save them.")
 			detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
 			for text in [question, detail] { text.alignment = .center }
 			place(icon, [
@@ -158,18 +174,19 @@ final class SaveSheet: NSObject, NSTextFieldDelegate {
 		var buttons = [cancel, saveButton]
 		place(saveButton, [saveButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20)])
 		place(cancel, [cancel.trailingAnchor.constraint(equalTo: saveButton.leadingAnchor, constant: -8)])
-		if asksToKeep {
-			let delete = NSButton(title: "Delete", target: self, action: #selector(deletePressed(_:)))
-			delete.hasDestructiveAction = true
-			delete.contentTintColor = .systemRed
-			delete.attributedTitle = NSAttributedString(
-				string: "Delete", attributes: [.foregroundColor: NSColor.systemRed, .font: NSFont.systemFont(ofSize: NSFont.systemFontSize)])
-			place(delete, [delete.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20)])
-			buttons.append(delete)
+		if purpose != .save {
+			// What is given up of a file is only the changes.
+			let title = purpose == .closeNew ? "Delete" : "Don’t Save"
+			let discard = NSButton(title: title, target: self, action: #selector(discardPressed(_:)))
+			discard.hasDestructiveAction = true
+			discard.attributedTitle = NSAttributedString(
+				string: title, attributes: [.foregroundColor: NSColor.systemRed, .font: NSFont.systemFont(ofSize: NSFont.systemFontSize)])
+			place(discard, [discard.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20)])
+			buttons.append(discard)
 		}
 		for button in buttons {
 			NSLayoutConstraint.activate([
-				button.topAnchor.constraint(equalTo: second.bottomAnchor, constant: 20), button.widthAnchor.constraint(equalToConstant: 74),
+				button.topAnchor.constraint(equalTo: second.bottomAnchor, constant: 20), button.widthAnchor.constraint(greaterThanOrEqualToConstant: 74),
 				button.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
 			])
 		}
@@ -275,14 +292,16 @@ final class SaveSheet: NSObject, NSTextFieldDelegate {
 	private func nameChanged() { saveButton.isEnabled = !SaveSheet.fileName(nameField.stringValue, addsExtension: false).isEmpty }
 
 	@objc func cancelPressed(_ sender: Any?) { end(.cancel) }
-	@objc func deletePressed(_ sender: Any?) { end(.delete) }
+	@objc func discardPressed(_ sender: Any?) { end(.discard) }
 
 	@objc func savePressed(_ sender: Any?) {
 		// Takes over a tag that is still being typed.
 		window.makeFirstResponder(nil)
-		let name = SaveSheet.fileName(nameField.stringValue, addsExtension: extensionBox.state == .on)
+		let name = chosenName
 		guard !name.isEmpty else { return NSSound.beep() }
 		let choice = Choice(file: folder.appendingPathComponent(name), encoding: encoding, tags: tags)
+		// Its own file is not replaced but saved.
+		if purpose == .closeChanged, choice.file.path == file?.path { return end(.save(choice)) }
 		var isFolder: ObjCBool = false
 		guard FileManager.default.fileExists(atPath: choice.file.path, isDirectory: &isFolder) else { return end(.save(choice)) }
 		let alert = NSAlert()

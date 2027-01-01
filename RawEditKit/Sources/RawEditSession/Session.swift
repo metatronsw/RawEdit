@@ -169,6 +169,7 @@ public final class Session {
     private var busyCancel: CancelFlag?
 	private var conversion: Conversion?
 	private var answeredEncoding: TextEncoding?
+	private var closingTarget: (path: String, encoding: TextEncoding)?
     private var interactionID = 0
     private var prefetching = false
     private var measuring = false
@@ -676,6 +677,14 @@ public final class Session {
 		answeredEncoding = encoding
 		answer(prompt: path)
 		answeredEncoding = nil
+	}
+
+	/// "Save and quit" as the answer to the choice about unsaved changes, with where and how to save. The document's own
+	/// path and encoding mean an ordinary save.
+	public func answerUnsaved(savePath path: String, encoding: TextEncoding) {
+		closingTarget = (path, encoding)
+		answer(choice: "s")
+		closingTarget = nil
 	}
 
     /// The user's answer to the choice that `interaction` shows; nil if they
@@ -1452,7 +1461,14 @@ public final class Session {
 			[("s", CodedText(.answerSaveAndQuit)), ("d", CodedText(.answerDiscard)), ("c", CodedText(.answerCancel))]
 		) { [self] answer in
             if answer == "d" { finish() }
-            if answer == "s" { save { [self] in finish() } }
+			let target = closingTarget
+			closingTarget = nil
+			guard answer == "s" else { return }
+			if let target, target.path != document.path || target.encoding != editor.encoding {
+				saveAs(target.path, encoding: target.encoding) { [self] in finish() }
+			} else {
+				save { [self] in finish() }
+			}
         }
     }
 

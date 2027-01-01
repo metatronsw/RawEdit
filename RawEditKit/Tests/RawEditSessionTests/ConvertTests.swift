@@ -99,3 +99,17 @@ private func files(in folder: TempDir) -> [String] { try! FileManager.default.co
 	}
 	#expect(files(in: folder) == ["big.txt"] && session.document.path == path && session.editor.encoding == .utf8)
 }
+
+@Test func closingSavesWhereItIsTold() throws {
+	for (name, encoding) in [("a.txt", TextEncoding.utf8), ("b.txt", .utf8), ("a.txt", .latin2)] {
+		let folder = TempDir()
+		let host = try Harness(path: folder.file("a.txt", "é")), session = host.session
+		session.perform(.insert(text: "ő"))
+		session.perform(.quit)
+		session.confirmsOverwrite = false
+		session.answerUnsaved(savePath: folder.path(name), encoding: encoding)
+		host.settle { session.isFinished }
+		#expect(session.isFinished && FileManager.default.contents(atPath: folder.path(name)) == Data(encoding.encode("őé")))
+		#expect(files(in: folder) == (name == "a.txt" ? ["a.txt"] : ["a.txt", "b.txt"]))
+	}
+}
