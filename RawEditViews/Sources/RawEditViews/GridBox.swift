@@ -57,7 +57,7 @@ public struct GridBox: Equatable, Sendable {
 		)
 	}
 
-	/// Where some cells are in the box.
+//	/ Where some cells are in the box.
 	public func rect(column: Int, row: Int, columns: Int = 1, rows: Int = 1, topShift: Double = 0) -> CGRect {
 		CGRect(
 			x: margins.left + CGFloat(column) * cellSize.width, y: margins.top + (CGFloat(row) - CGFloat(topShift)) * cellSize.height,
