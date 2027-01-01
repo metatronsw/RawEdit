@@ -159,6 +159,61 @@ struct BoxTests {
 		}
 	}
 
+	/// Any fixed-width font: what is drawn in parts is what is drawn at once, and the rows are those of the same grid in
+	/// another font, since they are counted in cells.
+	@Test func noFontChangesMoreThanTheLetters() throws {
+		var names = ["Menlo", "Monaco", "Courier New"]
+		for name in NSFontManager.shared.availableFontNames(with: .fixedPitchFontMask) ?? [] {
+			if let family = NSFont(name: name, size: 13)?.familyName, !family.hasPrefix("."), !family.contains("Emoji"),
+				!names.contains(family) { names.append(family) }
+		}
+		let long = String(repeating: sample + "\n", count: 40)
+		let rest = try makeEditor().render(), palette = makePalette(clear: false)
+		let (panel, _) = makePanel(long)
+		defer { panel.stop() }
+		let editor = panel.session.editor
+		for hex in [false, true] {
+			if hex { panel.perform(.toggleHex) }
+			panel.fontName = nil
+			let before = try editor.render().cells, grid = panel.gridSize
+			for name in names {
+				panel.fontName = name
+				let size = panel.gridSize
+				let fresh = Editor(document: Document(bytes: Array(long.utf8)), columns: size.columns, rows: size.rows)
+				if hex { _ = try fresh.perform(.toggleHex) }
+				let shown = try editor.render().cells, wanted = try fresh.render().cells
+				#expect(shown == wanted, "\(name), hex \(hex)")
+				panel.fontName = nil
+				#expect(try panel.gridSize == grid && editor.render().cells == before, "back from \(name)")
+			}
+		}
+		// Scrolled, the same text stays at the top, and the cursor where it is.
+		panel.perform(.toggleHex)
+		_ = try editor.scroll(toLine: 200)
+		panel.refresh()
+		let line = editor.topLine, cursor = editor.cursor
+		#expect(line != nil && line != 0)
+		for name in names {
+			panel.fontName = name
+			#expect(editor.topLine == line && editor.cursor == cursor, "\(name)")
+		}
+		for name in names {
+			let font = try #require(NSFont(name: name, size: 13) ?? NSFontManager.shared.font(withFamily: name, traits: [], weight: 5, size: 13))
+			let painter = GridPainter(font: font), cell = painter.cellSize
+			let all = CGRect(x: 0, y: 0, width: cell.width * CGFloat(rest.columns), height: cell.height * CGFloat(rest.rows))
+			for zoom in [1, 2] as [CGFloat] {
+				let whole = Canvas(Int(all.width * zoom), Int(all.height * zoom), zoom: zoom)
+				let parts = Canvas(Int(all.width * zoom), Int(all.height * zoom), zoom: zoom)
+				painter.draw(rest, in: whole.context, dirty: all, palette: palette)
+				for row in 0..<rest.rows {
+					let line = CGRect(x: 0, y: CGFloat(row) * cell.height, width: all.width, height: cell.height)
+					painter.draw(rest, in: parts.context, dirty: line, palette: palette, clears: true)
+				}
+				#expect(whole.inked > 1000 && parts.differences(from: whole) == 0, "\(name), zoom \(zoom)")
+			}
+		}
+	}
+
 	@Test func aBoxLeavesItsMarginsAndWhatIsBehindItAlone() throws {
 		let painter = GridPainter(font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular))
 		painter.cellShape = exact

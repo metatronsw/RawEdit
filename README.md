@@ -194,7 +194,8 @@ above:
 RawEdit.app/Contents/MacOS/RawEdit --hex FILE +120
 ```
 
-A new window has the place and size of the one used last, also in the next run.
+**View > Font** sets the font of the text, for every window and remembered: any installed one of fixed width, since the
+text is drawn in a grid. A new window has the place and size of the one used last, also in the next run.
 
 Finding and replacing have a small window that stays open while **Next** and
 **Prev** go from hit to hit. It counts the matches in the background: by itself in

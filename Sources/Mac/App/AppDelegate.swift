@@ -82,6 +82,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+	private static let fontNameKey = "FontName"
+	/// A family or one face of it, for the text of every window; nil is the system's own fixed-width font. Of a font that
+	/// is not installed any more the name is kept, and the system's is shown.
+	private(set) var fontName = UserDefaults.standard.string(forKey: AppDelegate.fontNameKey) {
+		didSet {
+			UserDefaults.standard.set(fontName, forKey: AppDelegate.fontNameKey)
+			for controller in controllers { controller.setFont(fontName) }
+		}
+	}
+
+	private var font: NSFont? {
+		guard let fontName else { return nil }
+		return NSFont(name: fontName, size: fontSize)
+			?? NSFontManager.shared.font(withFamily: fontName, traits: [], weight: 5, size: fontSize)
+	}
+
+	/// The text is drawn in a grid. What the font says of itself is not always so, hence the measuring.
+	static func isFixedWidth(_ font: NSFont) -> Bool {
+		var letters = Array("iMW0.".utf16), glyphs = [CGGlyph](repeating: 0, count: 5), widths = [CGSize](repeating: .zero, count: 5)
+		guard CTFontGetGlyphsForCharacters(font, &letters, &glyphs, 5) else { return false }
+		CTFontGetAdvancesForGlyphs(font, .horizontal, &glyphs, &widths, 5)
+		return widths[0].width > 0 && widths.allSatisfy { abs($0.width - widths[0].width) < 0.01 }
+	}
+
+	private func fillFontMenu() {
+		fontMenu.removeAllItems()
+		let used = font?.familyName
+		func add(_ title: String, _ family: String?) {
+			let item = NSMenuItem(title: title, action: #selector(chooseFont(_:)), keyEquivalent: "")
+			item.representedObject = family
+			item.state = family == used ? .on : .off
+			fontMenu.addItem(item)
+		}
+		add("System", nil)
+		fontMenu.addItem(.separator())
+		let manager = NSFontManager.shared
+		var families = Set<String>()
+		for name in manager.availableFontNames(with: .fixedPitchFontMask) ?? [] where !name.hasPrefix(".") {
+			guard let font = NSFont(name: name, size: 12), let family = font.familyName, !families.contains(family),
+				AppDelegate.isFixedWidth(font) else { continue }
+			families.insert(family)
+		}
+		// Chosen in the font panel, and not said to be of fixed width.
+		if let used { families.insert(used) }
+		for family in families.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) { add(family, family) }
+		fontMenu.addItem(.separator())
+		fontMenu.addItem(NSMenuItem(title: "Other…", action: #selector(showFonts(_:)), keyEquivalent: ""))
+	}
+
+	@objc func chooseFont(_ sender: NSMenuItem) { fontName = sender.representedObject as? String }
+
+	/// The system's font panel: single faces, and the size.
+	@objc func showFonts(_ sender: Any?) {
+		let manager = NSFontManager.shared
+		manager.target = self
+		manager.setSelectedFont(font ?? .monospacedSystemFont(ofSize: fontSize, weight: .regular), isMultiple: false)
+		manager.orderFrontFontPanel(sender)
+	}
+
+	@objc func changeFont(_ sender: NSFontManager?) {
+		let old = font ?? .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+		guard let new = sender?.convert(old) else { return }
+		guard AppDelegate.isFixedWidth(new) else { return NSSound.beep() }
+		// The system's own has no name that could be asked for.
+		if new.fontName != old.fontName { fontName = new.fontName.hasPrefix(".") ? nil : new.fontName }
+		if new.pointSize != fontSize { fontSize = new.pointSize }
+	}
+
     // MARK: Starting
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -231,6 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	/// `blank` is an empty window that this one replaces.
     private func add(_ session: Session, inPlaceOf blank: DocumentWindowController? = nil) {
         let controller = DocumentWindowController(session: session, fontSize: fontSize)
+		controller.setFont(fontName)
         controller.onClose = { [weak self] closed in
             self?.controllers.removeAll { $0 === closed }
         }
@@ -341,7 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
           ⇧⌘H / F4  text <-> hex view        Tab (hex view)  switch between hex and text column
           ⇧⌘K  hex view: line feed, carriage return, tab and other control characters as signs / dots
           ⇧⌘L  line numbers on / off (for every window, and remembered)
-          ⌘+  ⌘-  ⌘0  text size
+          ⌘+  ⌘-  ⌘0  text size      View > Font  the font of the text: any installed one of fixed width
           ⌥⌘1  ⌥⌘2  ⌥⌘3  Markdown files: the text, the text and its preview, only the preview. The preview
           follows the text; Go to Heading (Go menu) moves both, Show in Text (right click) goes back to the text.
           With only the preview in view ⌘F finds on it; ⌘P prints it. Pictures come from the disk or the text, nothing
@@ -415,10 +484,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 	private var headingMenu = NSMenu()
 	private(set) var recentMenu = NSMenu()
+	private(set) var fontMenu = NSMenu()
 
 	/// The recent files, and the headings of the front window's Markdown preview.
 	func menuNeedsUpdate(_ menu: NSMenu) {
 		if menu === recentMenu { return fillRecentMenu() }
+		if menu === fontMenu { return fillFontMenu() }
 		guard menu === headingMenu else { return }
 		menu.removeAllItems()
 		let front = controllers.first { $0.window.isMainWindow }
@@ -563,6 +634,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		preview.addItem(.separator())
 		add(preview, "Markdown: Show in WebKit", #selector(Window.toggleWebKit(_:)))
         view.addItem(.separator())
+		fontMenu = NSMenu(title: "Font")
+		fontMenu.delegate = self
+		add(view, "Font", nil).submenu = fontMenu
         add(view, "Bigger", #selector(biggerText(_:)), "+")
         add(view, "Smaller", #selector(smallerText(_:)), "-")
         add(view, "Actual Size", #selector(actualSizeText(_:)), "0")

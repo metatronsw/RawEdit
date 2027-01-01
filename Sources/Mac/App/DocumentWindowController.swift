@@ -132,6 +132,9 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		split.zoom = size / AppDelegate.defaultFontSize
 	}
 
+	/// Of the text only; nil is the system's own fixed-width font.
+	func setFont(_ name: String?) { panel.fontName = name }
+
 	// MARK: The page beside the text
 
 	/// The files that have one.
