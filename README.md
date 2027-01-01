@@ -213,7 +213,8 @@ loaded from the network, and raw HTML is left out. RawEdit draws the page itself
 not, while it is edited. Styles, pictures and scripts come from the folder of the site: the outermost one above the
 file that has an `index.html`, or else the file's own. At first no script of the page runs and nothing is loaded
 from the network; **View > Preview** allows either, for that window only. ⌥⌘R loads the page again after another file
-of the site has changed.
+of the site has changed. **View > Preview > HTML: Appearance** shows the page as in light or dark mode (if it has a
+look for both), whatever the system and the editor have; the choice is remembered.
 
 Drawing goes through a small protocol (`FrameRenderer`), so the Core Text
 renderer can be exchanged for another one without touching the rest of the app.

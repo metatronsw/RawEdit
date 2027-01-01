@@ -1,6 +1,7 @@
 import AppKit
 import RawEditCore
 import RawEditEditor
+import RawEditHTML
 import RawEditMarkdown
 import RawEditSession
 
@@ -41,6 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	private func pageMode(_ kind: DocumentWindowController.PageKind) -> MarkdownSplitPanel.Mode {
 		UserDefaults.standard.string(forKey: kind.rawValue).flatMap(MarkdownSplitPanel.Mode.init) ?? .source
 	}
+
+	private static let pageLookKey = "HTMLLook"
 
     /// The memory options are one choice for every window and for files opened later.
     private func memoryChanged(in changed: DocumentWindowController) {
@@ -172,6 +175,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		controller.onPageMode = { UserDefaults.standard.set($1.rawValue, forKey: $0.rawValue) }
 		controller.onToggleWebKit = { [weak self] in self?.toggleWebKit() }
 		controller.setWebKit(usesWebKit)
+		// So is light or dark for a web page.
+		controller.pageLook = UserDefaults.standard.string(forKey: AppDelegate.pageLookKey).flatMap(HTMLPreview.Look.init) ?? .auto
+		controller.onPageLook = { UserDefaults.standard.set($0.rawValue, forKey: AppDelegate.pageLookKey) }
 		if let kind = controller.pageKind { controller.setPageMode(pageMode(kind)) }
         let window = controller.window
         window.setFrameAutosaveName("Document")
@@ -278,7 +284,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
           HTML files have their web page there in the same way, made from the text as it is, saved or not. Styles,
           pictures and scripts come from the folder of the site: the outermost one above the file with an index.html.
           At first no script runs and nothing comes from the network; View > Preview allows both for the window.
-          ⌥⌘R loads the page again after another file of the site has changed.
+          ⌥⌘R loads the page again after another file of the site has changed. View > Preview > HTML: Appearance
+          shows the page as in light or dark mode, if it has a look for both; the text keeps its colours.
           Syntax colours by file extension, name or #! line: JSON, XML, HTML, CSS, Markdown, shell scripts,
           configuration files; JavaScript, Swift up to 256 KB.
 
@@ -475,6 +482,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		add(preview, "Preview Only", #selector(Window.choosePageMode(_:)), "3", [.command, .option], tag: 2)
 		preview.addItem(.separator())
 		add(preview, "HTML: Reload Page", #selector(Window.reloadPage(_:)), "r", [.command, .option])
+		let look = NSMenu(title: "HTML: Appearance")
+		add(preview, "HTML: Appearance", nil).submenu = look
+		for (index, name) in ["Auto", "Light", "Dark"].enumerated() {
+			add(look, name, #selector(Window.choosePageLook(_:)), tag: index)
+		}
 		add(preview, "HTML: Run Scripts (This Window)", #selector(Window.toggleScripts(_:)))
 		add(preview, "HTML: Load from the Network (This Window)", #selector(Window.toggleNetwork(_:)))
 		preview.addItem(.separator())

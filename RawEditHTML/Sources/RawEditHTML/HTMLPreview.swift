@@ -33,9 +33,15 @@ public final class HTMLPreview: NSView {
 	public var source: Source { didSet { serve(); load() } }
 
 	/// The page's own scripts run. They begin anew with each edit.
-	public var runsScripts = false { didSet { if runsScripts != oldValue { renew() } } }
+	public var runsScripts = false { didSet { if runsScripts != oldValue { uncover(); renew() } } }
 	/// The page may load from the network.
-	public var usesNetwork = false { didSet { if usesNetwork != oldValue { renew() } } }
+	public var usesNetwork = false { didSet { if usesNetwork != oldValue { uncover(); renew() } } }
+
+	/// What the page is told about light and dark (`prefers-color-scheme`). A page that has only one look keeps it, as in any
+	/// browser.
+	public enum Look: String, CaseIterable, Sendable { case auto, light, dark }
+	/// `.auto` is as the view around it.
+	public var look = Look.auto { didSet { if look != oldValue { uncover(); dress() } } }
 
 	/// 1 is the size the page gives itself.
 	public var zoom: CGFloat = 1 { didSet { web.pageZoom = zoom } }
@@ -57,6 +63,11 @@ public final class HTMLPreview: NSView {
 	private var patience = 3.0
 	/// The page can be asked to move.
 	private var isReady = false
+	/// A picture of the page before, in front of the new one until its scripts have done their first work: without it each
+	/// edit would show for a moment what the page is without them.
+	private(set) var cover: NSView?
+	/// The load that waits for that picture.
+	private var waiting: Int?
 	/// How far the page is scrolled, as it told last; nil before there was one.
 	private(set) var top: Double?
 	private var place: (line: Double, atEnd: Bool)?
@@ -131,13 +142,17 @@ public final class HTMLPreview: NSView {
 		settings.userContentController.add(server, contentWorld: .defaultClient, name: "rawedit")
 		web = PageWebView(frame: bounds, configuration: settings)
 		web.pageZoom = zoom
+		dress()
 		web.navigationDelegate = self
 		web.uiDelegate = self
 		// A file dropped here is not for the page.
 		web.unregisterDraggedTypes()
 		web.autoresizingMask = [.width, .height]
-		addSubview(web)
+		web.onScroll = { [weak self] in self?.uncover() }
+		addSubview(web, positioned: .below, relativeTo: cover)
 	}
+
+	private func dress() { web.appearance = look == .auto ? nil : NSAppearance(named: look == .dark ? .darkAqua : .aqua) }
 
 	/// Another web view in its place: also when the old one's process hangs in a script.
 	private func renew() {
@@ -156,6 +171,7 @@ public final class HTMLPreview: NSView {
 		guard text != nil, !hasFailed else { return }
 		loads += 1
 		let mine = loads
+		let isSeen = isReady
 		isReady = false
 		guard usesNetwork || HTMLPreview.noNetwork != nil else {
 			// Without the rules that keep it from the network the page is not loaded at all.
@@ -166,6 +182,44 @@ public final class HTMLPreview: NSView {
 			}
 			return
 		}
+		waiting = mine
+		guard runsScripts, isSeen, cover == nil else { return start(mine) }
+		web.takeSnapshot(with: nil) { [weak self] image, _ in
+			onMain {
+				guard let self, self.waiting == mine else { return }
+				if let image { self.cover(with: image) }
+				self.start(mine)
+			}
+		}
+		// A page that hangs gives no picture.
+		after(0.25) { $0.start(mine) }
+	}
+
+	private func after(_ seconds: Double, _ body: @escaping @MainActor (HTMLPreview) -> Void) {
+		Task { [weak self] in
+			try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
+			if let self { body(self) }
+		}
+	}
+
+	private func cover(with image: NSImage) {
+		let view = CoverView(frame: bounds)
+		view.image = image
+		view.imageScaling = .scaleNone
+		view.imageAlignment = .alignTopLeft
+		view.autoresizingMask = [.width, .height]
+		addSubview(view)
+		cover = view
+	}
+
+	private func uncover() {
+		cover?.removeFromSuperview()
+		cover = nil
+	}
+
+	private func start(_ mine: Int) {
+		guard waiting == mine else { return }
+		waiting = nil
 		server.usesNetwork = usesNetwork
 		let content = web.configuration.userContentController
 		content.removeAllUserScripts()
@@ -183,13 +237,14 @@ public final class HTMLPreview: NSView {
 		hasToFollow = false
 		web.load(URLRequest(url: address, cachePolicy: .reloadIgnoringLocalCacheData))
 
+		// Not for longer, also if a picture of the page is slow to come.
+		after(1.5) { if $0.loads == mine { $0.uncover() } }
 		let patience = patience
-		Task { [weak self] in
-			try? await Task.sleep(nanoseconds: UInt64(patience * 1e9))
-			guard let self, mine == self.loads, self.arrived < mine, !self.hasFailed else { return }
+		after(patience) {
+			guard mine == $0.loads, $0.arrived < mine, !$0.hasFailed else { return }
 			// The process does not answer: most likely a script of the page before goes round for ever.
-			self.patience = min(patience * 2, 60)
-			self.renew()
+			$0.patience = min(patience * 2, 60)
+			$0.renew()
 		}
 	}
 
@@ -216,12 +271,14 @@ public final class HTMLPreview: NSView {
 		place = (line, atEnd)
 		hasToFollow = !isReady
 		guard isReady else { return }
+		uncover()
 		web.callAsyncJavaScript("rawedit.follow(line, atEnd)", arguments: ["line": line, "atEnd": atEnd], in: nil, in: .defaultClient)
 	}
 
 	private func pageTold(_ message: Any) {
 		guard let message = message as? [String: Any] else { return }
 		if let y = message["top"] as? Double { top = y }
+		if message["settled"] != nil, arrived == loads { uncover() }
 		if message["ready"] != nil {
 			isReady = true
 			if let place, hasToFollow { follow(line: place.line, atEnd: place.atEnd) }
@@ -241,6 +298,7 @@ public final class HTMLPreview: NSView {
 		isReady = false
 		let isRepeated = lastStop.map { Date().timeIntervalSince($0) < 60 } ?? false
 		lastStop = Date()
+		uncover()
 		if isRepeated { hasFailed = true } else { load() }
 	}
 
@@ -283,14 +341,21 @@ public final class HTMLPreview: NSView {
 	}
 }
 
+/// Lets everything through to the page behind it.
+private final class CoverView: NSImageView {
+	override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 /// Knows whether the user has just done something in it.
 final class PageWebView: WKWebView {
+	var onScroll: () -> Void = {}
 	var lastUse: Date?
 	var hasJustBeenUsed: Bool { lastUse.map { Date().timeIntervalSince($0) < 1 } ?? false }
 
 	override func mouseDown(with event: NSEvent) { lastUse = Date(); super.mouseDown(with: event) }
 	override func mouseUp(with event: NSEvent) { lastUse = Date(); super.mouseUp(with: event) }
 	override func otherMouseUp(with event: NSEvent) { lastUse = Date(); super.otherMouseUp(with: event) }
+	override func scrollWheel(with event: NSEvent) { onScroll(); super.scrollWheel(with: event) }
 	override func keyDown(with event: NSEvent) { lastUse = Date(); super.keyDown(with: event) }
 	override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) { lastUse = Date(); super.didCloseMenu(menu, with: event) }
 }
@@ -428,7 +493,7 @@ extension HTMLPreview {
 			isTold = false;
 			setTimeout(() => { isTold = true; tell({ top: page().scrollTop }); }, 50);
 		}, { passive: true });
-		addEventListener('load', () => { if (isLeft) settle(false); else begin(); });
+		addEventListener('load', () => { if (isLeft) settle(false); else begin(); setTimeout(() => tell({ settled: true }), 250); });
 
 		globalThis.rawedit = {
 			follow(line, atEnd) { isLeft = true; place = { line, atEnd }; settle(true); },

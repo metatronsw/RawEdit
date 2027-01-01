@@ -27,8 +27,10 @@ page.show(utf8: bytes)                            // again after each edit; it s
 - **The folder** stands for the whole web server: nothing outside of it is given out, also not by a link of the file system,
   nor hidden files. `HTMLFiles.site(of:)` finds it: the outermost folder above the file with an `index.html`, or the file's own.
   `source.load` gives files from elsewhere than the disk.
-- **Scripts**: `runsScripts`, at first `false`. They begin anew with each edit. A script that never ends stops only the page,
+- **Scripts**: `runsScripts`, at first `false`. They begin anew with each edit; until they have done their
+  first work, a picture of the page before stays in front. A script that never ends stops only the page,
   and the next edit is shown after some three seconds.
+- **Light and dark**: `look`, `.auto` at first (as the view around it). A page with only one look keeps it.
 - **Network**: `usesNetwork`, at first `false`.
 - **Links** never lead the page away. They go to `openFile`, and to `openAddress` or the browser, and only if the user clicked.
 - **Following an editor**: `follow(line:atEnd:)`. The body and the elements with an `id` are known places, what is between

@@ -34,6 +34,8 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 	var onToggleEndMarks: (() -> Void)?
 	/// The user chose what is shown of files of this kind.
 	var onPageMode: ((PageKind, MarkdownSplitPanel.Mode) -> Void)?
+	/// The user chose light or dark for a web page.
+	var onPageLook: ((HTMLPreview.Look) -> Void)?
     /// The memory options of this window's document were changed (they are the app's).
     var onMemoryChanged: ((DocumentWindowController) -> Void)?
     var onShowHelp: (() -> Void)?
@@ -155,6 +157,13 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		usesNetwork.toggle()
 		split.webPage?.usesNetwork = usesNetwork
 	}
+	/// Of the web page only; the text keeps its own colours.
+	var pageLook = HTMLPreview.Look.auto { didSet { split.webPage?.look = pageLook } }
+
+	@objc func choosePageLook(_ sender: NSMenuItem) {
+		pageLook = HTMLPreview.Look.allCases[sender.tag]
+		onPageLook?(pageLook)
+	}
 	/// For when another file of the site has changed.
 	@objc func reloadPage(_ sender: Any?) { split.webPage?.reload() }
 
@@ -173,7 +182,11 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		runsScripts = false
 		usesNetwork = false
 		split.tooLargeText = "Files over \(LaunchOptions.sizeText(HTMLPreview.limit)) have no preview."
-		split.makePage = { HTMLPreview(source: source) }
+		split.makePage = { [weak self] in
+			let page = HTMLPreview(source: source)
+			page.look = self?.pageLook ?? .auto
+			return page
+		}
 	}
 
 	/// The page is WebKit's instead of RawEdit's own.
@@ -520,6 +533,9 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 			return split.webPage != nil && split.mode != .source
 		case #selector(toggleNetwork(_:)):
 			item.state = usesNetwork ? .on : .off
+			return split.webPage != nil && split.mode != .source
+		case #selector(choosePageLook(_:)):
+			item.state = HTMLPreview.Look.allCases[item.tag] == pageLook ? .on : .off
 			return split.webPage != nil && split.mode != .source
 		case #selector(reloadPage(_:)): return split.webPage != nil && split.mode != .source
 		case #selector(switchHexColumn(_:)): return editor.mode == .hex

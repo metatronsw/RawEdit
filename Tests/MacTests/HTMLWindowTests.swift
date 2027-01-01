@@ -70,6 +70,13 @@ private func wait(_ what: String, until isDone: () async -> Bool) async throws {
 	#expect(controller.validateMenuItem(scripts) && scripts.state == .on)
 	try await wait("scripts") { await text().contains("with scripts") }
 
+	// Light and dark are for the page, not for the text.
+	let dark = item(#selector(DocumentWindowController.choosePageLook(_:)), 2), around = controller.panel.effectiveAppearance.name
+	#expect(controller.validateMenuItem(dark) && dark.state == .off)
+	controller.choosePageLook(dark)
+	#expect(controller.validateMenuItem(dark) && dark.state == .on)
+	#expect(web()?.effectiveAppearance.name == .darkAqua && controller.panel.effectiveAppearance.name == around)
+
 	// What is typed is there without being saved.
 	_ = try controller.session.goTo(line: 7)
 	controller.perform(.insert(text: "<p>Még nincs mentve</p>"))

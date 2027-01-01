@@ -334,7 +334,8 @@ A terv a `PLAN-MARKDOWN.md`. View > Preview (⌥⌘1–3), csak a Macen; a mód 
 
 View > Preview, ugyanazokkal a billentyűkkel, mint a Markdown; a módja külön megmarad („HTMLMode”). A felhasználó
 döntései: a szkript és a hálózat alapból tiltva, a kapcsolójuk csak az ablakra szól és nem jegyződik meg (másik
-fájlnál visszaáll); helyi fájl a webhely mappájából jöhet (`HTMLFiles.site`). Ami a kódból nem látszik azonnal:
+fájlnál visszaáll); a világos / sötét (`look`, „HTMLLook”) viszont megmarad, és csak a lapra szól; helyi fájl a
+webhely mappájából jöhet (`HTMLFiles.site`). Ami a kódból nem látszik azonnal:
 
 - **Minden a `rawedit-page:` sémán át jön**: a lap maga a memóriából, a többi a lemezről. Minden szerkesztés teljes
   újratöltés; a görgetés helyét a mi szkriptünk még az első kirajzolás előtt visszaállítja.
@@ -343,6 +344,8 @@ fájlnál visszaáll); helyi fájl a webhely mappájából jöhet (`HTMLFiles.si
   engedélyezett szkript így is nyithat üres kapcsolatot; 14-től egy sehová nem vezető proxy zárja (nincs kipróbálva).
 - **Linket csak a felhasználó kattintása nyit** (`hasJustBeenUsed`): egy szkript különben a böngészőn át küldhetne ki adatot.
 - **Beragadt szkript**: ha az új lapot 3 s-ig senki nem veszi át, új `WKWebView` jön a helyére (`renew`).
+- **Engedett szkriptnél a régi lap képe marad elöl** (`cover`), amíg az új szkriptjei be nem fejezték az első munkát (a
+  betöltés után 0,25 s, legfeljebb 1,5 s), különben minden szerkesztésnél felvillanna a szkriptek nélküli lap.
 - **Követés**: a törzs eleje, vége és az `id`-s elemek az ismert helyek (`HTMLMarks`), köztük arányosan.
 - Mérés: `RAWEDIT_HTML_BENCH=1`, `measurePages`; MB-onként kb. 0,6 s a WebKité, ezért 4 MB a korlát.
 
@@ -627,7 +630,7 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 317 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 206, motor 30, nézet 23, HTML 11, Markdown
+- `make test`: 319 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 206, motor 30, nézet 23, HTML 13, Markdown
   24, programok 23). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift

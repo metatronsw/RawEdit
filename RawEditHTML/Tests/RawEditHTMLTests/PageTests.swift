@@ -253,3 +253,68 @@ func measurePages() async throws {
 		print("HTML \(size >> 10) KB: marks \(Int(scan * 1000)) ms (\(marks.end) lines), first page \(Int(ready * 1000)) ms, after an edit \(Int(Date().timeIntervalSince(start) * 1000)) ms")
 	}
 }
+
+@MainActor
+@Test func thePageIsToldLightOrDark() async throws {
+	let page = makePage("<p>x", at: nil)
+	page.appearance = NSAppearance(named: .aqua)
+	try await wait("page") { await text(page) == "x" }
+	func isDark() async -> String { await ask(page, "matchMedia('(prefers-color-scheme: dark)').matches") }
+	#expect(await isDark() == "false")
+	page.look = .dark
+	try await wait("dark") { await isDark() == "true" }
+	// Also in the web view that comes in its place.
+	page.runsScripts = true
+	try await wait("still dark") { await text(page) == "x" ? await isDark() == "true" : false }
+	page.look = .light
+	try await wait("light") { await isDark() == "false" }
+	page.appearance = NSAppearance(named: .darkAqua)
+	page.look = .auto
+	try await wait("as around it") { await isDark() == "true" }
+}
+
+/// A page that a script fills in only a while after it was loaded, as most do.
+private let slow = "<body style='margin: 0; background: #f00'><p id=x>raw</p><script>setTimeout(() => { document.body.style.background = '#0f0' }, 200)</script>"
+
+/// What is seen of the page: the colour in the middle.
+@MainActor
+private func seen(_ page: HTMLPreview) async -> String {
+	let image: Data? = await withCheckedContinuation { done in
+		page.web.takeSnapshot(with: nil) { image, _ in done.resume(returning: image?.tiffRepresentation) }
+	}
+	guard let picture = image.flatMap(NSBitmapImageRep.init(data:)),
+		let colour = picture.colorAt(x: picture.pixelsWide / 2, y: picture.pixelsHigh / 2)?.usingColorSpace(.sRGB)
+	else { return "nothing" }
+	let isRed = colour.redComponent > 0.6, isGreen = colour.greenComponent > 0.6
+	return isRed == isGreen ? "other" : isRed ? "raw" : "done"
+}
+
+@MainActor
+@Test func aPageWithoutItsScriptsIsNotSeenAfterAnEdit() async throws {
+	let page = makePage(slow, at: nil) { $0.runsScripts = true }
+	try await wait("page") { await seen(page) == "done" }
+	for text in ["<p>one</p>", "<p>two</p>"] {
+		page.show(utf8: Array((slow + text).utf8))
+		let start = Date()
+		var wasRaw = false
+		while Date().timeIntervalSince(start) < 1 {
+			let isCovered = page.cover != nil, what = await seen(page)
+			if what == "raw" {
+				wasRaw = true
+				#expect(isCovered, "\(Int(Date().timeIntervalSince(start) * 1000)) ms")
+			}
+		}
+		#expect(wasRaw && page.cover == nil)
+	}
+	// Whoever scrolls sees the page itself.
+	page.show(utf8: Array((slow + "<p>three</p>").utf8))
+	try await wait("cover") { page.cover != nil }
+	page.web.onScroll()
+	#expect(page.cover == nil)
+	// Without scripts there is nothing to wait for.
+	page.runsScripts = false
+	try await wait("raw page") { await seen(page) == "raw" }
+	page.show(utf8: Array(slow.utf8))
+	try await Task.sleep(nanoseconds: 50_000_000)
+	#expect(page.cover == nil)
+}
