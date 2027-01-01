@@ -46,7 +46,6 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 
     private var editor: Editor { session.editor }
 
-	private(set) lazy var titleMark = TitleMark(window: window)
 	private(set) lazy var findPanel = FindPanel(session: session, parent: window) { [weak self] in self?.refresh() }
 	private var hasFindPanel = false
 
@@ -91,6 +90,13 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
             case .column: self?.perform(.goToColumn)
             case .offset: self?.perform(.goToByte)
             case .percent: self?.perform(.goToPercent)
+			case .mode: self?.perform(.toggleHex)
+			case .overwrite: self?.perform(.toggleOverwrite)
+			case .encoding, .wrap: self?.showMenu(for: field)
+			case .memory: NSApp.sendAction(#selector(AppDelegate.showSettings(_:)), to: nil, from: self)
+			case .lock: self?.perform(.toggleLock)
+			case .journal: self?.perform(.toggleJournal)
+			case .selecting: self?.perform(.toggleSelecting)
             }
         }
 
@@ -98,6 +104,31 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
         window.makeFirstResponder(gridView)
         refresh()
     }
+
+	/// The choices behind an icon of the status bar, as in the menu bar.
+	func menu(for field: StatusBarView.Field) -> NSMenu {
+		let menu = NSMenu()
+		func add(_ title: String, _ action: Selector, _ tag: Int = 0) {
+			let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+			item.tag = tag
+			item.target = self
+			menu.addItem(item)
+		}
+		if field == .encoding {
+			for (index, one) in TextEncoding.allCases.enumerated() { add(one.displayName, #selector(chooseEncoding(_:)), index) }
+		} else if field == .wrap {
+			for (index, mode) in WrapMode.allCases.enumerated() { add(mode.menuTitle, #selector(chooseWrap(_:)), index) }
+			menu.addItem(.separator())
+			add("Wrap at Column…", #selector(chooseWrapColumn(_:)))
+		}
+		return menu
+	}
+
+	private func showMenu(for field: StatusBarView.Field) {
+		guard let button = statusBar.icons[field] else { return }
+		let menu = menu(for: field), chosen = menu.items.first { validateMenuItem($0) && $0.state == .on }
+		menu.popUp(positioning: chosen, at: NSPoint(x: 0, y: button.bounds.maxY), in: button)
+	}
 
     // MARK: Showing the document
 
@@ -112,11 +143,14 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		guard !isClosed else { return }
 		noteMemoryOptions()
 		statusBar.update(status, text: text)
-		window.title = status.fileName ?? "Untitled"
+		let name = status.fileName ?? "Untitled"
+		window.title = status.isModified ? "* " + name : name
 		window.subtitle = session.document.path.map { ($0 as NSString).deletingLastPathComponent } ?? ""
 		window.representedURL = session.document.path.map { URL(fileURLWithPath: $0) }
 		window.isDocumentEdited = status.isModified
-		titleMark.update(status)
+		// The window has no tooltip for its title; without the field there is only the one in the status bar.
+		let bar = window.standardWindowButton(.closeButton)?.superview
+		bar?.subviews.lazy.compactMap { $0 as? NSTextField }.first?.toolTip = status.isModified ? ChangeMark.times(status) : nil
 		if hasFindPanel { findPanel.update() }
 		if session.document.path != pagePath { pathChanged() }
 		setChosenTags()
@@ -230,7 +264,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 	@objc func printDocument(_ sender: Any?) {
 		guard let page = ownPage else { return }
 		let print = page.printPage()
-		print.jobTitle = window.title
+		print.jobTitle = session.statusInfo().fileName ?? "Untitled"
 		print.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
 	}
 

@@ -21,12 +21,14 @@ jelenleg a terminálos és a macOS-es (AppKit) felület létezik.
   View vagy Options menüjébe olyan menüpontként, amelynek `representedObject`-je a kapcsoló
   neve. Az `everyMenuCommandHasAReceiverAndItsOwnKey` teszt elbukik, ha a két lista
   eltér.
-- **A macOS appot érintő minden változtatás után** építs új debug buildet és indítsd
-  el, hogy a felhasználó rögtön kipróbálhassa (2026-12-28-i kérés):
-  `make debug-app SWIFT=… BUILD=…`, majd `open RawEdit.app`. **Egyszerre mindig csak egy
-  példány fusson** (2026-12-31-i kérés): indítás előtt zárd be a futót, kérdés nélkül, akkor is,
-  ha a felhasználó nyitotta meg. `kill PID`-del (sima TERM, soha nem `-9`): így a nem mentett
-  szerkesztés a naplóban megmarad, és a fájl következő megnyitásakor visszaállítható.
+- **A macOS appot érintő minden változtatás után egyetlen fordítás kell, az Xcode-projekté** (2027-01-01-i kérés), az Xcode
+  saját build mappájába, hogy a felhasználó onnan rögtön indíthassa:
+  `xcodebuild -project RawEdit.xcodeproj -scheme RawEdit -configuration Debug build` (`-derivedDataPath` nélkül).
+  `make debug-app` és külön 5.9-es `swift build` nem kell mellé: az Xcode úgyis az 5.9-es Swifttel fordít (a terminálos
+  programot a `Terminal` séma). A tesztek Swift 6-tal futnak, mint eddig. **Az appot a felhasználó indítja.**
+  Ha mégis indítani kell: **egyszerre mindig csak egy példány fusson** (2026-12-31-i kérés), előtte a futót zárd be,
+  kérdés nélkül, `kill PID`-del (sima TERM, soha nem `-9`): így a nem mentett szerkesztés a naplóban megmarad, és a fájl
+  következő megnyitásakor visszaállítható.
 - **A README szövege a felhasználóé**: a platformokról (macOS, Linux, FreeBSD,
   Windows, mindegyikhez terminálos változat) és a szkriptelhetőségről (Lua, Swift)
   szóló állításokat ne írd át és ne tegyél melléjük megjegyzést.
@@ -205,10 +207,11 @@ Rétegek, lefelé függnek:
   harmadik gombja (a belső `_setDontSaveButtonTitle:` kipróbálva: nem jelenik meg). A bal gomb új, soha nem
   mentett dokumentum bezárásakor Delete, meglévő, módosított fájlénál Don't Save, sima mentésnél nincs (a felhasználó
   kérése). Meglévő fájlnál a ⌘S kérdés nélkül ment; bezáráskor változatlan hely és kódolás mellett a szokásos gyors mentés fut.
-- `ChangeMark.swift` (2027-01-01): a nem mentett módosítás csillaga a név előtt és a lábléc bal szélén, a súgóbuborékban
-  az utolsó mentés és módosítás ideje (`StatusInfo.lastSaved`, `lastModified`); a terminálban `*` a lábléc bal szélén.
-  A címsort a rendszer rendezi, a csillag a cím mezőjének helyét követi.
-- `StatusBarView.swift`: lábléc; a kattintható részek (`HoverButton`) egér alatt
+- `ChangeMark.swift` (2027-01-01): a nem mentett módosítás színes csillaga a lábléc bal szélén, a súgóbuborékban az
+  utolsó mentés és módosítás ideje (`StatusInfo.lastSaved`, `lastModified`). A címsorban sima `*` karakter a név előtt,
+  színezés nélkül (a felhasználó kérése); a terminálban `*` a lábléc bal szélén.
+- `StatusBarView.swift`: lábléc; balra ikongombok mutatják és váltják az állapotot (2027-01-01-i kérés; `showIcons`), a
+  kódolásé és a tördelésé menüt nyit, a memóriáé a Settings-et; keskeny ablakban hátulról tűnnek el. Jobbra szöveg; a kattintható részek (`HoverButton`) egér alatt
   kiemelődnek, a mutató kézzé válik.
 - `AppDelegate.swift`: menük, megnyitás, kilépés, súgó. File > Open Recent a rendszer listájából. Az ablak helye és mérete
   (`place`, `noteFrame`): az utoljára használt ablaké marad meg, az üres ablak helyére nyíló fájl az üresét kapja;
@@ -649,8 +652,8 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 342 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 218, motor 30, nézet 24, HTML 13, Markdown
-  24, programok 33). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
+- `make test`: 343 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 218, motor 30, nézet 24, HTML 13, Markdown
+  24, programok 34). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az

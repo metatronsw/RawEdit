@@ -6,6 +6,16 @@ import RawEditMarkdown
 import RawEditSession
 import UniformTypeIdentifiers
 
+extension WrapMode {
+	var menuTitle: String {
+		switch self {
+		case .word: return "At Words"
+		case .character: return "At Any Character"
+		case .none: return "Off"
+		}
+	}
+}
+
 /// The application: the menu bar, the open windows, opening files and quitting.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -490,7 +500,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         A star before the name and at the left of the status bar: there are changes that are not
         saved. Point at it to see when the file was last saved and modified.
 
-        MEM in the status bar: the file was read into memory and no longer depends on the
+        The icons at the left of the status bar show how the file is edited, and a click changes it: text
+        or hex, insert or overwrite, encoding, wrapping, memory (the settings), lock, edit journal. Point
+        at one to read what it says.
+
+        The chip in the status bar: the file was read into memory and no longer depends on the
         file on disk; undo survives every save. When another program changes the file, what differs
         is taken over within a second (if nothing is unsaved): the cursor and the view stay with
         their text, and undo brings the old text back. Files up to 10 MB are in memory, or as
@@ -500,7 +514,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Edit journal (Options menu): every edit is written at once to NAME.rawedit-journal
         beside the file. After a crash the unsaved edits can be brought back when the file is
         opened again, and a save that was interrupted is finished. Saving and closing remove
-        the journal. NO-JOURNAL in the status bar: it cannot be written, edits are not protected.
+        the journal. A warning sign in the status bar: it cannot be written, edits are not protected.
         """
 
     @objc func showKeys(_ sender: Any?) {
@@ -656,9 +670,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let wrapItem = add(view, "Wrap", nil)
         wrapItem.submenu = wrap
         option(wrapItem, "--wrap")
-        let wrapNames: [WrapMode: String] = [.word: "At Words", .character: "At Any Character", .none: "Off"]
         for (index, mode) in WrapMode.allCases.enumerated() {
-            add(wrap, wrapNames[mode] ?? mode.rawValue, #selector(Window.chooseWrap(_:)), tag: index)
+            add(wrap, mode.menuTitle, #selector(Window.chooseWrap(_:)), tag: index)
         }
         option(add(view, "Wrap at Column…", #selector(Window.chooseWrapColumn(_:))), "--wrap-column")
         view.addItem(.separator())

@@ -1,4 +1,5 @@
 import AppKit
+import RawEditEditor
 import RawEditSession
 
 /// A piece of the status bar that can be clicked: it lights up under the mouse and
@@ -45,9 +46,13 @@ final class HoverButton: NSButton {
 }
 
 /// The strip under the text: what kind of view this is, the last message, and
-/// where the cursor is. The position parts can be clicked to type a new value.
+/// where the cursor is. The position parts can be clicked to type a new value, the
+/// icons to change what they show.
 final class StatusBarView: NSView {
-    enum Field { case line, column, offset, percent }
+    enum Field: Int, CaseIterable {
+		case line, column, offset, percent
+		case mode, overwrite, encoding, wrap, memory, lock, journal, selecting
+	}
 
     var onClick: ((Field) -> Void)?
 
@@ -61,6 +66,9 @@ final class StatusBarView: NSView {
     let column = HoverButton()
     let offset = HoverButton()
     let percent = HoverButton()
+	/// At the left, each with the sign of what is the case now.
+	private(set) var icons: [Field: HoverButton] = [:]
+	private var shownIcons: [Field: String] = [:]
 
     static let height: CGFloat = 24
 
@@ -77,7 +85,7 @@ final class StatusBarView: NSView {
         message.textColor = .labelColor
         message.setContentHuggingPriority(.defaultLow - 1, for: .horizontal)
         message.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
-        info.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        info.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         let buttons: [(NSButton, Field, String)] = [
             (line, .line, "Click to go to a line"), (column, .column, "Click to go to a column of this line"),
@@ -88,17 +96,36 @@ final class StatusBarView: NSView {
             button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
             button.contentTintColor = .labelColor
             button.toolTip = tip
-            button.tag = [Field.line, .column, .offset, .percent].firstIndex(of: field)!
+            button.tag = field.rawValue
             button.target = self
             button.action = #selector(clicked(_:))
             button.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
-        let stack = NSStackView(views: [info, message, selection, line, column, offset, percent, indexing])
+		let signs: [Field] = [.mode, .overwrite, .encoding, .wrap, .memory, .lock, .journal, .selecting]
+		for field in signs {
+			let button = HoverButton()
+			button.isBordered = false
+			button.imagePosition = .imageOnly
+			button.tag = field.rawValue
+			button.target = self
+			button.action = #selector(clicked(_:))
+			// All alike, so that nothing moves when a sign changes.
+			button.widthAnchor.constraint(equalToConstant: 27).isActive = true
+			icons[field] = button
+		}
+		let buttonsAtLeft = signs.map { icons[$0]! }
+        let stack = NSStackView(views: [info] + buttonsAtLeft + [message, selection, line, column, offset, percent, indexing])
         stack.orientation = .horizontal
         stack.spacing = 12
         // The buttons bring their own margins.
-        for button in [line, column, offset] { stack.setCustomSpacing(0, after: button) }
+        for button in [line, column, offset] + buttonsAtLeft.dropLast() { stack.setCustomSpacing(0, after: button) }
         stack.setCustomSpacing(4, after: selection)
+		stack.setCustomSpacing(4, after: info)
+		// In a narrow window the icons go, the last ones first.
+		stack.setClippingResistancePriority(.defaultLow, for: .horizontal)
+		for (index, button) in buttonsAtLeft.enumerated() {
+			stack.setVisibilityPriority(NSStackView.VisibilityPriority(rawValue: 900 - Float(index)), for: button)
+		}
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 22, bottom: 0, right: 10)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
@@ -120,7 +147,7 @@ final class StatusBarView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     @objc private func clicked(_ sender: NSButton) {
-        onClick?([Field.line, .column, .offset, .percent][sender.tag])
+		if let field = Field(rawValue: sender.tag) { onClick?(field) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -135,17 +162,64 @@ final class StatusBarView: NSView {
         if let title { button.title = title }
     }
 
+	/// Nil hides it. `isOn` is false for something that is switched off.
+	private func set(_ field: Field, _ symbol: String?, _ tip: String = "", isOn: Bool = true, warns: Bool = false) {
+		guard let button = icons[field] else { return }
+		let key = "\(symbol ?? "")|\(tip)|\(isOn)|\(warns)"
+		guard shownIcons[field] != key else { return }
+		shownIcons[field] = key
+		button.isHidden = symbol == nil
+		guard let symbol else { return }
+		button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)?
+			.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .regular))
+		button.contentTintColor = warns ? .systemOrange : isOn ? .labelColor : .tertiaryLabelColor
+		button.toolTip = tip
+		button.setAccessibilityLabel(tip)
+	}
+
+	private func showIcons(_ status: Session.StatusInfo) {
+		if status.mode == .hex {
+			set(.mode, "01.square", "Hex view: click for the text")
+		} else {
+			set(.mode, "text.alignleft", "Text view: click for hex")
+		}
+		if status.overwrite {
+			set(.overwrite, "character.textbox", "Typing overwrites: click to insert")
+		} else {
+			set(.overwrite, "character.cursor.ibeam", "Typing inserts: click to overwrite")
+		}
+		set(.encoding, "globe", "Encoding: \(status.encoding.displayName). Click to choose another")
+		switch status.mode == .text ? status.wrap : nil {
+		case .word?: set(.wrap, "arrow.turn.down.left", "Lines wrap at words: click to change")
+		case .character?: set(.wrap, "text.word.spacing", "Lines wrap at any character: click to change")
+		case WrapMode.none?: set(.wrap, "arrow.right.to.line", "Lines do not wrap: click to change")
+		case nil: set(.wrap, nil)
+		}
+		if status.isInMemory {
+			set(.memory, "memorychip.fill", "The file is in memory: click for the settings")
+		} else {
+			set(.memory, "internaldrive", "The file is read from the disk as needed: click for the settings")
+		}
+		if status.isLocked {
+			set(.lock, "lock.fill", "The file is locked for other programs: click to unlock")
+		} else {
+			set(.lock, "lock.open", "The file is not locked: click to lock it while it is open", isOn: false)
+		}
+		if let problem = status.journalProblem {
+			set(.journal, "exclamationmark.triangle.fill", "No edit journal: \(problem). Click to switch it off", warns: true)
+		} else if status.isJournaling {
+			set(.journal, "clock.arrow.circlepath", "Edit journal is on (recovers after a crash): click to switch it off")
+		} else {
+			set(.journal, "clock.arrow.circlepath", "Edit journal is off: click to switch it on", isOn: false)
+		}
+		set(.selecting, status.isSelecting ? "selection.pin.in.out" : nil, "Movement keys select: click to stop")
+	}
+
     /// `text` is what to say: the session's message, or what it is busy with.
     func update(_ status: Session.StatusInfo, text: String) {
-        var left = humanSize(status.size) + "   " + (status.mode == .hex ? "HEX" : "TEXT")
-        left += " " + (status.overwrite ? "OVR" : "INS") + " " + status.encoding.displayName
-        if status.mode == .text { left += " wrap:" + status.wrap.rawValue }
-        if status.isInMemory { left += " MEM" }
-        if status.isLocked { left += " LOCKED" }
-        if status.journalProblem != nil { left += " NO-JOURNAL" }
-        if status.isSelecting { left += " SELECT" }
 		mark.update(status)
-        info.stringValue = left
+		info.stringValue = humanSize(status.size)
+		showIcons(status)
         message.stringValue = text
 
         let position = status.position

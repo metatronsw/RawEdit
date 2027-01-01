@@ -127,8 +127,12 @@ rawedit [options] FILE [+LINE]
 | F1 | Help |
 
 A `*` at the left edge of the status line means changes that are not saved. In the Mac app it is
-a star, there and before the name in the title bar; pointing at it tells when the file was last
-saved and modified.
+a star there, and a `*` before the name in the title bar; pointing at either tells when the file
+was last saved and modified.
+
+At the left of the Mac app's status bar, icons show how the file is edited, and a click changes it: text or
+hex, insert or overwrite, encoding, wrapping, memory (opens the settings), file lock, edit journal.
+Pointing at one says what it means. The terminal has the same as words (`TEXT`, `INS`, `MEM` …).
 
 In the status line, click **Ln**, **Col**, the byte offset or the **%** indicator
 to type where to go, and **F1 help** to open the help. Some terminals keep Shift-PageUp/PageDown
