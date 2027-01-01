@@ -9,6 +9,38 @@ A vizsgált állapot (a 2. fejezeté): RawEdit `b9dac62`, ThinkNodes `89a21130`.
 Jelek: **[E]** most lefordítva, lefuttatva vagy megmérve; **[K]** a kódból kiolvasva;
 **[B]** becslés, a lépés előtt meg kell nézni.
 
+## Elért eredmények (2027-01-01)
+
+Mind a 12 lépés kész (`0c17f75`). A részletek és a mérés körülményei a 12. fejezetben; minden idő kiadási
+fordítással, i5-7600-as Macen **[E]**.
+
+**Mit tud most**
+- Egy mag minden felületnek: terminál, macOS, iOS, és WASM-ban a böngésző. A próbákban a WASM és a natív kép azonos.
+- A formázott Markdown-lapot a RawEdit maga elemzi, tördeli és rajzolja, WebKit és cmark nélkül, Macen és iOS-en.
+  Az elemző HTML-je bájtra egyezik a cmarkéval, két szándékos eltéréssel (12.12).
+- Markdown-színezés, félkövér és dőlt bármekkora fájlban.
+- Képpontos görgetés, a szerkesztés alatti szöveg megjelenítése, érintéses szerkesztő iOS-re.
+- Mentés és napló homokozóban is, megszakítás után befejezhetően.
+
+**Mennyivel gyorsabb**
+
+| | Előtte | Most |
+|---|---|---|
+| a formázott lap legnagyobb fájlja | 2 MB | 64 MB (iOS-en 32 MB) |
+| első lap, 1 MB | 301 ms (WebKit) | 49 ms |
+| első lap, 2 MB | 338 ms (WebKit) | 66 ms |
+| első lap, 8 MB | nem volt | 171 ms |
+| első lap, 32 MB | nem volt | 623 ms |
+| első ugrás a lapon, 2 MB | 1307 ms (WebKit) | kb. 1 ms |
+| gépelés 200 KB-os Markdownban | 2,71 ms | 0,28 ms |
+| Markdown színezése | 256 KB-ig | bármekkora fájlban |
+| Markdown HTML-re, 8 MB | 520 ms (cmark) | 272 ms (saját; a lap nem ezt használja) |
+
+**Ellenőrizve**: 305 teszt macOS-en; Swift 5.9 és 6.0.3; a WASM-próba 7 mintán; a bemutató app a felhasználó
+iPhone 12 Pro Maxán elindul, a szöveg és a lap is működik.
+
+**Ami nyitva maradt**: a kipróbálatlan részek a 12.13–12.18 végén, az ismert gyengeségek a `TODO.md` elején.
+
 ## 1. Röviden
 
 - Az elképzelés megvalósítható, a mag szerkezete alkalmas rá. A `RawEditKit` (14 100 sor)
@@ -788,7 +820,16 @@ görgethető oldalra.
 | az elrendezés kezdete | 0,2 ms | 1,3 ms | 5 ms |
 | egy képernyő | 0,26 ms | 0,26 ms | 0,26 ms |
 
-A WebKites lap 2 MB-nál kb. 1,6 s volt (hibakereső fordítás).
+Az appban, a mód bekapcsolásától a kész lapig (kiadási fordítás, három futás mediánja, kb. 20 ms pontosság;
+`RAWEDIT_MARKDOWN_BENCH=1`, `measureMarkdownPages`) **[E]**:
+
+| | 256 KB | 1 MB | 2 MB | 8 MB | 32 MB |
+|---|---|---|---|---|---|
+| saját lap | 25 ms | 49 ms | 66 ms | 171 ms | 623 ms |
+| WebKites lap | 456 ms | 301 ms | 338 ms | – | – |
+| WebKites lap, az első ugrás ezen felül | 204 ms | 643 ms | 1307 ms | – | – |
+
+Ugrás a saját lapon 0,5–1,3 ms. (A 256 KB-os WebKites lap volt az első, abban a WebKit indulása is benne lehet.)
 
 **Kimaradt**: jelek táblája, Mermaid, képletek; a szöveg nem követi a lapot. **Nincs kipróbálva**: VoiceOver és a
 nyomtatási ablak kézzel.

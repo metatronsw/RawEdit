@@ -1,5 +1,77 @@
 # TODO
 
+## Ismert gyengeségek (2027-01-01)
+
+- [x] **Nagy Markdown-fájl első lapja**: csak a debug build lassú (2 MB kb. 1 s, 8 MB kb. 4 s). Kiadási buildben
+  2 MB 66 ms, 8 MB 0,17 s, 32 MB 0,62 s (2027-01-01, `PLAN-NATIVE.md` 12.14): nem kell vele mit tenni.
+- [ ] **Mentés a háttérben a Macen**: most a főszálon fut, nagy mentés alatt az ablak nem válaszol, csak a
+  folyamatot írja ki. Közben a szerkesztésnek tiltva vagy védve kell lennie; a napló lépései nem változhatnak.
+- [ ] **JavaScript és Swift színezése 256 KB fölött**: az elemzőjük állapotot visz (zárójelverem), nincs
+  újrakezdési pontjuk. Lehetséges út: a Markdown blokkindexének mintájára időnként elmentett állapot.
+- [ ] **Oldalirányú görgetés képpontonként** a szerkesztőben (tördelés nélkül); ma egész cellákat lép, a Macen
+  és iOS-en is. Függőlegesen már képpontos.
+- [ ] **A szöveg kövesse a formázott lap görgetését** is; ma csak a lap követi a szöveget. Figyelni kell, hogy a
+  kettő ne kergesse egymást.
+
+## A saját Markdown-lap hiányai a WebKiteshez képest (2027-01-01)
+
+Az elemző nem tud kevesebbet a cmarknál; ezek a megjelenítőből (`RawEditMarkdown`, `RawEditPage`) hiányoznak. A
+WebKites lap addig is választható (View > Markdown > Preview in WebKit).
+
+Előbb, kisebb munkák:
+
+- [ ] **Formázott másolás**: a sima szöveg mellé RTF és HTML is, hogy Wordbe vagy levélbe illesztve a félkövér, a
+  linkek és a táblázat megmaradjon. HTML-hez a `MarkdownWriter` használható.
+- [ ] **A linkek és képek felirata** (`[szöveg](cím "felirat")`): az elemző már adja (`MarkdownInlines.title(of:)`),
+  a lap nem mutatja.
+- [ ] **A rendszer menüje a Macen**: szótár (Look Up), fordítás, megosztás, felolvasás, Services.
+
+Később:
+
+- [ ] **VoiceOver**: a táblázat és a lista legyen annak jelölve; ma csak címsor, szöveg és link van. Kézzel is
+  kipróbálni, Macen és iPhone-on.
+- [ ] **Mozgó GIF**: ma csak az első képkocka látszik.
+- [ ] **512 KB-nál hosszabb bekezdés**: ma csak az eleje látszik (`PageStyle.longestText`); legalább jelezze a lap.
+- [ ] **Kinézet**: ma színek, betűk és méret állítható; eldönteni, kell-e több (térközök, címsorok mérete).
+
+Szándékos, nem hiba: nincs alávágás és ligatúra, mert csak így egyeznek a sorok minden kliensen
+(`PLAN-NATIVE.md` 12.13).
+
+Egyik lap sem tudta eddig, külön döntés kell hozzá: nyers HTML (`<br>`, `<u>`, `<kbd>`), képletek, Mermaid, hálózati
+képek.
+
+## Élő weblap a HTML-kód mellett
+
+A HTML színezése kész (a benne lévő CSS és JavaScript is). Kell mellé a weblap WebKitben, ugyanabban az osztott
+nézetben, mint a Markdown lapja. Külön megbeszélés után kezdhető.
+
+- [ ] Az osztott nézet HTML-fájlra is (`MarkdownSplitPanel.makePage` másféle lapot is fogad); a View menüben a
+  Markdown mellett vagy vele közös néven.
+- [ ] A lap a szerkesztett, még nem mentett szövegből készül, gépelés után kb. 0,3 s-mal; a görgetés helye megmarad.
+- [ ] A fájl melletti képek, CSS- és JS-fájlok betöltése, csak a fájl mappájából és alóla.
+- [ ] **JavaScript**: javaslat: alapból tiltva, kapcsolóval engedhető.
+- [ ] **Hálózat**: javaslat: alapból tiltva, külön kapcsolóval engedhető.
+- [ ] Méretkorlát, mert a WebKit nagy lapon lassú; mérés után.
+- [ ] Követés: csak arányosan, mert a HTML-nél nincs pontos megfeleltetés sor és hely között.
+- [ ] iPaden is, `WKWebView`-val.
+
+Korlát marad: futó szkript mellett minden frissítés újraindítja a lapot (kitöltött űrlap elveszik); fejlesztői szervert
+igénylő projektek (React, Vue) nem működnek így.
+
+## Szkriptelés: Lua és Swift
+
+A README ígéri, kód még nincs hozzá. Előbb terv és megbeszélés kell.
+
+- [ ] Mit érjen el egy szkript: a parancsok azonosító szerint (`Command.list`, már megvan), a szöveg olvasása és
+  módosítása, kijelölés, keresés; egy szkript egy visszavonási lépés legyen.
+- [ ] Nagy fájl: a szkript is csak darabokban olvashat, ne lehessen véletlenül az egészet memóriába kérni.
+- [ ] Lua: a tár külső függőség nélküli, ezért eldöntendő, hogy a Lua forrása bemásolva kerüljön-e be (mint a
+  cmark), vagy a gépen lévőt használjuk.
+- [ ] Swift: eldöntendő, hogy külön futó program legyen, vagy bővítményként betöltött könyvtár.
+- [ ] Hol vannak a szkriptek, hogyan indulnak (menü, billentyű, parancssori kapcsoló), minden felületen egyformán.
+- [ ] Biztonság: mit tehet a szkript a szerkesztett fájlon kívül; megállítható legyen, ha nem ér véget.
+- [ ] iOS-en külön megnézni, mit enged az App Store.
+
 ## UTF-16 támogatás
 
 - [ ] UTF-16 LE és BE olvasása, megjelenítése és szerkesztése.
