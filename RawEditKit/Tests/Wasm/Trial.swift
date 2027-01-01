@@ -208,3 +208,13 @@ public func pageMark(_ bytes: [UInt8]) -> UInt64 {
 	}
 	return mark.value
 }
+
+/// The colours of a text as one number: the checksum of highlight.json (`k:true` for each token).
+public func colourSum(_ bytes: [UInt8], ext: [UInt8]) -> UInt32 {
+	var sum: UInt32 = 0x811C_9DC5
+	for token in CodeHighlight.tokens(bytes: bytes, ext: ext) ?? [] {
+		for byte in Array((token.kind.rawValue + ":").utf8) + Array(bytes[token.range]) { sum = (sum ^ UInt32(byte)) &* 0x0100_0193 }
+		sum = (sum ^ 1) &* 0x0100_0193
+	}
+	return sum
+}

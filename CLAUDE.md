@@ -253,7 +253,8 @@ A `PLAN-NATIVE.md` 3. lépése; az eredménye és a mérések a 12.9-ben. Ami a 
 
 - **Embedded Swift**: a `RawEditText`, `RawEditHighlight` és `RawEditEditor` egyetlen modulként WASM-ra is
   fordul. A forrásban sima `throws` van (az 5.9 nem ismeri a megnevezett hibatípust), a
-  `RawEditKit/Tests/Wasm/prepare.py` írja át a másolatot. Nem lehet bennük: Foundation, `map(\.x)`, `??`
+  `RawEditKit/Tests/Wasm/prepare.py` írja át a másolatot (szövegállandóhoz nem nyúl; a közös
+  színezési mintákat a `check.sh` a másolatból fordított natív és WASM-modulon is ellenőrzi). Nem lehet bennük: Foundation, `map(\.x)`, `??`
   jobb oldalán hibát dobó hívás. Ellenőrzés (kb. 4 perc, a `make test` nem futtatja):
   `SWIFT_BIN=…6.3/usr/bin HOST_SWIFT_BIN=…6.0.3/usr/bin NODE=… RawEditKit/Tests/Wasm/check.sh`.
 - **A napló** az `EditRecorder` protokollon át kap mindent a `TextBuffer`-től, a módosítás **előtt**.

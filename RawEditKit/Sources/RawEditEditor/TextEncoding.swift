@@ -31,8 +31,9 @@ public enum TextEncoding: String, CaseIterable, Sendable {
 
     /// Decodes the character starting at `bytes[index]`.
     /// Returns nil as scalar for a byte that is not valid here; the length is always at least 1.
+	/// This is how the editor steps and counts: a byte that is not valid stands by itself, as one U+FFFD.
     @inline(__always)
-    func decode(_ bytes: [UInt8], at index: Int) -> (scalar: Unicode.Scalar?, length: Int) {
+    public func decode(_ bytes: [UInt8], at index: Int) -> (scalar: Unicode.Scalar?, length: Int) {
         let first = bytes[index]
         if first < 0x80 { return (Unicode.Scalar(first), 1) }
         switch self {

@@ -29,7 +29,7 @@ native=$!
 	-c -o "$work/kit/core.o" "$work"/kit/sources/*.swift Tests/Wasm/Boundary.swift
 "$bin/clang" --target=$target -O2 -w -fno-builtin -isystem $libc/include -c $libc/libc.c -o "$work/kit/libc.o"
 exports=()
-for name in buffer free open steps mark size pieces count page; do exports+=("--export=t_$name"); done
+for name in buffer free open steps mark size pieces count page colours; do exports+=("--export=t_$name"); done
 # A function that is missing becomes an import, and check.mjs names it.
 "$bin/wasm-ld" "$work/kit/core.o" "$work/kit/libc.o" \
 	"$bin/../lib/swift/embedded/$target/libswiftUnicodeDataTables.a" --no-entry "${exports[@]}" \
@@ -52,6 +52,24 @@ open(f"{out}/line.json", "wb").write(json.dumps(
 	[{"id": i, "név": f"érték {i}", "x": [i, i / 7, None, True], "s": "日本 \"q\""} for i in range(6000)],
 	ensure_ascii=False).encode())
 PYTHON
+
+# The colours of the shared samples. What prepare.py makes is on both sides, so both are held against the file.
+cases=Tests/RawEditHighlightTests/Fixtures/highlight.json
+python3 - "$cases" > "$work/kit/marks/colours" <<'PYTHON'
+import json, sys
+for case in json.load(open(sys.argv[1], encoding="utf-8"))["cases"]:
+	sum = 0x811C9DC5
+	for mark in case["marks"]:
+		for byte in mark.encode() + b"\1":
+			sum = (sum ^ byte) * 0x01000193 & 0xFFFFFFFF
+	print(sum)
+PYTHON
+"$work/kit/native" "$cases" > "$work/kit/marks/colours-native"
+"$node" Tests/Wasm/check.mjs "$work/kit/core.wasm" "$cases" > "$work/kit/marks/colours-wasm"
+for side in native wasm; do
+	cmp "$work/kit/marks/colours" "$work/kit/marks/colours-$side" || { echo "DIFFERENT: colours, $side" && exit 1; }
+done
+echo "same: colours of $(wc -l < "$work/kit/marks/colours" | tr -d ' ') samples"
 
 compare() {
 	name=$1 wraps=$2 seed=$3

@@ -286,6 +286,15 @@ func checkRender(_ editor: Editor, _ note: String) throws {
     try editor.insert(text: " Ő€")
     #expect(try editor.document.bytes(in: 9..<12) == [0x20, 0xD5, 0x80])
     #expect(TextEncoding.latin1.encode("é€") == [0xE9, 0x3F])
+	// Each byte that is not valid stands by itself, also where a character is cut off.
+	let cut: [UInt8] = [0xE6, 0x97, 0x41, 0xC3, 0xA9, 0xF0, 0x9F]
+	var read: [UInt32?] = [], at = 0
+	while at < cut.count {
+		let (scalar, length) = TextEncoding.utf8.decode(cut, at: at)
+		read.append(scalar?.value)
+		at += length
+	}
+	#expect(read == [nil, nil, 0x41, 0xE9, nil, nil])
     // The invalid bytes are shown as placeholders but never modified.
     #expect(try editor.document.bytes(in: 0..<9) == bytes)
 }
