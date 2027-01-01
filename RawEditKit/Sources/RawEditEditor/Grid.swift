@@ -88,6 +88,11 @@ public struct Frame: Sendable {
     public var rows: Int
     public var cells: [Cell]
     public var cursor: (column: Int, row: Int)?
+	/// How much of the first row is above the view (a part of a row; see `Editor.topShift`).
+	/// Renderers draw the whole grid so much higher.
+	public var topShift = 0.0
+	/// The cells of the text that an input method is working on.
+	public var composed: (columns: Range<Int>, row: Int)?
 
     public subscript(column: Int, row: Int) -> Cell {
         get { cells[row * columns + column] }

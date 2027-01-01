@@ -1,12 +1,14 @@
 #if canImport(AppKit)
 import AppKit
+import RawEditMarkdown
 import RawEditViews
 import WebKit
 
-/// The formatted page of a Markdown text. No script of the page runs, and nothing is
+/// The formatted page of a Markdown text in WebKit, from HTML that the program makes. (RawEdit's own page is
+/// `MarkdownView`, without WebKit and for texts of any length.) No script of the page runs, and nothing is
 /// loaded from the network: pictures come from the program around it or stand in the text
 /// itself (`data:`), and web addresses open in the browser.
-public final class MarkdownPreview: NSView {
+public final class MarkdownPreview: NSView, MarkdownPage {
 	/// What the program around it provides.
 	public struct Source {
 		public typealias Image = (data: Data, type: String)
@@ -33,13 +35,10 @@ public final class MarkdownPreview: NSView {
 		}
 	}
 
-	public struct Heading: Sendable, Equatable {
-		/// 1 to 6.
-		public var level: Int
-		public var title: String
-		/// The line it is at in the text, from 1; nil if the page does not tell.
-		public var line: Int?
-	}
+	public typealias Heading = MarkdownHeading
+
+	/// WebKit takes seconds for a longer text.
+	public nonisolated static let limit = 2 << 20
 
 	public var source: Source {
 		didSet {
@@ -100,6 +99,8 @@ public final class MarkdownPreview: NSView {
 	public override func becomeFirstResponder() -> Bool { window?.makeFirstResponder(web) ?? false }
 
 	// MARK: Content
+
+	public func show(utf8 text: [UInt8]) { show(String(decoding: text, as: UTF8.self)) }
 
 	/// Shows this text. The page is made in the background; where it is scrolled to stays.
 	public func show(_ text: String) {
@@ -352,6 +353,15 @@ public final class MarkdownPreview: NSView {
 		.hl-s { color: color-mix(in oklab, currentColor 35%, #2f9e44); } .hl-n { color: color-mix(in oklab, currentColor 35%, #e8750a); } .hl-k { color: color-mix(in oklab, currentColor 35%, #d6336c); }
 		.hl-p { color: color-mix(in oklab, currentColor 35%, #1c7ed6); } .hl-t { color: color-mix(in oklab, currentColor 35%, #0c9aa6); } .hl-f { color: color-mix(in oklab, currentColor 35%, #7950f2); }
 		"""
+}
+
+extension MarkdownSplitPanel {
+	/// With a page in WebKit.
+	public convenience init(editor: EditorPanel, web source: MarkdownPreview.Source) {
+		self.init(editor: editor) { MarkdownPreview(source: source) }
+	}
+	/// The page, if it is there and is WebKit's.
+	public var preview: MarkdownPreview? { page as? MarkdownPreview }
 }
 
 /// Answers the page's requests for pictures with what the program finds for them.

@@ -69,7 +69,8 @@ swift build -c release
 ```
 
 On macOS, `make app` builds the graphical version as `RawEdit.app` in this
-folder (`make run-app FILE=...` builds and opens it).
+folder (`make run-app FILE=...` builds and opens it). A small app for iPad and iPhone is
+the scheme `iOS` of `RawEdit.xcodeproj` (`make ios` builds it for the simulator).
 
 ## Usage
 
@@ -203,8 +204,10 @@ single undo step.
 **Markdown** files can have their formatted page beside the text, or in place of it
 (**View > Markdown**, ⌥⌘1, ⌥⌘2 and ⌥⌘3; the choice is remembered). The page is made by
 GitHub's rules, follows the text as it is scrolled and changes as it is edited;
-**Go > Go to Heading** moves both. Pictures come from the disk or the text itself, nothing is
-loaded from the network, and raw HTML is left out. Files over 2 MB have no page.
+**Go > Go to Heading** moves both, ⌘F searches the page when it is alone, and
+**File > Print Markdown Preview** (⌘P) prints it. Pictures come from the disk or the text itself, nothing is
+loaded from the network, and raw HTML is left out. RawEdit draws the page itself, for files up to 64 MB;
+**View > Markdown > Preview in WebKit** shows it in WebKit instead, up to 2 MB.
 
 Drawing goes through a small protocol (`FrameRenderer`), so the Core Text
 renderer can be exchanged for another one without touching the rest of the app.
@@ -253,10 +256,12 @@ RawEdit is a core with front ends attached:
 | `RawEditEditor` | Editor state shared by all front ends: cursor, selection, views, wrapping, encodings. Its output is a grid of character cells. |
 | `RawEditSession` | What happens to one open document, shared by all front ends: commands, questions to the user, background work, the steps of saving, changes made by other programs. |
 | `rawedit` | The terminal front end: draws the grid and turns keys and mouse events into commands. |
-| `RawEditViews` | The editor as an AppKit view for any Mac program: grid, renderer, scroll bar, keyboard, mouse and pasteboard. |
-| `RawEditMarkdown` | The formatted page of a Markdown text beside that view, for any Mac program. |
+| `RawEditPage` | The layout of a formatted Markdown page: lines, places, heights. No UI. |
+| `RawEditViews` | The editor as a view for any Mac, iPad or iPhone program: grid, scrolling, keyboard, mouse, touch and pasteboard. |
+| `RawEditMarkdown` | The formatted page of a Markdown text, for any such program; on a Mac also beside that view, or in WebKit. |
 | `RawEditMarkdownEngine` | Markdown to HTML: the sources of GitHub's cmark-gfm (see its `COPYING`) and a Swift function. |
 | `RawEditMac` | The macOS front end (AppKit): windows, menus, dialogs, a status bar. |
+| `Sources/iOS` | A small app for iPad and iPhone around the same views (scheme `iOS` of the Xcode project). |
 
 A new front end only has to draw a cell grid, turn input into commands and show
 the session's questions; the libraries can be used from other Swift packages.

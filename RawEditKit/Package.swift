@@ -16,6 +16,7 @@ let tests: [Target] = [
     // The fixtures are read from the source folder, not bundled.
     .testTarget(name: "RawEditHighlightTests", dependencies: ["RawEditHighlight"], exclude: ["Fixtures"]),
     .testTarget(name: "RawEditEditorTests", dependencies: ["RawEditCore", "RawEditHighlight", "RawEditEditor"], exclude: ["Fixtures"]),
+    .testTarget(name: "RawEditPageTests", dependencies: ["RawEditHighlight", "RawEditPage"]),
     .testTarget(name: "RawEditSessionTests", dependencies: ["RawEditCore", "RawEditEditor", "RawEditSession"]),
 ]
 #else
@@ -32,12 +33,13 @@ let package = Package(
         // All of it.
         .library(
             name: "RawEditKit",
-            targets: ["RawEditText", "RawEditCore", "RawEditHighlight", "RawEditEditor", "RawEditSession"]),
+            targets: ["RawEditText", "RawEditCore", "RawEditHighlight", "RawEditEditor", "RawEditPage", "RawEditSession"]),
         // Or only the layer that is needed (each brings the ones below it).
         .library(name: "RawEditText", targets: ["RawEditText"]),
         .library(name: "RawEditCore", targets: ["RawEditCore"]),
         .library(name: "RawEditHighlight", targets: ["RawEditHighlight"]),
         .library(name: "RawEditEditor", targets: ["RawEditEditor"]),
+        .library(name: "RawEditPage", targets: ["RawEditPage"]),
         .library(name: "RawEditSession", targets: ["RawEditSession"]),
     ],
     targets: [
@@ -50,6 +52,9 @@ let package = Package(
         .target(name: "RawEditHighlight"),
         // Editor state (cursor, selection, wrapping, hex view) that renders to a cell grid.
         .target(name: "RawEditEditor", dependencies: ["RawEditText", "RawEditHighlight"]),
+        // The formatted page of a Markdown text: which letter is where. Lines are broken by a table of
+        // widths, so they are the same on every system. Standard library only.
+        .target(name: "RawEditPage", dependencies: ["RawEditHighlight", "RawEditEditor"]),
         // Control of one open document: commands, questions to the user, background
         // work, saving. Every front end is built on it.
         .target(name: "RawEditSession", dependencies: ["RawEditCore", "RawEditEditor"]),

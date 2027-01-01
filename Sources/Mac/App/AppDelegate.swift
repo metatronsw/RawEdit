@@ -53,6 +53,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+	/// Markdown pages are shown in WebKit instead of by RawEdit itself.
+	private static let webKitKey = "MarkdownWebKit"
+	private var usesWebKit: Bool { UserDefaults.standard.bool(forKey: AppDelegate.webKitKey) }
+
+	private func toggleWebKit() {
+		UserDefaults.standard.set(!usesWebKit, forKey: AppDelegate.webKitKey)
+		for controller in controllers { controller.setWebKit(usesWebKit) }
+	}
+
     private func toggleLineNumbers() {
         lineNumbers.toggle()
         UserDefaults.standard.set(lineNumbers, forKey: AppDelegate.lineNumbersKey)
@@ -162,6 +171,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		controller.onToggleEndMarks = { [weak self] in self?.toggleEndMarks() }
         controller.onMemoryChanged = { [weak self] changed in self?.memoryChanged(in: changed) }
 		controller.onMarkdownMode = { UserDefaults.standard.set($0.rawValue, forKey: AppDelegate.markdownModeKey) }
+		controller.onToggleWebKit = { [weak self] in self?.toggleWebKit() }
+		controller.setWebKit(usesWebKit)
 		controller.setMarkdownMode(markdownMode)
         let window = controller.window
         window.setFrameAutosaveName("Document")
@@ -261,8 +272,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
           ⇧⌘L  line numbers on / off (for every window, and remembered)
           ⌘+  ⌘-  ⌘0  text size
           ⌥⌘1  ⌥⌘2  ⌥⌘3  Markdown files: the text, the text and its preview, only the preview. The preview
-          follows the text; Go to Heading (Go menu) moves both. Pictures come from the disk or the text, nothing is
-          loaded from the network, and raw HTML is left out.
+          follows the text; Go to Heading (Go menu) moves both, Show in Text (right click) goes back to the text.
+          With only the preview in view ⌘F finds on it; ⌘P prints it. Pictures come from the disk or the text, nothing
+          is loaded from the network, and raw HTML is left out. The preview is drawn by RawEdit itself; View > Markdown
+          can show it in WebKit instead (up to 2 MB).
           Syntax colours by file extension, name or #! line: JSON, XML, HTML, CSS, Markdown, shell scripts,
           configuration files; JavaScript, Swift up to 256 KB.
 
@@ -381,6 +394,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(file, "Close", #selector(NSWindow.performClose(_:)), "w")
         add(file, "Save", #selector(Window.saveDocument(_:)), "s")
         add(file, "Save As…", #selector(Window.saveDocumentAs(_:)), "s", [.command, .shift])
+		file.addItem(.separator())
+		add(file, "Print Markdown Preview…", #selector(Window.printDocument(_:)), "p")
 
         let edit = menu("Edit")
         add(edit, "Undo", #selector(Window.undo(_:)), "z")
@@ -454,6 +469,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		add(markdown, "Text Only", #selector(Window.chooseMarkdownMode(_:)), "1", [.command, .option], tag: 0)
 		add(markdown, "Text and Preview", #selector(Window.chooseMarkdownMode(_:)), "2", [.command, .option], tag: 1)
 		add(markdown, "Preview Only", #selector(Window.chooseMarkdownMode(_:)), "3", [.command, .option], tag: 2)
+		markdown.addItem(.separator())
+		add(markdown, "Preview in WebKit", #selector(Window.toggleWebKit(_:)))
         view.addItem(.separator())
         add(view, "Bigger", #selector(biggerText(_:)), "+")
         add(view, "Smaller", #selector(smallerText(_:)), "-")

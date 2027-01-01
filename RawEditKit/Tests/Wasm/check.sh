@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds the text core with its grid (RawEditText, RawEditHighlight, RawEditEditor) as WebAssembly
-# with Embedded Swift, and has it do the same random work as the native build: every cell, every
+# Builds the text core with its grid and the layout of the Markdown page (RawEditText,
+# RawEditHighlight, RawEditEditor, RawEditPage) as WebAssembly with Embedded Swift, and has it do the same random work as the native build: every cell, every
 # byte, every line start has to be the same.
 #
 #   SWIFT_BIN=/path/usr/bin NODE=/path/node HOST_SWIFT_BIN=/path/usr/bin Tests/Wasm/check.sh [steps]
@@ -29,7 +29,7 @@ native=$!
 	-c -o "$work/kit/core.o" "$work"/kit/sources/*.swift Tests/Wasm/Boundary.swift
 "$bin/clang" --target=$target -O2 -w -fno-builtin -isystem $libc/include -c $libc/libc.c -o "$work/kit/libc.o"
 exports=()
-for name in buffer free open steps mark size pieces count; do exports+=("--export=t_$name"); done
+for name in buffer free open steps mark size pieces count page; do exports+=("--export=t_$name"); done
 # A function that is missing becomes an import, and check.mjs names it.
 "$bin/wasm-ld" "$work/kit/core.o" "$work/kit/libc.o" \
 	"$bin/../lib/swift/embedded/$target/libswiftUnicodeDataTables.a" --no-entry "${exports[@]}" \

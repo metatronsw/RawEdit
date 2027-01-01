@@ -76,7 +76,18 @@ public final class Editor {
     public private(set) var cursor = 0
     public private(set) var anchor: Int?
     /// Offset of the first visible row.
-    public private(set) var topOffset = 0
+    public private(set) var topOffset = 0 {
+		didSet { if topOffset != oldValue { topShift = 0 } }
+	}
+	/// How much of that row is above the view, from 0 up to (but not) 1: see `scroll(byRows:)`.
+	public private(set) var topShift = 0.0
+	/// How many rows the last frame had.
+	private var drawnRows = 0
+	/// Where the last of them ends (text view).
+	private var drawnEnd = 0
+	/// What an input method is still working on: shown at the cursor, but not in the document.
+	/// See `compose`.
+	public private(set) var composed: ComposedText?
     public private(set) var horizontalScroll = 0
     /// Offset where the last row that `render` drew ends (for a scroll bar).
     public private(set) var visibleEnd = 0
@@ -163,6 +174,7 @@ public final class Editor {
     public func resize(columns: Int, rows: Int) {
         width = max(columns, 8)
         height = max(rows, 1)
+		drawnRows = height
     }
 
     private static func digits(_ value: Int, radix: Int = 10) -> Int {
@@ -1073,7 +1085,7 @@ public final class Editor {
 		sync()
 		guard language == .markdown else { return false }
 		blocks.adopt(result.result)
-		return mode == .text && topOffset < visibleEnd && colours.isOutdated(topOffset..<visibleEnd, blocks)
+		return mode == .text && topOffset < visibleEnd && colours.isOutdated(topOffset..<drawnEnd, blocks)
 	}
 
 	/// The headings and the addresses given by name (`[name]: address`) of a Markdown document, as far as the
@@ -1120,6 +1132,7 @@ public final class Editor {
         cache.removeAll()
         maps.removeAll()
         topOffset = cursor
+		topShift = 0
         try reveal(center: true)
     }
 
@@ -1143,6 +1156,7 @@ public final class Editor {
                     topRow = cursorRow < topRow ? cursorRow : cursorRow - height + 1
                 }
             }
+			if cursorRow == topRow { topShift = 0 }
             topOffset = topRow * b
             return
         }
@@ -1163,6 +1177,7 @@ public final class Editor {
         }
         topOffset = cache[topIndex].start
         cursorIndex = find(cursor)
+		if cache[cursorIndex].start == topOffset { topShift = 0 }
 
         try revealColumn(of: cache[cursorIndex], center: center)
         trimCache()
@@ -1193,16 +1208,67 @@ public final class Editor {
     }
 
     public func scroll(rows delta: Int) throws {
-        sync()
-        if mode == .hex {
-            let b = hexBytesPerRow
-            topOffset = min(max(topOffset / b + delta, 0), lastHexTop) * b
-            return
-        }
-        let index = try rowIndex(for: topOffset)
-        topOffset = cache[try clampedTop(try rowIndex(index, offsetBy: delta))].start
-        trimCache()
+		try scroll(rows: delta, shift: topShift)
     }
+
+	/// Scrolls by any part of a row, for views that move by pixels: what is left over is in
+	/// `topShift`, and in the frame, whose first row then begins above the view.
+	public func scroll(byRows delta: Double) throws {
+		guard delta.isFinite else { return }
+		// (Further than any document has rows.)
+		let place = min(max(topShift + delta, -1e15), 1e15)
+		let whole = place.rounded(.down)
+		// The next number below 1 would be drawn as 1.
+		let shift = place - whole
+		try scroll(rows: Int(whole), shift: shift < 0.9999 ? shift : 0.9999)
+	}
+
+	private func scroll(rows delta: Int, shift: Double) throws {
+		sync()
+		if mode == .hex {
+			let b = hexBytesPerRow
+			let row = topOffset / b + delta
+			topOffset = min(max(row, 0), lastHexTop) * b
+			topShift = row >= 0 && row < lastHexTop ? shift : 0
+			return
+		}
+		let index = try rowIndex(for: topOffset)
+		let rowsAfter = cache.count - index
+		let wanted = try rowIndex(index, offsetBy: delta)
+		// Going back, rows are only added in front: whether there were as many as asked for.
+		let hitStart = delta < 0 && cache.count - wanted - rowsAfter < -delta
+		let top = try clampedTop(wanted)
+		topOffset = cache[top].start
+		topShift = hitStart ? 0 : shift
+		try limitShift(at: top)
+		trimCache()
+	}
+
+	/// The view stops at a whole row where it can go no further. `index`: the first row.
+	private func limitShift(at index: Int) throws {
+		guard topShift > 0 else { return }
+		let start = cache[index].start
+		if cache[try clampedTop(index + 1)].start <= start { topShift = 0 }
+	}
+
+	/// The place in the document where the view begins, with the part of the first row that is
+	/// above the view.
+	public var topPosition: Double {
+		guard topShift > 0 else { return Double(topOffset) }
+		if mode == .hex { return Double(topOffset) + topShift * Double(hexBytesPerRow) }
+		guard covers(topOffset) else { return Double(topOffset) }
+		let row = cache[find(topOffset)]
+		return Double(topOffset) + topShift * Double(row.end - row.start)
+	}
+
+	/// Shows text that an input method is still working on, at the cursor, or takes it away
+	/// again (nil). It is in the frames only: the document gets it when it is inserted.
+	public func compose(_ text: ComposedText?) throws {
+		let text = text.flatMap { $0.scalars.isEmpty ? nil : $0 }
+		guard text != composed else { return }
+		composed = text
+		if text != nil { try reveal() }
+	}
 
     public func scroll(columns delta: Int) {
         horizontalScroll = max(horizontalScroll + delta, 0)
@@ -1339,7 +1405,7 @@ public final class Editor {
 		guard let line = try? document.line(at: top), let start = try? document.offset(ofLine: line) else { return nil }
 		let next = (try? document.offset(ofLine: line + 1)) ?? nil
 		let length = (next ?? document.count) - start
-		return Double(line + 1) + (length > 0 ? min(Double(top - start) / Double(length), 1) : 0)
+		return Double(line + 1) + (length > 0 ? min(max(topPosition - Double(start), 0) / Double(length), 1) : 0)
 	}
 
     /// Position of the view in the document, 0...1.
@@ -1521,7 +1587,7 @@ public final class Editor {
         match = nil
         hexLowNibble = false
         preferredColumn = nil
-        let row = min(max(row, 0), height - 1)
+        let row = min(max(row, 0), max(height, drawnRows) - 1)
         if mode == .hex {
             let b = hexBytesPerRow
             let rowStart = topOffset / b * b + row * b
@@ -2309,11 +2375,13 @@ public final class Editor {
 		didEdit(at: old.lowerBound, removed: old.count, inserted: middle.count)
 		cursor = newCursor
 		anchor = newAnchor
+		let shift = topShift
 		if mode == .hex {
 			topOffset = min(newTop, document.count) / hexBytesPerRow * hexBytesPerRow
 		} else {
 			topOffset = cache[try rowIndex(for: min(newTop, document.count))].start
 		}
+		topShift = shift
 		return true
 	}
 
@@ -2356,11 +2424,13 @@ public final class Editor {
 		if hexDigitIsAwaited, cursor < document.count, try document.bytes(in: cursor..<cursor + 1) == [hexPendingByte] {
 			hexLowNibble = true
 		}
+		let shift = topShift
 		if mode == .hex {
 			topOffset = min(newTop, document.count) / hexBytesPerRow * hexBytesPerRow
 		} else {
 			topOffset = cache[try rowIndex(for: min(newTop, document.count))].start
 		}
+		topShift = shift
 		return here
 	}
 
@@ -2471,10 +2541,14 @@ public final class Editor {
 
     // MARK: Rendering
 
-    public func render() throws -> Frame {
+	/// The view as it is now. `extraRows`: so many more below it, for a view with room for a
+	/// part of a row, or whose first row is partly above it (`topShift`).
+    public func render(extraRows: Int = 0) throws -> Frame {
         sync()
+		let rows = height + max(extraRows, 0)
+		drawnRows = rows
         var frame = Frame(
-            columns: width, rows: height, cells: Array(repeating: .blank, count: width * height), cursor: nil)
+            columns: width, rows: rows, cells: Array(repeating: .blank, count: width * rows), cursor: nil)
         switch mode {
         case .text:
             // Looking up columns can replace an estimate in a very long line by the exact
@@ -2488,11 +2562,13 @@ public final class Editor {
                     let top = find(topOffset)
                     if index >= top, index < top + height { try revealColumn(of: cache[index]) }
                 }
-                frame.cells = Array(repeating: .blank, count: width * height)
+                frame.cells = Array(repeating: .blank, count: width * rows)
                 frame.cursor = nil
             }
         case .hex: try renderHex(&frame)
         }
+		frame.topShift = topShift
+		if let composed { frame.show(composed, from: mode == .hex ? 0 : gutterWidth, shifts: mode == .text) }
         return frame
     }
 
@@ -2507,10 +2583,18 @@ public final class Editor {
         if wrap != .none, wrapColumn == nil { horizontalScroll = 0 }
         let scroll = horizontalScroll
         // Only what is shown; rows beyond the screen are prepared by the background prefetch.
-        let top = try clampedTop(try rowIndex(for: topOffset))
+        var top = try clampedTop(try rowIndex(for: topOffset))
         topOffset = cache[top].start
-        let shown = cache[top..<min(top + height, cache.count)]
+		if topShift > 0 {
+			try limitShift(at: top)
+			top = find(topOffset)  // rows may have been added in front
+		}
+		while top + frame.rows > cache.count, let last = cache.last, !last.isLast {
+			try extendForward(top + frame.rows - cache.count)
+		}
+        let shown = cache[top..<min(top + frame.rows, cache.count)]
         visibleEnd = cache[min(top + height, cache.count) - 1].end
+		drawnEnd = cache[min(top + frame.rows, cache.count) - 1].end
         let selected = selection
         var lineNumber: Int?
         var lineLookedUp = false
@@ -2521,11 +2605,11 @@ public final class Editor {
         if let language {
             colours.beginFrame()
             if !shown.contains(where: { $0.isLong }) {
-                screenColours = try colours.run(covering: cache[top].start..<visibleEnd, snapshot, language, blocks)
+                screenColours = try colours.run(covering: cache[top].start..<drawnEnd, snapshot, language, blocks)
             }
         }
 
-        for r in 0..<height {
+        for r in 0..<frame.rows {
             let index = top + r
             guard index < cache.count else {
                 if showEndMarks { put(Cell("~", [.gutter, .dim]), 0, r, &frame) }
@@ -2604,7 +2688,7 @@ public final class Editor {
 
         if covers(cursor) {
             let index = find(cursor)
-            if index >= top, index < top + height {
+            if index >= top, index < top + frame.rows {
                 let column = try column(of: cursor, in: cache[index]) - scroll
                 if column >= 0, column <= visible {
                     frame.cursor = (min(gutter + column, width - 1), index - top)
@@ -2630,9 +2714,11 @@ public final class Editor {
     private func renderHex(_ frame: inout Frame) throws {
         let b = hexBytesPerRow
         let count = document.count
+		let height = frame.rows
         topOffset = min(topOffset / b, lastHexTop) * b
+		if topOffset / b >= lastHexTop { topShift = 0 }
         let bytes = try document.bytes(in: min(topOffset, count)..<min(count, topOffset + b * height))
-        visibleEnd = min(count, topOffset + b * height)
+        visibleEnd = min(count, topOffset + b * self.height)
         let selected = selection
         let ascii = asciiStart
         // The bytes the cursor is on (or the selection) are marked in both columns: as

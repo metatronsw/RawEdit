@@ -2,24 +2,31 @@ import AppKit
 import RawEditHighlight
 import RawEditMarkdown
 import RawEditMarkdownEngine
+import RawEditMarkdownWeb
 import UniformTypeIdentifiers
 
-/// What RawEdit gives to the Markdown preview: its own engine, and pictures from the disk.
-extension MarkdownPreview.Source {
+/// What RawEdit gives to the Markdown preview: pictures from the disk, and what a link to a file does.
+extension MarkdownSource {
 	@MainActor
-	static func file(at path: String?, open: @escaping (String) -> Void) -> MarkdownPreview.Source {
-		var source = MarkdownPreview.Source(
-			html: { MarkdownHTML.render($0) }, image: { picture(at: $0) },
-			folder: path.map { URL(fileURLWithPath: $0).deletingLastPathComponent() })
-		source.openFile = { file in
-			// Another text opens here; anything else is only shown where it is.
-			if isMarkdown(file.path), FileManager.default.fileExists(atPath: file.path) {
-				open(file.path)
-			} else {
-				NSWorkspace.shared.activateFileViewerSelecting([file])
-			}
-		}
-		return source
+	static func file(at path: String?, open: @escaping (String) -> Void) -> MarkdownSource {
+		MarkdownSource(
+			folder: path.map { URL(fileURLWithPath: $0).deletingLastPathComponent() }, image: { picture(at: $0) },
+			openFile: { file in
+				// Another text opens here; anything else is only shown where it is.
+				if isMarkdown(file.path), FileManager.default.fileExists(atPath: file.path) {
+					open(file.path)
+				} else {
+					NSWorkspace.shared.activateFileViewerSelecting([file])
+				}
+			})
+	}
+
+	/// The page in WebKit, from the HTML of RawEdit's engine.
+	@MainActor
+	func webPage() -> MarkdownPreview {
+		var web = MarkdownPreview.Source(html: { MarkdownHTML.render($0) }, image: image, folder: folder)
+		web.openFile = openFile
+		return MarkdownPreview(source: web)
 	}
 
 	static func isMarkdown(_ path: String) -> Bool { CodeHighlight.language(forPath: path) == .markdown }

@@ -7,7 +7,7 @@
 	<key>CFBundleDisplayName</key>
 	<string>RawEdit</string>
 	<key>CFBundleIdentifier</key>
-	<string>org.rawedit.RawEdit</string>
+	<string>com.metatron.rawedit</string>
 	<key>CFBundleExecutable</key>
 	<string>RawEdit</string>
 	<key>CFBundleIconFile</key>

@@ -175,3 +175,36 @@ public final class Trial {
 	public var pieces: Int { document.pieceCount }
 	public var size: Int { document.count }
 }
+
+/// Where every letter and line of a formatted page is, at three widths. The letters are half as wide as
+/// high, some a little less: what counts is that both builds do the same sums.
+public func pageMark(_ bytes: [UInt8]) -> UInt64 {
+	var mark = Mark()
+	let content = PageContent(bytes)
+	let fonts = PageFonts { face, size in
+		let letter = Float(size) * (face.contains(.bold) ? 0.55 : 0.5)
+		return PageFont(face: face, size: size, ascent: size, descent: size * 0.25) { first in
+			var widths: [Float] = []
+			for index in 0..<256 { widths.append(first < 0x2500 ? letter - Float(index % 7) * 0.125 : -1) }
+			return widths
+		} measure: { Double($0.count) * size * 0.6 }
+	}
+	for width in [320.0, 555.5, 900] {
+		let page = PageLayout(content, style: PageStyle(), width: width, fonts: fonts)
+		for item in 0..<content.items.count {
+			let box = page.box(item)
+			mark.add(Int((page.top(of: item) * 64).rounded(.down)))
+			for text in box.texts {
+				for line in text.lines {
+					mark.add(line.range.upperBound)
+					mark.add(Int((line.top * 64).rounded(.down))); mark.add(Int((line.width * 64).rounded(.down)))
+				}
+				for place in text.places { mark.add(Int((place * 64).rounded(.down))) }
+				for scalar in text.scalars { mark.add(Int(scalar.value)) }
+			}
+		}
+		mark.add(Int((page.height * 64).rounded(.down)))
+		mark.add(content.items.count)
+	}
+	return mark.value
+}

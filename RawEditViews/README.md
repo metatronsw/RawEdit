@@ -1,11 +1,11 @@
 # RawEditViews
 
-RawEdit's editor as a view for other Mac programs: the grid, what draws it, and
+RawEdit's editor as a view for other Mac, iPad and iPhone programs: the grid, what draws it, and
 `EditorPanel`, which connects them to a session of `RawEditKit`; `EditorController` does the
 same for any other surface. No windows, menus,
-dialogs or settings: those belong to the program around it. macOS 13; compiles with
-Swift 5.9 and later (the tests need Swift 6). `EditorController`, `GridPainter`, `GridBox` and
-`EditorPalette` need no AppKit and compile for iOS too, where there is no view yet.
+dialogs or settings: those belong to the program around it. macOS 13, iOS 16; compiles with
+Swift 5.9 and later (the tests need Swift 6). `EditorPanel` is an `NSView` on a Mac and a `UIView` on iOS,
+with the same delegate, commands and session.
 
 ```swift
 dependencies: [.package(path: "../RawEdit/RawEditKit"), .package(path: "../RawEdit/RawEditViews")]
@@ -49,6 +49,25 @@ panel.palette = { isDark in EditorPalette(paper: …, ink: …) }
 - **Crashes**: `Document(bytes:journalPath:name:)` writes every edit to a journal; see
   the README of `RawEditKit`.
 
+## On iPad and iPhone
+
+The same calls make a panel for iOS; `keys`, `renderer` and dropped files are the Mac's only.
+
+- **Fingers**: scroll by pixels, tap to place the cursor, long press or double tap for a word, handles for the
+  ends of the selection, two fingers for the size of the font (`pinchedFontSizes`). While something
+  moves there is a knob at the right edge to go through a big file with.
+- **Keyboards**: the screen's (without its corrections), with input methods; a real one has the keys of a Mac.
+  Only the line around the cursor is given to them, never the whole text.
+- **Room for the keyboard** is up to your program: tie the bottom of the panel to
+  `view.keyboardLayoutGuide`, and it keeps the cursor in view.
+- **Leaving the app**: the panel writes the journal to disk by itself. With an `EditorController`
+  alone, call its `rest()` and `goOn()`.
+- **Files** that the user has picked: keep the access (`startAccessingSecurityScopedResource`) as long as the document
+  is open. RawEdit saves them in place, and where it may put nothing beside the file, by way of its own folder.
+
+`Sources/iOS` of RawEdit is a small app around it. `TouchSelection` is the selecting by touch
+alone, for a view of your own.
+
 ## In a box of your own drawing
 
 `GridPainter` draws a frame of cells into any `CGContext`, zoomed and moved as you like (y
@@ -60,8 +79,13 @@ let painter = GridPainter(font: font)
 painter.cellShape = CellShape(width: 1266.0 / 2048, height: 18)  // the same columns everywhere
 let box = painter.box(size: size, margins: GridMargins(top: 8, left: 10, bottom: 8, right: 20))
 editor.resize(columns: box.columns, rows: box.rows)
-painter.draw(try editor.render(), in: context, box: box, palette: palette, state: .init(isCursorVisible: false))
+painter.draw(try editor.render(extraRows: box.extraRows()), in: context, box: box, palette: palette, state: .init(isCursorVisible: false))
 ```
+
+`extraRows` is for the row that the box cuts at the bottom; leave it out to show whole rows
+only. A view that scrolls by pixels gives the editor `scroll(byRows:)` parts of a row (as a
+command: `.scrollBy(rows:)`); the frame's `topShift` then tells the painter how much of the
+first row is above the box, and `box.cell(at:topShift:)` which cell is under the mouse.
 
 Paper with an alpha of 0 leaves what is behind the box as it is. When only a part is drawn
 anew in a layer of its own, give that part as `dirty` and `clears: true`.
@@ -69,8 +93,13 @@ anew in a layer of its own, give that part as `dirty` and `clears: true`.
 To edit in the box, either lay a panel over it, with the same `cellShape` and `margins`,
 `showsScroller = false` and the same palette; or write an `EditorSurface` (how many cells
 fit, showing a frame, the pasteboard) and run it with an `EditorController`, which has the
-timers, background work and notifications of the panel without its view. Only whole rows
-are shown.
+timers, background work and notifications of the panel without its view. A surface that has
+`rowRoom` (as `GridBox` tells it) gets the rows that are partly in view; without it, whole
+rows only.
+
+Text that an input method is still working on goes to `EditorController.compose` and, when
+it is finished, to `.insert`: it is shown at the cursor, underlined, and never in the document.
+`frame.composed` tells where it is, for the window of the input method.
 
 ## Going along with the panel
 
@@ -79,4 +108,4 @@ is its `companion`: it is told of drawing, edits and scrolling besides the deleg
 
 After using the session or its editor directly, call `panel.refresh()`. Call
 `panel.stop()` when the panel is closed. In SwiftUI, return the panel from an
-`NSViewRepresentable`; keep it (and the session) in the coordinator.
+`NSViewRepresentable` (`UIViewRepresentable`); keep it (and the session) in the coordinator.

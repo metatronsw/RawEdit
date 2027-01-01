@@ -67,10 +67,18 @@ struct MemorySaveInfo {
     var chain: UInt64
 }
 
+/// A save that writes a whole copy over the file, because nothing can be put beside it.
+struct CopySaveInfo {
+	var count: Int
+	/// Of the copy, in `Document.ownFolder`.
+	var name: String
+}
+
 struct SealedSave {
     enum Kind {
         case file(FileSaveInfo)
         case memory
+		case copy(CopySaveInfo)
     }
     var kind: Kind
     /// `Document.version` when the save was announced.
@@ -85,6 +93,7 @@ struct FoundJournal {
         /// A save in place did not finish; the file is in between.
         case fileSave(FileSaveInfo)
         case memorySave(MemorySaveInfo)
+		case copySave(CopySaveInfo)
         case unusable(CodedText)
     }
 
@@ -224,7 +233,7 @@ extension Document {
         guard let found = journal.found else { return nil }
         switch found.kind {
         case .edits: return .edits(count: found.edits, lastChange: found.lastChange)
-        case .fileSave, .memorySave: return .interruptedSave
+        case .fileSave, .memorySave, .copySave: return .interruptedSave
         case .unusable(let reason): return .unusable(reason: reason)
         }
     }
@@ -390,6 +399,15 @@ extension Document {
         journal.writer?.syncSoon()
     }
 
+	/// Before the program is put to rest (an app that is not in front on iOS): every edit is on
+	/// disk when this returns, and the journal is not held.
+	public func restJournal() {
+		guard journal.problem == nil, let writer = journal.writer else { return }
+		do { try writer.rest() } catch { if journal.sealed == nil { journalFailed(error) } }
+	}
+	/// The program goes on.
+	public func wakeJournal() { journal.writer?.wake() }
+
     /// The content now equals a file again (after a save or a reload): the journal
     /// has nothing left to say, and the next edit starts a new one.
     func journalEpochEnded(keepsAddBuffer: Bool) {
@@ -467,7 +485,7 @@ extension Document {
             found.kind = .unusable(CodedText(.journalDamaged))
             return found
         }
-        guard header.path == target else {
+        guard JournalLocation.settled(header.path) == JournalLocation.settled(target) else {
             found.kind = .unusable(CodedText(.journalOfOtherFile, ["path": .plain(header.path)]))
             return found
         }
@@ -508,13 +526,19 @@ extension Document {
                     if next != JournalRecord.write { break }
                 }
                 break scan
+			case JournalRecord.saveCopy:
+				var fields = ByteReader(payload)
+				guard let count = try? fields.number() else { break scan }
+				kind = .copySave(CopySaveInfo(count: count, name: String(decoding: payload[fields.position...], as: UTF8.self)))
+				break scan
             default:
                 break scan
             }
         }
         found.kind = kind
         let now = FileIdentity.of(path: target)
-        if let then = header.identity, let now, then != now {
+		// (The number of the device is not looked at: it can be another one after a restart.)
+        if let then = header.identity, let now, then.inode != now.inode {
             found.kind = .unusable(CodedText(.journalFileReplaced))
             return found
         }
@@ -906,6 +930,29 @@ extension Document {
         journal.sealed = SealedSave(kind: .memory, version: version)
     }
 
+	/// Announces that the copy `name` is about to be written over the file.
+	func sealCopySave(name: String) throws -> CopySaveInfo {
+        guard let writer = journalWriter() else {
+            throw RawEditError.saveNotProtected(reason: journal.problem ?? CodedText(.journalNone))
+        }
+		let info = CopySaveInfo(count: count, name: name)
+		var payload = ByteWriter()
+		payload.number(info.count)
+		payload.bytes.append(contentsOf: Array(name.utf8))
+		var rollback: (Int, UInt64)?
+		do {
+			try writer.flush()
+			rollback = (writer.position, writer.chain)
+			try writer.append(JournalRecord.saveCopy, payload.bytes)
+			try writer.sync()
+		} catch {
+			if let rollback { writer.rollBack(to: rollback.0, chain: rollback.1) }
+            throw RawEditError.saveNotProtected(reason: CodedText(.journalWriteFailed, ["error": .error(error)]))
+		}
+		journal.sealed = SealedSave(kind: .copy(info), version: version)
+		return info
+	}
+
     /// A protected save failed after it had begun: the journal stays, so that
     /// opening the file again can finish it.
     func saveWasInterrupted(_ error: Error) {
@@ -921,6 +968,7 @@ extension Document {
         guard let found = journal.found, let target = journalTarget else {
             throw RawEditError.journal(CodedText(.journalNoSaveToFinish))
         }
+		var used: String?
         switch found.kind {
         case .memorySave(let info):
             let opened = try openFile(path: target, mode: .readWrite)
@@ -954,11 +1002,18 @@ extension Document {
             helper.journal.sealed = SealedSave(kind: .file(info), version: helper.version)
             // Ends with the journal removed.
             try helper.saveInPlace(path: target, plan: helper.resumedPlan(), protected: true, progress: progress)
+		case .copySave(let info):
+			guard let copy = ownFile(info.name), FileStamp.read(copy)?.size == info.count else {
+				throw RawEditError.journal(CodedText(.journalDoesNotMatch))
+			}
+			try writeCopy(copy, over: target, progress: progress)
+			used = copy
         case .edits, .unusable:
             throw RawEditError.journal(CodedText(.journalNoSaveToFinish))
         }
         found.file.unlock()
         try? FileManager.default.removeItem(atPath: found.path)
+		if let used { try? FileManager.default.removeItem(atPath: used) }
         journal.found = nil
         try reloadFromDisk()
     }

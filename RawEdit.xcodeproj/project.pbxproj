@@ -22,8 +22,6 @@
 
 /* Begin PBXBuildFile section */
 		5EED17000000000000000008 /* StatusBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000007 /* StatusBarView.swift */; };
-		5EED17000000000000000202 /* FindPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000201 /* FindPanel.swift */; };
-		5EED17000000000000000502 /* MarkdownSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000501 /* MarkdownSource.swift */; };
 		5EED1700000000000000000B /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED1700000000000000000A /* AppDelegate.swift */; };
 		5EED1700000000000000000D /* DocumentWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED1700000000000000000C /* DocumentWindowController.swift */; };
 		5EED17000000000000000011 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000010 /* main.swift */; };
@@ -39,14 +37,24 @@
 		5EED17000000000000000043 /* RawEditEditor in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000040 /* RawEditEditor */; };
 		5EED17000000000000000044 /* RawEditSession in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000041 /* RawEditSession */; };
 		5EED17000000000000000104 /* RawEditViews in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000103 /* RawEditViews */; };
+		5EED17000000000000000202 /* FindPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000201 /* FindPanel.swift */; };
 		5EED17000000000000000304 /* RawEditMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000303 /* RawEditMarkdown */; };
+		5EED17000000000000000306 /* RawEditMarkdownWeb in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000305 /* RawEditMarkdownWeb */; };
 		5EED17000000000000000404 /* RawEditMarkdownEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000403 /* RawEditMarkdownEngine */; };
+		5EED17000000000000000502 /* MarkdownSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000501 /* MarkdownSource.swift */; };
+		5EED17000000000000000602 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000601 /* main.swift */; };
+		5EED17000000000000000604 /* FilesController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000603 /* FilesController.swift */; };
+		5EED17000000000000000606 /* EditorScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000605 /* EditorScreen.swift */; };
+		5EED17000000000000000632 /* Welcome.md in Resources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000631 /* Welcome.md */; };
+		5EED17000000000000000622 /* RawEditCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000621 /* RawEditCore */; };
+		5EED17000000000000000624 /* RawEditEditor in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000623 /* RawEditEditor */; };
+		5EED17000000000000000626 /* RawEditSession in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000625 /* RawEditSession */; };
+		5EED17000000000000000628 /* RawEditViews in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000627 /* RawEditViews */; };
+		5EED17000000000000000630 /* RawEditMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000629 /* RawEditMarkdown */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		5EED17000000000000000007 /* StatusBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = StatusBarView.swift; path = Sources/Mac/App/StatusBarView.swift; sourceTree = SOURCE_ROOT; };
-		5EED17000000000000000201 /* FindPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FindPanel.swift; path = Sources/Mac/App/FindPanel.swift; sourceTree = SOURCE_ROOT; };
-		5EED17000000000000000501 /* MarkdownSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MarkdownSource.swift; path = Sources/Mac/App/MarkdownSource.swift; sourceTree = SOURCE_ROOT; };
 		5EED1700000000000000000A /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = Sources/Mac/App/AppDelegate.swift; sourceTree = SOURCE_ROOT; };
 		5EED1700000000000000000C /* DocumentWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DocumentWindowController.swift; path = Sources/Mac/App/DocumentWindowController.swift; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000010 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = main.swift; path = Sources/Mac/App/main.swift; sourceTree = SOURCE_ROOT; };
@@ -54,9 +62,6 @@
 		5EED17000000000000000014 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = Support/macOS/Info.plist; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000015 /* AppIcon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = AppIcon.png; path = Support/macOS/AppIcon.png; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000017 /* RawEditKit – shared core */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = "RawEditKit – shared core"; path = RawEditKit; sourceTree = SOURCE_ROOT; };
-		5EED17000000000000000101 /* RawEditViews – editor view */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = "RawEditViews – editor view"; path = RawEditViews; sourceTree = SOURCE_ROOT; };
-		5EED17000000000000000301 /* RawEditMarkdown – Markdown preview */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = "RawEditMarkdown – Markdown preview"; path = RawEditMarkdown; sourceTree = SOURCE_ROOT; };
-		5EED17000000000000000401 /* RawEditMarkdownEngine – Markdown to HTML */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = "RawEditMarkdownEngine – Markdown to HTML"; path = RawEditMarkdownEngine; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000018 /* Tests */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Tests; path = Tests/MacTests; sourceTree = SOURCE_ROOT; };
 		5EED1700000000000000001A /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = App.swift; path = Sources/Terminal/App.swift; sourceTree = SOURCE_ROOT; };
 		5EED1700000000000000001C /* Input.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Input.swift; path = Sources/Terminal/Input.swift; sourceTree = SOURCE_ROOT; };
@@ -71,6 +76,17 @@
 		5EED1700000000000000002A /* run-tests.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; name = "run-tests.sh"; path = "Support/Xcode/run-tests.sh"; sourceTree = SOURCE_ROOT; };
 		5EED1700000000000000002C /* RawEdit.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RawEdit.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5EED1700000000000000002D /* rawedit-cli */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "rawedit-cli"; sourceTree = BUILT_PRODUCTS_DIR; };
+		5EED17000000000000000101 /* RawEditViews – editor view */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = "RawEditViews – editor view"; path = RawEditViews; sourceTree = SOURCE_ROOT; };
+		5EED17000000000000000201 /* FindPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FindPanel.swift; path = Sources/Mac/App/FindPanel.swift; sourceTree = SOURCE_ROOT; };
+		5EED17000000000000000301 /* RawEditMarkdown – Markdown preview */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = "RawEditMarkdown – Markdown preview"; path = RawEditMarkdown; sourceTree = SOURCE_ROOT; };
+		5EED17000000000000000401 /* RawEditMarkdownEngine – Markdown to HTML */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = "RawEditMarkdownEngine – Markdown to HTML"; path = RawEditMarkdownEngine; sourceTree = SOURCE_ROOT; };
+		5EED17000000000000000501 /* MarkdownSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MarkdownSource.swift; path = Sources/Mac/App/MarkdownSource.swift; sourceTree = SOURCE_ROOT; };
+		5EED17000000000000000601 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = main.swift; path = Sources/iOS/main.swift; sourceTree = SOURCE_ROOT; };
+		5EED17000000000000000603 /* FilesController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FilesController.swift; path = Sources/iOS/FilesController.swift; sourceTree = SOURCE_ROOT; };
+		5EED17000000000000000605 /* EditorScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = EditorScreen.swift; path = Sources/iOS/EditorScreen.swift; sourceTree = SOURCE_ROOT; };
+		5EED17000000000000000607 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = Support/iOS/Info.plist; sourceTree = SOURCE_ROOT; };
+		5EED17000000000000000631 /* Welcome.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; name = Welcome.md; path = Support/iOS/Welcome.md; sourceTree = SOURCE_ROOT; };
+		5EED17000000000000000608 /* RawEdit.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RawEdit.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -81,6 +97,7 @@
 				5EED17000000000000000034 /* RawEditCore in Frameworks */,
 				5EED17000000000000000104 /* RawEditViews in Frameworks */,
 				5EED17000000000000000304 /* RawEditMarkdown in Frameworks */,
+				5EED17000000000000000306 /* RawEditMarkdownWeb in Frameworks */,
 				5EED17000000000000000404 /* RawEditMarkdownEngine in Frameworks */,
 				5EED17000000000000000035 /* RawEditEditor in Frameworks */,
 				5EED17000000000000000036 /* RawEditSession in Frameworks */,
@@ -94,6 +111,18 @@
 				5EED17000000000000000042 /* RawEditCore in Frameworks */,
 				5EED17000000000000000043 /* RawEditEditor in Frameworks */,
 				5EED17000000000000000044 /* RawEditSession in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5EED17000000000000000610 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5EED17000000000000000622 /* RawEditCore in Frameworks */,
+				5EED17000000000000000624 /* RawEditEditor in Frameworks */,
+				5EED17000000000000000626 /* RawEditSession in Frameworks */,
+				5EED17000000000000000628 /* RawEditViews in Frameworks */,
+				5EED17000000000000000630 /* RawEditMarkdown in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -170,6 +199,7 @@
 			isa = PBXGroup;
 			children = (
 				5EED1700000000000000002C /* RawEdit.app */,
+				5EED17000000000000000608 /* RawEdit.app */,
 				5EED1700000000000000002D /* rawedit-cli */,
 			);
 			name = Products;
@@ -178,15 +208,28 @@
 		5EED1700000000000000002F = {
 			isa = PBXGroup;
 			children = (
+				5EED1700000000000000002B /* Project */,
 				5EED17000000000000000017 /* RawEditKit – shared core */,
 				5EED17000000000000000101 /* RawEditViews – editor view */,
 				5EED17000000000000000301 /* RawEditMarkdown – Markdown preview */,
 				5EED17000000000000000401 /* RawEditMarkdownEngine – Markdown to HTML */,
 				5EED17000000000000000019 /* macOS app */,
+				5EED17000000000000000609 /* iPad and iPhone app */,
 				5EED17000000000000000024 /* Terminal version */,
-				5EED1700000000000000002B /* Project */,
 				5EED1700000000000000002E /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		5EED17000000000000000609 /* iPad and iPhone app */ = {
+			isa = PBXGroup;
+			children = (
+				5EED17000000000000000601 /* main.swift */,
+				5EED17000000000000000603 /* FilesController.swift */,
+				5EED17000000000000000605 /* EditorScreen.swift */,
+				5EED17000000000000000607 /* Info.plist */,
+				5EED17000000000000000631 /* Welcome.md */,
+			);
+			name = "iPad and iPhone app";
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -209,6 +252,7 @@
 				5EED17000000000000000031 /* RawEditCore */,
 				5EED17000000000000000103 /* RawEditViews */,
 				5EED17000000000000000303 /* RawEditMarkdown */,
+				5EED17000000000000000305 /* RawEditMarkdownWeb */,
 				5EED17000000000000000403 /* RawEditMarkdownEngine */,
 				5EED17000000000000000032 /* RawEditEditor */,
 				5EED17000000000000000033 /* RawEditSession */,
@@ -237,6 +281,30 @@
 			productName = Terminal;
 			productReference = 5EED1700000000000000002D /* rawedit-cli */;
 			productType = "com.apple.product-type.tool";
+		};
+		5EED17000000000000000615 /* iOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5EED17000000000000000614 /* Build configuration list for PBXNativeTarget "iOS" */;
+			buildPhases = (
+				5EED17000000000000000611 /* Sources */,
+				5EED17000000000000000610 /* Frameworks */,
+				5EED17000000000000000633 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = iOS;
+			packageProductDependencies = (
+				5EED17000000000000000621 /* RawEditCore */,
+				5EED17000000000000000623 /* RawEditEditor */,
+				5EED17000000000000000625 /* RawEditSession */,
+				5EED17000000000000000627 /* RawEditViews */,
+				5EED17000000000000000629 /* RawEditMarkdown */,
+			);
+			productName = iOS;
+			productReference = 5EED17000000000000000608 /* RawEdit.app */;
+			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
 
@@ -267,6 +335,7 @@
 			targets = (
 				5EED1700000000000000003E /* RawEdit */,
 				5EED1700000000000000004A /* Terminal */,
+				5EED17000000000000000615 /* iOS */,
 				5EED1700000000000000004F /* Tests */,
 			);
 		};
@@ -278,6 +347,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				5EED17000000000000000039 /* AppIcon.icns in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5EED17000000000000000633 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5EED17000000000000000632 /* Welcome.md in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -327,34 +404,52 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5EED17000000000000000611 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5EED17000000000000000602 /* main.swift in Sources */,
+				5EED17000000000000000604 /* FilesController.swift in Sources */,
+				5EED17000000000000000606 /* EditorScreen.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
 		5EED1700000000000000003B /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = YES;
-				CODE_SIGN_STYLE = Manual;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 5FL7ATW4PP;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Support/macOS/Info.plist;
-				PRODUCT_BUNDLE_IDENTIFIER = org.rawedit.RawEdit;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				PRODUCT_BUNDLE_IDENTIFIER = com.metatron.rawedit;
 				PRODUCT_MODULE_NAME = RawEditMac;
 				PRODUCT_NAME = RawEdit;
+				PROVISIONING_PROFILE_SPECIFIER = "";
 			};
 			name = Debug;
 		};
 		5EED1700000000000000003C /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
 				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = YES;
-				CODE_SIGN_STYLE = Manual;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 5FL7ATW4PP;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Support/macOS/Info.plist;
-				PRODUCT_BUNDLE_IDENTIFIER = org.rawedit.RawEdit;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				PRODUCT_BUNDLE_IDENTIFIER = com.metatron.rawedit;
 				PRODUCT_MODULE_NAME = RawEditMac;
 				PRODUCT_NAME = RawEdit;
+				PROVISIONING_PROFILE_SPECIFIER = "";
 			};
 			name = Release;
 		};
@@ -427,6 +522,44 @@
 			};
 			name = Release;
 		};
+		5EED17000000000000000612 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 5FL7ATW4PP;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Support/iOS/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.metatron.rawedit;
+				PRODUCT_MODULE_NAME = RawEditTouch;
+				PRODUCT_NAME = RawEdit;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		5EED17000000000000000613 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 5FL7ATW4PP;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Support/iOS/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.metatron.rawedit;
+				PRODUCT_MODULE_NAME = RawEditTouch;
+				PRODUCT_NAME = RawEdit;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -462,6 +595,15 @@
 			buildConfigurations = (
 				5EED17000000000000000050 /* Debug */,
 				5EED17000000000000000051 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5EED17000000000000000614 /* Build configuration list for PBXNativeTarget "iOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5EED17000000000000000612 /* Debug */,
+				5EED17000000000000000613 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -520,9 +662,33 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = RawEditMarkdown;
 		};
+		5EED17000000000000000305 /* RawEditMarkdownWeb */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RawEditMarkdownWeb;
+		};
 		5EED17000000000000000403 /* RawEditMarkdownEngine */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RawEditMarkdownEngine;
+		};
+		5EED17000000000000000621 /* RawEditCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RawEditCore;
+		};
+		5EED17000000000000000623 /* RawEditEditor */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RawEditEditor;
+		};
+		5EED17000000000000000625 /* RawEditSession */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RawEditSession;
+		};
+		5EED17000000000000000627 /* RawEditViews */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RawEditViews;
+		};
+		5EED17000000000000000629 /* RawEditMarkdown */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RawEditMarkdown;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

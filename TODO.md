@@ -40,7 +40,11 @@ fájlnév) a listában nem szereplő fájlt nem színez. Kell egy kézi mód, am
 
 ## Nagy Markdown-fájlok: előnézet és színezés részletekben
 
-A színezés már bármekkora fájlban működik (2026-12-31, blokkindex: `PLAN-NATIVE.md` 12.11), az
+**Állapot (2027-01-01)**: az alapértelmezett lapot már a RawEdit maga rajzolja (`PLAN-NATIVE.md` 12.14), 64 MB-ig,
+az egész szövegből, pontosan. A lenti, WebKites blokkonkénti pontok ezzel feleslegessé váltak; ami nyitva maradt:
+64 MB fölötti fájl lapja.
+
+A színezés már bármekkora fájlban működik (2026-12-31, blokkindex: `PLAN-NATIVE.md` 12.11), a WebKites
 előnézet 2 MB-ig, mert a fájl elejéről indul. Cél: bármekkora fájlnál legyen mindkettő, csak a látható rész
 környékére.
 

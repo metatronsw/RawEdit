@@ -27,7 +27,7 @@ var targets: [Target] = [
 // Graphical front end for macOS (AppKit): windows, menus and the start around the
 // editor panel of RawEditViews. `make app` wraps it into RawEdit.app.
 let views = ["RawEditViews", "RawEditMarkdown", "RawEditMarkdownEngine"]
-let mac = kit + views.map { .product(name: $0, package: $0) }
+let mac = kit + views.map { .product(name: $0, package: $0) } + [.product(name: "RawEditMarkdownWeb", package: "RawEditMarkdown")]
 packages += views.map { .package(path: $0) }
 products.append(.executable(name: "RawEditMac", targets: ["RawEditMac"]))
 targets.append(.executableTarget(name: "RawEditMac", dependencies: mac, path: "Sources/Mac"))

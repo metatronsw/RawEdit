@@ -6,7 +6,8 @@ import RawEditCore
 import RawEditEditor
 import RawEditSession
 import RawEditViews
-@testable import RawEditMarkdown
+import RawEditMarkdown
+@testable import RawEditMarkdownWeb
 
 /// Stands in for a program's own Markdown: `#` headings, and a paragraph for any other
 /// line. A line that begins with `<` is taken over as it is.
@@ -35,7 +36,7 @@ private func makeSplit(
 	_ = NSApplication.shared
 	let document = Document(bytes: Array(text.utf8))
 	let split = MarkdownSplitPanel(
-		editor: EditorPanel(session: Session(document: document, editor: Editor(document: document))), source: source)
+		editor: EditorPanel(session: Session(document: document, editor: Editor(document: document))), web: source)
 	split.frame = NSRect(x: 0, y: 0, width: 900, height: 400)
 	split.layoutSubtreeIfNeeded()
 	split.delay = 0.02
@@ -143,7 +144,7 @@ private func titleTop(_ number: Int) -> String { "document.querySelectorAll('h1'
 @Test func onlyTheTextNeedsNoPage() async throws {
 	let split = makeSplit("# One\n", .source)
 	try await Task.sleep(nanoseconds: 100_000_000)
-	#expect(split.preview == nil)
+	#expect(split.page == nil)
 	split.keepsHeadings = true
 	try await wait("headings") { split.headings.count == 1 }
 	split.stop()

@@ -155,6 +155,13 @@ extension Document {
         progress: ((_ written: Int, _ total: Int) -> Void)? = nil
     ) throws -> SavePlan {
         guard let path else { throw RawEditError.noPath }
+		// Goes on where an earlier attempt stopped, which has changed the file itself.
+		if let sealed = journal.sealed, case .copy = sealed.kind {
+			try Document.coordinated(path, options, writes: true) {
+				try rewrite(to: path, unprotected: unprotected, progress: progress)
+			}
+			return SavePlan(strategy: .rewrite, bytesToWrite: count, keepsUndo: staysInMemory)
+		}
         if !ignoringExternalChanges, hasChangedOnDisk() {
             throw RawEditError.fileChangedOnDisk(path: path)
         }
@@ -164,17 +171,21 @@ extension Document {
         case .nothing:
             savedDepth = undoStack.count
         case .rewrite:
-            try rewrite(to: path, progress: progress)
+			try Document.coordinated(path, options, writes: true) {
+				try rewrite(to: path, unprotected: unprotected, progress: progress)
+			}
         case .patchInPlace, .shiftInPlace:
             let protected = try protectsSaveInPlace(unprotected: unprotected)
             journal.unprotectedSave = !protected
             defer { journal.unprotectedSave = false }
             do {
-                if isInMemory {
+				try Document.coordinated(path, options, writes: true) {
+                  if isInMemory {
                     try saveMemoryInPlace(path: path, plan: plan, protected: protected, progress: progress)
-                } else {
+                  } else {
                     try saveInPlace(path: path, plan: plan, protected: protected, progress: progress)
-                }
+                  }
+				}
             } catch {
                 saveWasInterrupted(error)
                 throw error
@@ -185,10 +196,99 @@ extension Document {
 
     /// "Save as": writes the whole content to `newPath` and continues editing that file.
     public func save(to newPath: String, progress: ((_ written: Int, _ total: Int) -> Void)? = nil) throws {
-        try rewrite(to: newPath, progress: progress)
+		try Document.coordinated(newPath, options, writes: true) {
+			try rewrite(to: newPath, unprotected: true, progress: progress)
+		}
     }
 
-    private func rewrite(to newPath: String, progress: ((Int, Int) -> Void)?) throws {
+	// MARK: Where nothing can be put beside the file
+
+	/// A folder of our own, for what cannot be beside the file.
+	private var ownFolder: String? { tuning.journalDirectory ?? JournalLocation.defaultDirectory }
+	func ownFile(_ name: String) -> String? { ownFolder.map { ($0 as NSString).appendingPathComponent(name) } }
+
+	/// Whether a new file can be put at this place.
+	private static func canCreate(_ path: String) -> Bool {
+		guard (try? openFile(path: path, mode: .createNew)) != nil else { return false }
+		try? FileManager.default.removeItem(atPath: path)
+		return true
+	}
+
+	/// Writes a whole copy of the content over a file, which stays the same file.
+	func writeCopy(_ copy: String, over target: String, progress: ((Int, Int) -> Void)?) throws {
+		let from = try openFile(path: copy, mode: .read)
+		let total = try from.size()
+		let opened = try openFile(path: target, mode: .readWrite)
+		let file = tuning.wrapFile?(opened) ?? opened
+		let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: max(tuning.ioBufferSize, 1), alignment: 1)
+		defer { buffer.deallocate() }
+		var position = 0
+		while position < total {
+			let part = UnsafeMutableRawBufferPointer(rebasing: buffer[0..<min(buffer.count, total - position)])
+			try from.read(at: position, into: part)
+			try file.write(at: position, from: UnsafeRawBufferPointer(part))
+			position += part.count
+			progress?(position, total)
+		}
+		try file.truncate(to: total)
+		try file.sync()
+	}
+
+	/// The same as a rename of a new file over the old one, for a program that may use the file
+	/// but not its folder (one that the user has picked on iOS, or in a sandbox): the new content
+	/// is first written into a folder of our own, and then over the file. An interruption of that
+	/// is finished from the copy, which the journal names.
+	private func rewriteByCopy(to target: String, unprotected: Bool, progress: ((Int, Int) -> Void)?) throws {
+		var name = JournalLocation.ownName(for: target) + ".rawedit-copy"
+		if let sealed = journal.sealed, case .copy(let info) = sealed.kind, sealed.version == version, info.name == name {
+			guard let copy = ownFile(name), FileStamp.read(copy)?.size == info.count else {
+				throw RawEditError.journal(CodedText(.journalDoesNotMatch))
+			}
+			try writeCopy(copy, over: target, progress: progress)
+			return copyIsWritten(copy)
+		}
+		if journal.sealed != nil {
+			// What the document reads is not what it was, unless it is all in memory.
+			guard isInMemory else { throw RawEditError.journal(CodedText(.journalHalfWritten)) }
+			journal.writer?.remove()
+			journal.writer = nil
+			journal.sealed = nil
+			journal.problem = nil
+		}
+		// Of another file than the document's own, nothing is lost with it.
+		let isProtected = journalTarget == target ? try protectsSaveInPlace(unprotected: unprotected) : false
+		if !isProtected { name += "-\(UUID().uuidString)" }
+		guard let copy = ownFile(name) else { throw RawEditError.noPath }
+		try? FileManager.default.createDirectory(
+			atPath: (copy as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+		do {
+			try snapshot().write(to: copy, bufferSize: tuning.ioBufferSize, progress: progress)
+			if isProtected { _ = try sealCopySave(name: name) }
+		} catch {
+			try? FileManager.default.removeItem(atPath: copy)
+			throw error
+		}
+		do {
+			try writeCopy(copy, over: target, progress: progress)
+		} catch {
+			if isProtected { saveWasInterrupted(error) } else { try? FileManager.default.removeItem(atPath: copy) }
+			throw error
+		}
+		copyIsWritten(copy)
+	}
+
+	/// The file has all of it. The journal goes first: it must not name a copy that is gone.
+	private func copyIsWritten(_ copy: String) {
+		if let sealed = journal.sealed, case .copy = sealed.kind {
+			journal.writer?.remove()
+			journal.writer = nil
+			journal.sealed = nil
+			journal.problem = nil
+		}
+		try? FileManager.default.removeItem(atPath: copy)
+	}
+
+    private func rewrite(to newPath: String, unprotected: Bool, progress: ((Int, Int) -> Void)?) throws {
         let manager = FileManager.default
         // Through a symbolic link the file it points to is replaced, not the link.
         let target = Document.destination(of: newPath)
@@ -196,7 +296,12 @@ extension Document {
         // Whatever can fail in memory happens before the disk is touched.
         let content = staysInMemory ? try bytes(in: 0..<count) : nil
         if content != nil { try keepOriginalBytesForUndo() }
+		var isCopying = false
+		if let sealed = journal.sealed, case .copy = sealed.kind { isCopying = true }
         do {
+		  if isCopying || (manager.isWritableFile(atPath: target) && !Document.canCreate(temporary)) {
+			try rewriteByCopy(to: target, unprotected: unprotected, progress: progress)
+		  } else {
             try snapshot().write(to: temporary, bufferSize: tuning.ioBufferSize, progress: progress)
             if let permissions = (try? manager.attributesOfItem(atPath: target))?[.posixPermissions] {
                 try? manager.setAttributes([.posixPermissions: permissions], ofItemAtPath: temporary)
@@ -212,6 +317,7 @@ extension Document {
                 throw RawEditError.io(operation: "rename", path: target, reason: String(cString: strerror(errno)))
             }
             #endif
+		  }
         } catch {
             try? manager.removeItem(atPath: temporary)
             throw error

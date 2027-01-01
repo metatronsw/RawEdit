@@ -8,6 +8,9 @@ import RawEditSession
 public protocol EditorSurface: AnyObject {
 	/// How many whole cells fit (see `GridBox`).
 	var gridSize: (columns: Int, rows: Int) { get }
+	/// How many rows there is room for, with the part of one that is left at the bottom (see
+	/// `GridBox.rowRoom`). A surface that shows whole rows only leaves this out.
+	var rowRoom: Double { get }
 	/// The editor has the keyboard: the cursor blinks, and the selection is drawn as active.
 	var isActive: Bool { get }
 	/// For blinking: whether the cursor is drawn at the moment.
@@ -16,6 +19,9 @@ public protocol EditorSurface: AnyObject {
 	func show(_ frame: Frame, cursor: CursorShape, isActive: Bool)
 	/// Where the view is in the document, for a scroll bar; nil if there is nothing to scroll.
 	func show(scroll: EditorController.Scroll?)
+	/// The text that an input method was working on (`EditorController.compose`) went into the
+	/// document as it was, because something else was done: tell the input method to let go of it.
+	func composingEnded()
 
 	/// Puts text on the system's pasteboard. `raw` are the bytes themselves, to go with it as
 	/// `EditorController.rawType`; nil if only text is wanted there.
@@ -25,7 +31,9 @@ public protocol EditorSurface: AnyObject {
 }
 
 extension EditorSurface {
+	public var rowRoom: Double { Double(gridSize.rows) }
 	public func show(scroll: EditorController.Scroll?) {}
+	public func composingEnded() {}
 }
 
 /// What a controller tells the program around it. Every method has an empty default.
@@ -77,7 +85,7 @@ public final class EditorController {
 	/// exchanged, so nothing that is invalid in the encoding can get in.
 	public var exchangesRawBytes = true
 	/// What the pasteboard calls those bytes.
-	public nonisolated static let rawType = "org.rawedit.bytes"
+	public nonisolated static let rawType = "com.metatron.rawedit.bytes"
 
 	/// What becomes of the line ends in pasted text.
 	public enum PastedLineEnds: Sendable {
@@ -101,7 +109,7 @@ public final class EditorController {
 	private var blinkTimer: Timer?
 	/// The interaction the delegate was last told about (0 = none).
 	private var shownInteraction = 0
-	private var shownTop = 0
+	private var shownTop = 0.0
 	private var isStopped = false
 	private var editor: Editor { session.editor }
 
@@ -157,6 +165,19 @@ public final class EditorController {
 		session.showProgress = { _ in }
 	}
 
+	/// The app goes to the background: text that is being composed goes in, every edit goes to
+	/// disk. `goOn()` when it is back.
+	public func rest() {
+		guard !isStopped else { return }
+		finishComposing()
+		session.rest()
+	}
+	public func goOn() {
+		guard !isStopped else { return }
+		_ = session.goOn()
+		refresh()
+	}
+
 	// MARK: Showing the document
 
 	/// 1-based number of the line at the top of the view; nil while the line index of
@@ -181,7 +202,9 @@ public final class EditorController {
 		// the view is positioned by.
 		let status = session.statusInfo()
 		do {
-			let frame = try editor.render()
+			// Whatever is partly in view, at the bottom and because of the row that is partly above.
+			let shown = Int((editor.topShift + surface.rowRoom - 1e-6).rounded(.up))
+			let frame = try editor.render(extraRows: max(shown - size.rows, 0))
 			surface.isCursorVisible = true
 			surface.show(frame, cursor: editor.overwrite ? .block : .bar, isActive: surface.isActive)
 		} catch {
@@ -199,8 +222,8 @@ public final class EditorController {
 			shownInteraction = id
 			delegate?.editorController(self, interactionChanged: interaction)
 		}
-		if editor.topOffset != shownTop {
-			shownTop = editor.topOffset
+		if editor.topPosition != shownTop {
+			shownTop = editor.topPosition
 			companion?.editorControllerDidScroll(self)
 			delegate?.editorControllerDidScroll(self)
 		}
@@ -210,7 +233,7 @@ public final class EditorController {
 	private var scroll: Scroll? {
 		guard let extent = try? editor.scrollExtent(), extent.lastTop > 0 else { return nil }
 		return Scroll(
-			position: min(Double(editor.topOffset) / Double(extent.lastTop), 1),
+			position: min(editor.topPosition / Double(extent.lastTop), 1),
 			proportion: Double(extent.visible) / Double(extent.lastTop + extent.visible))
 	}
 
@@ -227,6 +250,14 @@ public final class EditorController {
 	/// Carries out a command, from a key or from the program's own menus, and shows the result.
 	/// `pasteClipboard` pastes what the system's pasteboard has.
 	public func perform(_ command: Command) {
+		if isComposing {
+			switch command {
+			case .scrollRows, .scrollColumns, .scrollBy, .scrollTo: break
+			// It comes in place of what was being composed.
+			case .insert: try? editor.compose(nil)
+			default: finishComposing()
+			}
+		}
 		if delegate?.editorController(self, handles: command) == true { return }
 		if case .pasteClipboard = command { return pasteFromPasteboard() }
 		if case .busy = session.interaction {
@@ -236,6 +267,33 @@ public final class EditorController {
 			session.perform(command)
 		}
 		refresh()
+	}
+
+	// MARK: Input methods
+
+	/// An input method is working on text that the document does not have yet.
+	public var isComposing: Bool { editor.composed != nil }
+
+	/// Shows such text at the cursor, or takes it away again (nil). When it is finished, perform
+	/// `.insert` with the result. False: nothing can be typed at the moment.
+	@discardableResult
+	public func compose(_ text: ComposedText?) -> Bool {
+		if text != nil {
+			guard !isStopped, !session.isReadOnly, session.interaction.id == nil else { return false }
+		}
+		do { try editor.compose(text) } catch { session.report(error) }
+		refresh()
+		return true
+	}
+
+	/// Puts the text into the document as it is.
+	public func finishComposing() {
+		guard let text = editor.composed else { return }
+		try? editor.compose(nil)
+		surface?.composingEnded()
+		var string = String.UnicodeScalarView()
+		string.append(contentsOf: text.scalars)
+		perform(.insert(text: String(string)))
 	}
 
 	private func backgroundWorkArrived() {

@@ -21,29 +21,41 @@ public final class MarkdownSplitPanel: NSView, NSSplitViewDelegate, EditorPanelD
 
 	public var mode = Mode.source { didSet { if mode != oldValue { modeChanged() } } }
 
-	public var source: MarkdownPreview.Source {
-		didSet { preview?.source = source }
+	/// Makes the page when it is first needed. Another function makes another page in its place, for another document or
+	/// of another kind.
+	public var makePage: @MainActor () -> any MarkdownPage {
+		didSet {
+			guard let old = page else { return }
+			let hadKeyboard = (window?.firstResponder as? NSView)?.isDescendant(of: old) ?? false
+			old.onHeadingsChanged = nil
+			old.onFailureChanged = nil
+			old.removeFromSuperview()
+			page = nil
+			shown = nil
+			if hadKeyboard { window?.makeFirstResponder(pageSide) }
+			update(after: 0)
+		}
 	}
 
-	/// In bytes; a longer text has `tooLargeText` in place of its page.
-	public var limit = 2 << 20 { didSet { update(after: 0) } }
+	/// In bytes; a longer text has `tooLargeText` in place of its page. The page's own limit holds in any case.
+	public var limit = Int.max { didSet { update(after: 0) } }
 	public var tooLargeText = "This text is too long for a preview." { didSet { showNote() } }
-	/// Shown when WebKit cannot cope with the text.
+	/// Shown when the page cannot cope with the text.
 	public var failureText = "The preview of this text could not be shown." { didSet { showNote() } }
 
 	/// The page is also made while only the text is shown, for `headings`.
 	public var keepsHeadings = false { didSet { if keepsHeadings { update(after: 0) } } }
-	public var headings: [MarkdownPreview.Heading] { isTooLarge ? [] : preview?.headings ?? [] }
+	public var headings: [MarkdownHeading] { isTooLarge ? [] : page?.headings ?? [] }
 	public var onHeadingsChanged: (() -> Void)?
 
-	/// The size of the page; 1 is the style sheet's own.
-	public var zoom: CGFloat = 1 { didSet { preview?.zoom = zoom } }
+	/// The size of the page; 1 is the ordinary one.
+	public var zoom: CGFloat = 1 { didSet { page?.zoom = zoom } }
 
 	/// How long after the last edit the page is made anew.
 	public var delay: TimeInterval = 0.3
 
 	/// The page, once it was needed.
-	public private(set) var preview: MarkdownPreview?
+	public private(set) var page: (any MarkdownPage)?
 	public private(set) var isTooLarge = false
 
 	private let split = NSSplitView()
@@ -57,9 +69,14 @@ public final class MarkdownSplitPanel: NSView, NSSplitViewDelegate, EditorPanelD
 	private var shown: (version: Int, encoding: TextEncoding)?
 	private var isJumping = false
 
-	public init(editor: EditorPanel, source: MarkdownPreview.Source) {
+	/// With RawEdit's own page (`MarkdownView`).
+	public convenience init(editor: EditorPanel, source: MarkdownSource) {
+		self.init(editor: editor) { MarkdownView(source: source) }
+	}
+
+	public init(editor: EditorPanel, makePage: @escaping @MainActor () -> any MarkdownPage) {
 		self.editor = editor
-		self.source = source
+		self.makePage = makePage
 		super.init(frame: .zero)
 		split.isVertical = true
 		split.dividerStyle = .thin
@@ -99,7 +116,7 @@ public final class MarkdownSplitPanel: NSView, NSSplitViewDelegate, EditorPanelD
 			follow()
 		}
 		if hadKeyboard {
-			window?.makeFirstResponder(mode == .page ? preview ?? pageSide : editor.gridView)
+			window?.makeFirstResponder(mode == .page ? page ?? pageSide : editor.gridView)
 		}
 		if mode != .page { editor.refresh() }
 	}
@@ -149,33 +166,34 @@ public final class MarkdownSplitPanel: NSView, NSSplitViewDelegate, EditorPanelD
 		guard mode != .source || keepsHeadings else { return }
 		let session = editor.session
 		let wasTooLarge = isTooLarge
-		isTooLarge = session.document.count > limit
+		let page = page ?? newPage()
+		isTooLarge = session.document.count > min(limit, type(of: page).limit)
 		showNote()
 		if isTooLarge != wasTooLarge { onHeadingsChanged?() }
 		let version = session.document.contentVersion, encoding = session.editor.encoding
 		if isTooLarge || shown.map({ $0 == (version, encoding) }) ?? false { return }
 		guard let bytes = try? session.content().bytes else { return }
 		shown = (version, encoding)
-		let page = preview ?? makePreview()
-		page.show(encoding.string(from: bytes))
+		page.show(utf8: encoding == .utf8 ? bytes : Array(encoding.string(from: bytes).utf8))
 	}
 
 	private func showNote() {
-		let hasFailed = preview?.hasFailed ?? false
+		let hasFailed = page?.hasFailed ?? false
 		note.stringValue = isTooLarge ? tooLargeText : failureText
 		note.isHidden = !isTooLarge && !hasFailed
-		preview?.isHidden = isTooLarge || hasFailed
+		page?.isHidden = isTooLarge || hasFailed
 	}
 
-	private func makePreview() -> MarkdownPreview {
-		let page = MarkdownPreview(source: source)
+	private func newPage() -> any MarkdownPage {
+		let page = makePage()
 		page.zoom = zoom
 		page.frame = pageSide.bounds
 		page.autoresizingMask = [.width, .height]
 		page.onHeadingsChanged = { [weak self] in self?.onHeadingsChanged?() }
 		page.onFailureChanged = { [weak self] in self?.showNote() }
 		pageSide.addSubview(page)
-		preview = page
+		self.page = page
+		(page as? MarkdownView)?.onShowLine = { [weak self] line in self?.showInText(line) }
 		if mode == .page, window?.firstResponder === pageSide { window?.makeFirstResponder(page) }
 		follow()
 		return page
@@ -184,14 +202,25 @@ public final class MarkdownSplitPanel: NSView, NSSplitViewDelegate, EditorPanelD
 	private func follow() {
 		guard !isJumping, mode != .source, let line = editor.topLinePosition else { return }
 		// A text that fits is at its start and its end at once.
-		preview?.follow(line: line, atEnd: editor.isAtEnd && line > 1)
+		page?.follow(line: line, atEnd: editor.isAtEnd && line > 1)
 	}
 
 	/// Puts one of `headings` at the top of both sides.
 	public func scroll(toHeading index: Int) {
 		guard headings.indices.contains(index) else { return }
-		preview?.scroll(toHeading: index)
+		page?.scroll(toHeading: index)
 		guard let line = headings[index].line else { return }
+		showLine(line)
+	}
+
+	/// The same place in the text; the page stays where it is.
+	private func showInText(_ line: Int) {
+		if mode == .page { mode = .both }
+		showLine(line)
+		window?.makeFirstResponder(editor.gridView)
+	}
+
+	private func showLine(_ line: Int) {
 		isJumping = true
 		_ = try? editor.session.goTo(line: line)
 		_ = try? editor.session.scrollTo(line: line)
@@ -203,8 +232,8 @@ public final class MarkdownSplitPanel: NSView, NSSplitViewDelegate, EditorPanelD
 	public func stop() {
 		pending?.cancel()
 		editor.companion = nil
-		preview?.onHeadingsChanged = nil
-		preview?.onFailureChanged = nil
+		page?.onHeadingsChanged = nil
+		page?.onFailureChanged = nil
 	}
 
 	// MARK: What the editor tells

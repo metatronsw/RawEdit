@@ -222,6 +222,13 @@ public final class GridPainter {
 
 		let width = cellSize.width
 		let height = cellSize.height
+		// The part of the first row that is above the grid, in whole pixels: letters that stand
+		// between two would be blurred.
+		var shift = CGFloat(grid.topShift) * height
+		let pixel = abs(context.convertToDeviceSpace(CGSize(width: 0, height: 1)).height)
+		if pixel > 0 { shift = (shift * pixel).rounded() / pixel }
+		context.translateBy(x: 0, y: -shift)
+		let rowsArea = dirty.offsetBy(dx: 0, dy: shift)
 		let isActive = state.isActive
 		let foregrounds: [CGColor] = [
 			palette.ink, palette.faint, palette.control, palette.matchInk,
@@ -232,8 +239,8 @@ public final class GridPainter {
 		]
 
 		// Letters reach into the rows above and below theirs: one more on either side.
-		let firstRow = max(Int(dirty.minY / height) - 1, 0)
-		let lastRow = min(Int(dirty.maxY / height) + 1, grid.rows - 1)
+		let firstRow = max(Int(rowsArea.minY / height) - 1, 0)
+		let lastRow = min(Int(rowsArea.maxY / height) + 1, grid.rows - 1)
 		guard firstRow <= lastRow else { return }
 		// y grows downwards; without this the glyphs would be upside down. Glyph
 		// positions go through the same matrix, so their y is given negated.

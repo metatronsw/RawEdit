@@ -11,6 +11,8 @@ public enum Command: Equatable, Sendable {
     case jump(byFraction: Double, extend: Bool = false)
     case scrollRows(Int)
     case scrollColumns(Int)
+	/// Scrolls by any part of a row, for views that move by pixels.
+	case scrollBy(rows: Double)
     /// Puts the view at this byte offset (scroll bar).
     case scrollTo(offset: Int)
     /// A click (or, with `extend`, a drag or shift-click) at a cell of the editor's frame.
@@ -241,6 +243,8 @@ extension Editor {
 			try scroll(rows: rows)
 		case .scrollColumns(let columns):
 			scroll(columns: columns)
+		case .scrollBy(let rows):
+			try scroll(byRows: rows)
 		case .scrollTo(let offset):
 			try scroll(toOffset: offset)
 		case .click(let column, let row, let extend):

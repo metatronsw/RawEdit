@@ -173,7 +173,7 @@ struct PanelTests {
 	}
 
 	@Test func whatIsExchangedWithThePasteboard() throws {
-		let raw = NSPasteboard.PasteboardType("org.rawedit.bytes")
+		let raw = NSPasteboard.PasteboardType("com.metatron.rawedit.bytes")
 		let board = NSPasteboard.general
 		let (panel, _) = makePanel("ab\n")
 		defer { panel.stop() }

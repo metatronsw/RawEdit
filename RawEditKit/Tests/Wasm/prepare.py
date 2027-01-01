@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""prepare.py SOURCES OUT: copies the sources of RawEditText, RawEditHighlight and RawEditEditor
-(and what stands beside this file) for Embedded Swift, as one module.
+"""prepare.py SOURCES OUT: copies the sources of RawEditText, RawEditHighlight, RawEditEditor and
+RawEditPage (and what stands beside this file) for Embedded Swift, as one module.
 
 Embedded Swift can only throw errors of a type named in the declaration, and Swift 5.9, which the
 package is for as well, cannot name one. So the copies get it: everything here throws RawEditError.
@@ -16,7 +16,7 @@ for old in os.listdir(out):
 	if old.endswith(".swift"):
 		os.remove(f"{out}/{old}")
 files = [f"{here}/Trial.swift"]
-for target in ("RawEditText", "RawEditHighlight", "RawEditEditor"):
+for target in ("RawEditText", "RawEditHighlight", "RawEditEditor", "RawEditPage"):
 	for folder, _, names in os.walk(f"{sources}/{target}"):
 		files += [f"{folder}/{name}" for name in names if name.endswith(".swift")]
 for path in files:

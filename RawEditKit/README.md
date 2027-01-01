@@ -10,8 +10,9 @@ Linux; compiles with Swift 5.9 and later (the tests need Swift 6).
 | `RawEditCore` | documents of any size: files, saving in place, the edit journal | `RawEditText`, Foundation |
 | `RawEditHighlight` | syntax colouring: bytes in, coloured ranges out | standard library only |
 | `RawEditEditor` | cursor, selection, wrapping, hex view; renders to a grid of cells | `RawEditText`, `RawEditHighlight` |
+| `RawEditPage` | the formatted page of a Markdown text: lines, places, heights; draws nothing | `RawEditHighlight`, `RawEditEditor` |
 | `RawEditSession` | one open document under control: commands, questions, search, saving | all of the above |
-| `RawEditKit` | all five together | |
+| `RawEditKit` | all six together | |
 
 ## Using it from another project
 
@@ -52,7 +53,7 @@ session.perform(.insert(text: "hello"))
 let frame = try session.editor.render()  // cells with characters and styles: draw these
 ```
 
-A ready-made view for AppKit is in the package `RawEditViews` next to this one.
+Ready-made views for AppKit and UIKit are in the package `RawEditViews` next to this one.
 
 ### Content that your program keeps
 
@@ -114,6 +115,15 @@ while let job = editor.blockJob() {
 After an edit there is a small job again. `editor.outline()` has the headings and the addresses
 given by name (`[name]: address`) that were found on the way, up to 100 000 of both.
 
+### In a sandbox, and on iOS
+
+- The journal of a file goes beside it, or into a folder of the program's own if that place cannot be
+  written to. It is found again when the app's folder has got another name (as after an update on iOS).
+- A save that needs a new file writes that into the own folder too, then over the original, and can be
+  finished after an interruption (`foundJournal` is `.interruptedSave`).
+- `Document.Options.coordinates` opens and saves with `NSFileCoordinator`; on by default on iOS.
+- `session.rest()` before the app is put to rest: every edit is on disk when it returns. `session.goOn()` after.
+
 ### Other languages
 
 Every message, question and error has a code (`TextCode`). Translate `Texts/en.json`,
@@ -132,6 +142,13 @@ file does not have comes out in English. `TextTable.problems()` tells what is mi
   by `Support/character-widths.py` from the Unicode data.
 - What a front end needs must be `public`; nothing here may know about a front end.
 - Tests: `make test-kit` one folder up, or `swift test` here.
+
+### A formatted page of your own
+
+`RawEditPage` breaks a Markdown text into lines and tells where everything is; drawing is left to you.
+`PageContent(bytes)` is what the text is made of (on any thread), `PageLayout` lays out what is asked for,
+with widths from the `PageFonts` that you give it. Nothing but the standard library. `RawEditMarkdown` next to
+this package draws it with Core Text.
 
 ### What a Markdown text is made of
 

@@ -4,7 +4,7 @@ import RawEditHighlight
 #endif
 
 extension TokenClass {
-    init(_ kind: CodeTokenKind) {
+    package init(_ kind: CodeTokenKind) {
         switch kind {
         case .comment: self = .comment
         case .string: self = .string

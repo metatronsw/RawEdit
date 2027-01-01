@@ -318,6 +318,15 @@ public final class Session {
         isFinished = true
     }
 
+	/// The program is about to be put to rest and may be ended there without a word (an app that
+	/// is no longer in front on iOS): when this returns, every edit is in the journal on disk.
+	public func rest() { document.restJournal() }
+	/// It is in front again. Looks for what has changed meanwhile; true if there is something to show.
+	public func goOn() -> Bool {
+		document.wakeJournal()
+		return tick()
+	}
+
     // MARK: Background work
 
     /// Runs `work` on a thread of its own; what it posts arrives through `drain()`.

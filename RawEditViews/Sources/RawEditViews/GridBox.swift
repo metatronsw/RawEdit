@@ -39,18 +39,28 @@ public struct GridBox: Equatable, Sendable {
 	public var columns: Int { max(Int((content.width / cellSize.width + 1e-6).rounded(.down)), 1) }
 	public var rows: Int { max(Int((content.height / cellSize.height + 1e-6).rounded(.down)), 1) }
 
+	/// How many rows there is room for, with the part of one that is left at the bottom.
+	public var rowRoom: Double { max(Double(content.height / cellSize.height), 1) }
+
+	/// Rows to ask for besides `rows`, so that all of the box is drawn (`Editor.render(extraRows:)`):
+	/// the one that is cut at the bottom, and one more if the first is partly above the box.
+	public func extraRows(topShift: Double = 0) -> Int {
+		max(Int((topShift + rowRoom - 1e-6).rounded(.up)) - rows, 0)
+	}
+
 	/// The cell at a point of the box; less than 0, or past the last one, outside the grid.
-	public func cell(at point: CGPoint) -> (column: Int, row: Int) {
+	/// `topShift`: the frame's, if its first row is partly above the box.
+	public func cell(at point: CGPoint, topShift: Double = 0) -> (column: Int, row: Int) {
 		(
 			Int(((point.x - margins.left) / cellSize.width).rounded(.down)),
-			Int(((point.y - margins.top) / cellSize.height).rounded(.down))
+			Int(((point.y - margins.top) / cellSize.height + CGFloat(topShift)).rounded(.down))
 		)
 	}
 
 	/// Where some cells are in the box.
-	public func rect(column: Int, row: Int, columns: Int = 1, rows: Int = 1) -> CGRect {
+	public func rect(column: Int, row: Int, columns: Int = 1, rows: Int = 1, topShift: Double = 0) -> CGRect {
 		CGRect(
-			x: margins.left + CGFloat(column) * cellSize.width, y: margins.top + CGFloat(row) * cellSize.height,
+			x: margins.left + CGFloat(column) * cellSize.width, y: margins.top + (CGFloat(row) - CGFloat(topShift)) * cellSize.height,
 			width: CGFloat(columns) * cellSize.width, height: CGFloat(rows) * cellSize.height)
 	}
 }

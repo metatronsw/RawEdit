@@ -96,29 +96,8 @@ extension EditorPalette {
 		palette.matchPaper = NSColor.systemYellow.cgColor
 		palette.matchInk = NSColor.black.cgColor
 		palette[.comment] = NSColor.secondaryLabelColor.cgColor
-		let tints = isDark ? darkTints : lightTints
-		for (token, color) in tints { palette[token] = color }
+		palette.setTints(isDark: isDark)
 		return palette
-	}
-
-	private static let lightTints = tints(isDark: false)
-	private static let darkTints = tints(isDark: true)
-
-	/// The hue mixed with a third of the text colour (black or white).
-	private static func tints(isDark: Bool) -> [(TokenClass, CGColor)] {
-		func tint(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat) -> CGColor {
-			func mix(_ value: CGFloat) -> CGFloat { (value * 0.65 + (isDark ? 255 * 0.35 : 0)) / 255 }
-			return NSColor(srgbRed: mix(red), green: mix(green), blue: mix(blue), alpha: 1).cgColor
-		}
-		return [
-			(.string, tint(0x2F, 0x9E, 0x44)),  // green
-			(.number, tint(0xE8, 0x75, 0x0A)),  // orange
-			(.keyword, tint(0xD6, 0x33, 0x6C)),  // pink
-			(.name, tint(0x1C, 0x7E, 0xD6)),  // blue
-			(.type, tint(0x0C, 0x9A, 0xA6)),  // teal
-			(.function, tint(0x79, 0x50, 0xF2)),  // violet
-			(.punctuation, NSColor(white: isDark ? 1 : 0, alpha: 0.7).cgColor),
-		]
 	}
 }
 #endif

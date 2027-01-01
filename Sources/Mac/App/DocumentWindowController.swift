@@ -2,6 +2,7 @@ import AppKit
 import RawEditCore
 import RawEditEditor
 import RawEditMarkdown
+import RawEditMarkdownWeb
 import RawEditSession
 import RawEditViews
 
@@ -45,7 +46,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		// The save panel asks about replacing a file itself.
 		session.confirmsOverwrite = false
 		panel = EditorPanel(session: session, fontSize: fontSize)
-		split = MarkdownSplitPanel(editor: panel, source: .file(at: nil) { _ in })
+		split = MarkdownSplitPanel(editor: panel, source: MarkdownSource())
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 920, height: 640),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
@@ -75,7 +76,6 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
         ])
 		panel.delegate = self
 		split.zoom = fontSize / AppDelegate.defaultFontSize
-		split.tooLargeText = "Files over \(LaunchOptions.sizeText(split.limit)) have no preview."
         statusBar.onClick = { [weak self] field in
             switch field {
             case .line: self?.perform(.goToLine)
@@ -126,12 +126,58 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 
 	// MARK: Markdown
 
-	var isMarkdown: Bool { session.document.path.map(MarkdownPreview.Source.isMarkdown) ?? false }
+	var isMarkdown: Bool { session.document.path.map(MarkdownSource.isMarkdown) ?? false }
 
 	private func pathChanged() {
 		pagePath = session.document.path
-		split.source = .file(at: pagePath) { [weak self] path in self?.onOpenFiles?([path]) }
+		makePage()
 		if !isMarkdown { split.mode = .source }
+	}
+
+	/// The page is WebKit's instead of RawEdit's own.
+	private(set) var usesWebKit = false
+	/// For every window at once.
+	var onToggleWebKit: (() -> Void)?
+
+	func setWebKit(_ isOn: Bool) {
+		guard isOn != usesWebKit else { return }
+		usesWebKit = isOn
+		makePage()
+	}
+
+	private func makePage() {
+		let source = MarkdownSource.file(at: pagePath) { [weak self] path in self?.onOpenFiles?([path]) }
+		let usesWebKit = usesWebKit
+		split.tooLargeText = "Files over \(LaunchOptions.sizeText(usesWebKit ? MarkdownPreview.limit : MarkdownView.limit)) have no preview."
+		split.makePage = { () -> any MarkdownPage in
+			if usesWebKit { return source.webPage() }
+			return MarkdownView(source: source)
+		}
+	}
+
+	@objc func toggleWebKit(_ sender: Any?) { onToggleWebKit?() }
+
+	/// RawEdit's own page, while it is in view.
+	private var ownPage: MarkdownView? { split.mode == .source || split.isTooLarge ? nil : split.page as? MarkdownView }
+
+	@objc func printDocument(_ sender: Any?) {
+		guard let page = ownPage else { return }
+		let print = page.printPage()
+		print.jobTitle = window.title
+		print.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+	}
+
+	/// With only the page in view, finding is done on it.
+	private func findOnPage(_ command: Command) -> Bool {
+		guard split.mode == .page, let page = ownPage else { return false }
+		switch command {
+		case .find: page.showFind()
+		case .findNext where page.found.count > 0: page.findNext()
+		case .findPrevious where page.found.count > 0: page.findNext(backward: true)
+		case .findNext, .findPrevious: page.showFind()
+		default: return false
+		}
+		return true
 	}
 
 	/// Shows a Markdown file this way; any other file has only its text.
@@ -172,6 +218,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 	/// app's choice, for every window at once.
 	func editorPanel(_ panel: EditorPanel, handles command: Command) -> Bool {
 		guard case .none = session.interaction else { return false }
+		if findOnPage(command) { return true }
 		showText(for: command)
 		switch command {
 		case .find: showFindPanel(.find)
@@ -417,6 +464,10 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 	func validateMenuItem(_ item: NSMenuItem) -> Bool {
 		// Items that show a value as well.
 		switch item.action {
+		case #selector(toggleWebKit(_:)):
+			item.state = usesWebKit ? .on : .off
+			return true
+		case #selector(printDocument(_:)): return ownPage != nil
 		case #selector(chooseMarkdownMode(_:)):
 			item.state = isMarkdown && MarkdownSplitPanel.Mode.allCases[item.tag] == split.mode ? .on : .off
 			return isMarkdown

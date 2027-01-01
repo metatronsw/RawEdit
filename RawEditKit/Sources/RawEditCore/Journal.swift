@@ -172,6 +172,9 @@ enum JournalRecord {
 	static let outgoing: UInt8 = 13
 	static let taken: UInt8 = 14
 	static let acknowledged: UInt8 = 15
+	/// The whole content is in a copy of its own, and is being written over the file: its length
+	/// and the name of the copy (`Document.ownFolder`). The last record.
+	static let saveCopy: UInt8 = 17
 }
 
 /// Says which file, and which state of it, a journal belongs to.
@@ -268,10 +271,31 @@ enum JournalLocation {
     /// For files in folders we cannot write to.
     static func fallback(for target: String, in directory: String?) -> String? {
         guard let directory = directory ?? defaultDirectory else { return nil }
-        let name = (target as NSString).lastPathComponent
-        let tag = String(JournalHasher.hash(seed: 1, Array(target.utf8)), radix: 16)
-        return (directory as NSString).appendingPathComponent("\(name)-\(tag)\(suffix)")
+        return (directory as NSString).appendingPathComponent(ownName(for: target) + suffix)
     }
+
+	/// What belongs to that file is called by this in a folder of our own.
+	static func ownName(for target: String) -> String {
+        let name = (target as NSString).lastPathComponent
+        let tag = String(JournalHasher.hash(seed: 1, Array(settled(target).utf8)), radix: 16)
+		return "\(name)-\(tag)"
+	}
+
+	/// The path without what changes by itself: an app on iOS finds its own folder under another
+	/// name after each update (`…/Containers/Data/Application/<UUID>/…`).
+	static func settled(_ path: String) -> String {
+		var parts = path.split(separator: "/", omittingEmptySubsequences: false)
+		var index = 0
+		while index + 3 < parts.count {
+			if parts[index] == "Containers", ["Data", "Shared", "Bundle"].contains(parts[index + 1]),
+				UUID(uuidString: String(parts[index + 3])) != nil
+			{
+				parts[index + 3] = "*"
+			}
+			index += 1
+		}
+		return parts.joined(separator: "/")
+	}
 
     static var defaultDirectory: String? {
         let manager = FileManager.default
@@ -423,6 +447,15 @@ final class EditJournal {
             done.run()
         }
     }
+
+	/// The program may be stopped without a word from here on: all is on disk, and nothing holds
+	/// the file, which iOS does not allow a program that rests in a shared folder.
+	func rest() throws {
+		defer { file.unlock() }
+		try sync()
+	}
+
+	func wake() { _ = file.tryLock() }
 
     /// Takes back the records after `position`: a save's announcement that could
     /// not be completed.

@@ -37,6 +37,18 @@ public final class Document: TextBuffer {
         /// Every edit is written at once to a journal beside the file, so that
         /// unsaved edits survive a crash and an interrupted save can be finished.
         public var journal: Bool
+		/// Opening and saving are announced to the other programs that use the file
+		/// (`NSFileCoordinator`): needed on iOS, where a file can be another program's or be
+		/// on its way from iCloud. Only on Apple's systems. It can take as long as the others do.
+		public var coordinates = Options.coordinatesByDefault
+
+		static var coordinatesByDefault: Bool {
+			#if os(iOS)
+			return true
+			#else
+			return false
+			#endif
+		}
 
         public init(
             lock: Bool = false, memory: Memory = .automatic, memoryLimit: Int = Document.defaultMemoryLimit,
@@ -145,10 +157,12 @@ public final class Document: TextBuffer {
     }
 
     convenience init(path: String, options: Options = Options(), tuning: Tuning) throws {
-        let before = FileStamp.read(path)
-        let file = try FileSource(path: path)
-        if options.lock, !file.file.tryLock() { throw RawEditError.fileLocked(path: path) }
-        let loaded = try Document.load(file, options: options, locked: options.lock)
+		let (before, loaded) = try Document.coordinated(path, options, writes: false) {
+          let before = FileStamp.read(path)
+          let file = try FileSource(path: path)
+          if options.lock, !file.file.tryLock() { throw RawEditError.fileLocked(path: path) }
+          return (before, try Document.load(file, options: options, locked: options.lock))
+		}
         self.init(source: loaded.source, path: path, options: options, tuning: tuning)
         isLocked = options.lock
         adopt(loaded, stampBefore: before)
@@ -161,6 +175,30 @@ public final class Document: TextBuffer {
 
     /// The open file that holds the lock, if there is one.
     var heldFile: (any RandomAccessFile)? { (original as? FileSource)?.file ?? diskCopy?.lockFile }
+
+	/// Does `work` while the other programs that use the file leave it alone, if `options` says so.
+	static func coordinated<Result>(_ path: String, _ options: Options, writes: Bool, _ work: () throws -> Result) throws -> Result {
+		#if canImport(Darwin)
+		guard options.coordinates else { return try work() }
+		let url = URL(fileURLWithPath: path)
+		var refused: NSError?
+		var outcome: Swift.Result<Result, Error>?
+		let coordinator = NSFileCoordinator()
+		// (The file is used by the path that it was opened by: its place is known to the user by that.)
+		let run = { (_: URL) in outcome = Swift.Result(catching: work) }
+		withoutActuallyEscaping(run) { run in
+			if writes {
+				coordinator.coordinate(writingItemAt: url, options: [], error: &refused, byAccessor: run)
+			} else {
+				coordinator.coordinate(readingItemAt: url, options: [], error: &refused, byAccessor: run)
+			}
+		}
+		if let outcome { return try outcome.get() }
+		throw RawEditError.io(operation: "coordinate", path: path, reason: refused?.localizedDescription ?? "refused")
+		#else
+		return try work()
+		#endif
+	}
 
     typealias Loaded = (source: any ByteSource, copy: DiskCopy?)
 
@@ -233,9 +271,10 @@ public final class Document: TextBuffer {
     public func reloadFromDisk(assumeAppendOnly: Bool = false) throws {
         guard let path else { throw RawEditError.noPath }
         let oldIndex = indexes[0]
-        let before = FileStamp.read(path)
         // Opened first: if the file is gone, the document (and its lock) stays as it is.
-        let file = try FileSource(path: path)
+		let (before, file) = try Document.coordinated(path, options, writes: false) {
+			(FileStamp.read(path), try FileSource(path: path))
+		}
         let held = heldFile
         held?.unlock()
         let loaded: Loaded

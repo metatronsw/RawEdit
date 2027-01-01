@@ -52,6 +52,7 @@ make test-views           # a RawEditViews és a két Markdown-csomag tesztjei (
 make app                  # macOS: RawEdit.app ebbe a mappába (ad hoc aláírással)
 make debug-app            # ugyanaz optimalizálás nélkül, ellenőrzésekkel
 make run-app FILE=...     # macOS: megépíti és megnyitja
+make ios                  # macOS: a bemutató app iPad- és iPhone-szimulátorra
 make install              # mindig újrafordít, aztán másol a $(PREFIX)/bin alá
 make static               # Linux: --static-swift-stdlib (a fejlesztői gépen nem
                           # fordult le, mert a csomagból telepített Swiftben
@@ -79,15 +80,17 @@ make static               # Linux: --static-swift-stdlib (a fejlesztői gépen n
   nem akar. Leírása: `RawEditKit/README.md`.
 - **`RawEditViews/`**: az AppKit-szerkesztőnézet külön csomagban (2026-12-29), hogy
   más Mac-program (ThinkNodes) is beágyazhassa. Leírása: `RawEditViews/README.md`.
-- **`RawEditMarkdown/`**: a Markdown formázott nézete a szerkesztőpanel mellett
-  (2026-12-30), WebKittel, motor nélkül; a ThinkNodesnak is szánva.
+- **`RawEditMarkdown/`** (két termék, 2027-01-01 óta: a `RawEditMarkdown` saját lapja WebKit nélkül, macOS és iOS;
+  a `RawEditMarkdownWeb` a WebKites): a Markdown formázott nézete a szerkesztőpanel mellett
+  (2026-12-30), motor nélkül; a ThinkNodesnak is szánva.
 - **`RawEditMarkdownEngine/`**: a bemásolt cmark-gfm (C) és a `MarkdownHTML.render`; csak a
   RawEdit appé és a ThinkNodesé (2026-12-31 óta). **Swift-cmark mellé nem húzható be**: a két
   példány C-nevei ütköznének; a ThinkNodes azt már elhagyta.
 - **a gyökér `Package.swift`**: a programok (`rawedit`, `RawEditMac`), a magra építve.
   A tesztjeik: `Tests/TerminalTests`, `Tests/MacTests`.
 
-**Xcode**: `RawEdit.xcodeproj`, `RawEdit` (Mac app), `Terminal` és `Tests` sémával. Az
+**Xcode**: `RawEdit.xcodeproj`, `RawEdit` (Mac app), `Terminal`, `iOS` (bemutató app iPadre és iPhone-ra,
+`Sources/iOS`, csak itt fordul, `Package.swift`-ben nincs benne) és `Tests` sémával. Az
 Xcode maga fordít, a `RawEditKit`-et és a `RawEditViews`-t helyi csomagként húzza be. A `Sources/Mac` vagy a
 `Sources/Terminal` alá kívülről felvett új fájlt a projekthez is hozzá kell adni; a
 `RawEditKit` új fájljai maguktól megjelennek. Az Xcode-ban a terminálos program neve
@@ -110,10 +113,11 @@ Rétegek, lefelé függnek:
 | `RawEditCore` | `RawEditKit/Sources/RawEditCore` | Rá épül: fájl, mentés, napló (`Document: TextBuffer`), Foundationnel. Nem függhet termináltól, AppKit-től. |
 | `RawEditHighlight` | `RawEditKit/Sources/RawEditHighlight` | Kódszínező elemzők (a ThinkNodes-ból átvéve). Csak szabványkönyvtár; a `RawEditCore` nem függ tőle. |
 | `RawEditEditor` | `RawEditKit/Sources/RawEditEditor` | Felületfüggetlen szerkesztőállapot; cellarácsot (`Frame`) ad ki. Csak a `RawEditText`-re és a színezőre épül. |
+| `RawEditPage` | `RawEditKit/Sources/RawEditPage` | A formázott Markdown-lap elrendezése (sorok, helyek, magasságok), rajz nélkül. Csak szabványkönyvtár, WASM-ra is fordul. |
 | `RawEditSession` | `RawEditKit/Sources/RawEditSession` | Felületfüggetlen vezérlés egy nyitott dokumentumhoz. Csak Foundation. |
 | `rawedit` | `Sources/Terminal` | Vékony terminálos felület saját ANSI réteggel. |
 | `RawEditViews` | `RawEditViews/Sources/RawEditViews` | Beágyazható AppKit-nézet: rajz, rács, `EditorPanel`. Ablak, menü, kérdéslap, `UserDefaults` nem lehet benne. |
-| `RawEditMarkdown` | `RawEditMarkdown/Sources/RawEditMarkdown` | `MarkdownPreview` (a lap), `MarkdownSplitPanel` (három mód). A HTML-t a befogadó függvénye adja. |
+| `RawEditMarkdown` | `RawEditMarkdown/Sources/RawEditMarkdown` | `MarkdownView` (a saját lap), `MarkdownSplitPanel` (három mód, Mac); a WebKites `MarkdownPreview` a `RawEditMarkdownWeb`-ben. A HTML-t a befogadó függvénye adja. |
 | `RawEditMac` | `Sources/Mac/App` | macOS app: ablak, menük, állapotsor, kérdéslapok. A `Package.swift`-ben `#if os(macOS)` alatt. |
 
 ### RawEditText és RawEditCore
@@ -265,7 +269,32 @@ A `PLAN-NATIVE.md` 3. lépése; az eredménye és a mérések a 12.9-ben. Ami a 
   kilógó szóközök). A közös minta: `RawEditEditorTests/Fixtures/grid-rows.json`; változtatni velük egyeztetve.
 - **Módosítás után a kész sorok megmaradnak** (`keepRowsBelow`): a szerkesztett sor alattiak eltolódnak.
 
-## Markdown-nézet (2026-12-30)
+## Saját Markdown-lap, iOS (2027-01-01)
+
+A `PLAN-NATIVE.md` 7–12. lépése, az eredmények ott a 12.13–12.18-ban. Ami a kódból nem látszik azonnal:
+
+- **Az app alapból a saját lapot mutatja** (`MarkdownView`, Core Text); a WebKites a View > Markdown > Preview in
+  WebKit alatt van, arra vonatkozik a következő fejezet nagy része. Közös vezérlő mindkét rendszeren: `PageController`.
+- **`RawEditPage`**: csak a látható blokkok tördelődnek, a többi magassága becslés (`guess`). A sorok azért egyeznek
+  más klienssel, mert a szélességet a betű táblázata adja, alávágás és összevont betű nélkül; ezeket bekapcsolni tilos.
+  `rounded()` nem kerülhet bele (a böngészőben nincs meg), helyette `toWhole`.
+- **Képpontos görgetés**: `Editor` rész-sora (`topShift`), `render(extraRows:)`; a terminál nem kér ilyet. Oldalra
+  egész cellákat lép, a Macen és iOS-en is.
+- **Szerkesztés alatti szöveg**: `Composing.swift`, `EditorController.compose`; a dokumentumba csak készen kerül.
+- **iOS-es `EditorPanel`** (`EditorTouchPanel.swift`, `GridTouchView.swift`): egy „végtelen” `UIScrollView`, amelyet a
+  `settle` visszaállít középre; a billentyűzet csak a kurzor sorának 512–512 bájtját látja (`Nearby`).
+- **Mentés, ahol a fájl mellé nem írhatunk** (homokozó): a másolat a saját mappába kerül, a napló bejelenti
+  (`saveCopy`, 17-es rekord), utána íródik a fájlra; megszakítva befejezhető. Előbb a napló törlődik, aztán a másolat.
+  A napló nevében és fejlécében az app mappájának azonosítója helyén `*` áll (`JournalLocation.settled`).
+- **`Document.Options.coordinates`** (`NSFileCoordinator`): iOS-en alapból be. `Session.rest()` / `goOn()`: háttérbe
+  kerülés előtt lemezre írja és elengedi a naplót.
+- **Azonosítók** (2027-01-01, a felhasználó döntése): a Mac- és az iOS-app is `com.metatron.rawedit`, a nyers bájtok
+  vágólaptípusa `com.metatron.rawedit.bytes`.
+- **Az `iOS` séma hibakereső nélkül indít**: a hibakereső ezen a Macen percekig tölt, addig a telefonon fekete a kép.
+  A felhasználó iPhone 12 Pro Maxán fut az app; iPaden és szimulátorban nem próbálta senki.
+- **iOS-es fordítás**: `make ios BUILD=…` (szimulátorra, az Xcode 5.9-es Swiftjével).
+
+## A WebKites Markdown-nézet és a motor (2026-12-30)
 
 A terv a `PLAN-MARKDOWN.md`. View > Markdown (⌥⌘1–3), csak a Macen; a mód megmarad
 (`UserDefaults`, „MarkdownMode”), Go > Go to Heading. Ami a kódból nem látszik azonnal:
@@ -294,7 +323,7 @@ A terv a `PLAN-MARKDOWN.md`. View > Markdown (⌥⌘1–3), csak a Macen; a mód
 - **Mérés** (macOS x86_64, debug build; `RAWEDIT_MARKDOWN_BENCH=1`, `measureMarkdownPages`):
   az első lap 1 MB-nál kb. 0,3 s, 2 MB-nál 1,9 s, 8 MB-nál 6 s, a java a WebKité, külön
   folyamatban. Ezért 2 MB a korlát; közben mindig csak a legújabb szöveg kerül sorra.
-- Nincs: a forrás követése a lapról, képpontos görgetés a szerkesztőben, HTML/PDF-kivitel,
+- Nincs: a forrás követése a lapról, HTML-kivitel,
   Mermaid, képletek, iPad. Hálózati kép (pl. jelvény) szándékosan nem látszik.
 
 ## Fontos tervezési döntések
@@ -578,7 +607,8 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 257 teszt (Swift Testing) tíz tesztcélban (2026-12-31, macOS). Az
+- `make test`: 305 teszt (Swift Testing) öt csomagban (2027-01-01, macOS: mag 206, motor 30, nézet 23, Markdown
+  24, programok 22). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az
@@ -624,7 +654,7 @@ macOS app (2026-12-28): minden, amit a terminál tud, natív ablakban. Tesztelve
 kirajzolás (pillanatképek), gépelés és szerkesztőbillentyűk, egér, görgetősáv,
 vágólap, menük bekötése, kérdéslapok, bezárás. **Élőben, kézzel még senki nem
 próbálta**: megnyitás Finderből és ráhúzással, mentés másként, kilépés több
-módosított ablakkal, beviteli módszerek (a szerkesztés alatti szöveg nem látszik),
+módosított ablakkal, beviteli módszerek (a szerkesztés alatti szöveg 2027-01-01 óta látszik),
 nagy fájlok viselkedése az ablakban.
 
 Nincs kipróbálva: FreeBSD-n a futás, a `make static`. A 2026-12-28-i javítások
@@ -638,7 +668,7 @@ Még nem készült el (korábban szóba került, de nincs megrendelve):
 - a felhasználó saját Metal rácskonzolja mint megjelenítő (`FrameRenderer`
   megvalósításaként; a képernyőn kívüli pufferelés maradjon);
 - Linux grafikus felület (a `RawEditSession`-re épülhet, mint a másik kettő);
-- Mac: „Open Recent" menü, vízszintes görgetősáv, a beviteli módszer szerkesztés alatti szövegének megjelenítése; a
+- Mac: „Open Recent" menü, vízszintes görgetősáv; a
   mentés a főszálon fut (nagy mentés alatt az ablak nem válaszol, csak a
   folyamatot írja ki);
 - Windows terminál és zárolás, UTF-16;

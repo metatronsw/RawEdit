@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Testing
 import WebKit
+import RawEditMarkdown
 import RawEditMarkdownEngine
 import RawEditSession
 @testable import RawEditMac
@@ -81,6 +82,15 @@ private let text = """
 
 	controller.window.layoutIfNeeded()
 	_ = snapshot(controller.window.contentView!, "9-markdown-text")
+	#expect(controller.split.page is MarkdownView)
+	let toPrint = NSMenuItem(title: "", action: #selector(DocumentWindowController.printDocument(_:)), keyEquivalent: "")
+	#expect(controller.validateMenuItem(toPrint))
+	let toSwitch = NSMenuItem(title: "", action: #selector(DocumentWindowController.toggleWebKit(_:)), keyEquivalent: "")
+	#expect(controller.validateMenuItem(toSwitch) && toSwitch.state == .off)
+	controller.setWebKit(true)
+	#expect(controller.validateMenuItem(toSwitch) && toSwitch.state == .on)
+	try await wait("page in WebKit") { webView(in: controller.split) != nil && controller.split.headings.count == 2 }
+	#expect(!controller.validateMenuItem(toPrint))
 	let web = try #require(webView(in: controller.split))
 	for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
 		controller.window.appearance = NSAppearance(named: look)
@@ -96,8 +106,18 @@ private let text = """
 		}
 	}
 
-	// Going somewhere in the text needs the text.
+	// Finding is done on the page while only that is in view.
+	controller.setWebKit(false)
 	controller.chooseMarkdownMode(item(2))
+	try await wait("own page") { controller.split.page is MarkdownView && controller.split.headings.count == 2 }
+	controller.perform(.find)
+	#expect(controller.split.mode == .page)
+	let own = try #require(controller.split.page as? MarkdownView)
+	own.find("nyitott")
+	try await wait("found") { own.found.count == 1 }
+	_ = snapshot(controller.window.contentView!, "9-markdown-find")
+
+	// Going somewhere in the text needs the text.
 	#expect(controller.panel.isHidden)
 	controller.perform(.move(.documentEnd))
 	#expect(controller.split.mode == .both)
@@ -125,19 +145,32 @@ private let text = """
 @MainActor
 @Test(.enabled(if: ProcessInfo.processInfo.environment["RAWEDIT_MARKDOWN_BENCH"] != nil))
 func measureMarkdownPages() async throws {
-	for size in [256 << 10, 1 << 20, 2 << 20, 4 << 20, 8 << 20] {
+	let own = [256 << 10, 1 << 20, 2 << 20, 8 << 20, 32 << 20].map { ($0, false) }
+	for (size, isWeb) in own + [256 << 10, 1 << 20, 2 << 20].map({ ($0, true) }) {
 		let part = text.replacingOccurrences(of: "\n\t", with: "\n") + "\n" + String(repeating: "Lorem ipsum dolor sit amet, árvíztűrő. ", count: 40) + "\n\n"
 		let all = String(repeating: part, count: size / part.utf8.count)
 		var start = Date()
 		let html = MarkdownHTML.render(all)
 		let made = Date().timeIntervalSince(start)
 		let controller = try openFile("big.md", all)
-		controller.split.limit = .max
+		controller.setWebKit(isWeb)
 		start = Date()
 		controller.setMarkdownMode(.both)
 		try await wait("page of \(size)") { !controller.split.headings.isEmpty }
 		let shown = Date().timeIntervalSince(start)
 		// The first call lays the page out and measures the places, the second only moves.
+		if !isWeb {
+			var moves: [Double] = []
+			for line in [2000.0, 1000.0] {
+				start = Date()
+				controller.split.page?.follow(line: line, atEnd: false)
+				controller.split.displayIfNeeded()
+				moves.append(Date().timeIntervalSince(start) * 1000)
+			}
+			print("MARKDOWN \(size >> 10) KB, own page: first \(Int(shown * 1000)) ms, moves \(moves.map { String(format: "%.1f", $0) }) ms")
+			controller.requestClose()
+			continue
+		}
 		let web = try #require(webView(in: controller.split))
 		var moves: [Double] = []
 		for line in [2000.0, 1000.0] {

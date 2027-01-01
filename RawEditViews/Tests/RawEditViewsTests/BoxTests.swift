@@ -205,7 +205,7 @@ struct BoxTests {
 			painter.cellShape = exact
 			let box = painter.box(size: size, margins: margins)
 			#expect(panel.gridSize == (box.columns, box.rows))
-			let grid = try makeEditor(columns: box.columns, rows: box.rows).render()
+			let grid = try makeEditor(columns: box.columns, rows: box.rows).render(extraRows: box.extraRows())
 			for zoom in [1, 1.5, 2] as [CGFloat] {
 				let rep = NSBitmapImageRep(
 					bitmapDataPlanes: nil, pixelsWide: Int(size.width * zoom), pixelsHigh: Int(size.height * zoom),

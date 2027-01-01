@@ -77,7 +77,7 @@ felület nélküli marad.
   **Insert és a Help is kimarad** (ma a `GridView` felülíró módba vált rájuk).
 - **Vágólap**: két beállítás a panelen, a RawEdit appban mindkettő a mostani
   viselkedést adja:
-  - a nyers bájttípus (`org.rawedit.bytes`) **tiltható**, különben érvénytelen
+  - a nyers bájttípus (`com.metatron.rawedit.bytes`) **tiltható**, különben érvénytelen
     UTF-8 kerülhetne a befogadó szövegébe;
   - beillesztéskor a sorvégek **átalakíthatók** a dokumentuméra (a ThinkNodes-ban
     LF-re). A RawEdit appban ez ki van kapcsolva: ott a bájtok változatlanul

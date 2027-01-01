@@ -5,6 +5,7 @@
 #   make app                macOS: build RawEdit.app (the graphical version)
 #   make debug-app          macOS: the same as an unoptimized build with assertions
 #   make run-app FILE=...   macOS: build RawEdit.app and open it (with a file)
+#   make ios                macOS with Xcode: build the app for the iPad and iPhone simulator
 #   make icon               macOS: make the app's icon again from Support/macOS/AppIcon.png
 #   make debug              unoptimized build with assertions
 #   make test               run all the tests (make test-kit: only the shared core's)
@@ -39,7 +40,7 @@ APP         = RawEdit.app
 # What `make app` builds: release, or debug (as `make debug-app` asks for).
 CONFIG     ?= release
 
-.PHONY: all release debug static run app debug-app run-app icon test test-kit test-views install uninstall clean help
+.PHONY: all release debug static run app debug-app run-app ios icon test test-kit test-views install uninstall clean help
 
 all: release
 
@@ -77,6 +78,11 @@ debug-app:
 # The icon file the app carries, in all the sizes the system asks for, from one
 # 1024 x 1024 picture. Only needed again when that picture changes.
 ICONSET = $(BUILD)/AppIcon.iconset
+ios:
+	xcodebuild -quiet -project RawEdit.xcodeproj -scheme iOS -configuration Debug -sdk iphonesimulator \
+		-destination 'generic/platform=iOS Simulator' -derivedDataPath "$(abspath $(BUILD))/ios" build
+	@echo "Built $(BUILD)/ios/Build/Products/Debug-iphonesimulator/RawEdit.app"
+
 icon:
 	mkdir -p "$(ICONSET)"
 	for size in 16 32 128 256 512; do \

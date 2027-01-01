@@ -14,6 +14,16 @@ public protocol GridViewDelegate: AnyObject {
     func gridViewShowHelp(_ view: GridView)
     /// Paste from the system clipboard.
     func gridViewPaste(_ view: GridView)
+	/// Show text that an input method is still working on, or take it away (nil); see
+	/// `EditorController.compose`. False: it cannot be typed now.
+	func gridView(_ view: GridView, compose text: ComposedText?) -> Bool
+	/// Put that text into the document as it is.
+	func gridViewFinishComposing(_ view: GridView)
+}
+
+extension GridViewDelegate {
+	public func gridView(_ view: GridView, compose text: ComposedText?) -> Bool { false }
+	public func gridViewFinishComposing(_ view: GridView) {}
 }
 
 /// The part of the window that shows the document. It owns keyboard, mouse and
@@ -48,9 +58,13 @@ public final class GridView: NSView {
     }
 
     private var scrollRemainderX: CGFloat = 0
-    private var scrollRemainderY: CGFloat = 0
-    /// Text an input method is still composing (not shown; it arrives when finished).
+    /// Text an input method is still composing, and what it has selected of it (UTF-16).
     private var markedText = ""
+	private var markedSelection = NSRange(location: 0, length: 0)
+	/// Of the frame that is shown: how far its first row is above the view, and where the
+	/// cursor and the text of an input method are.
+	private var topShift = 0.0
+	private var cursorCell: (column: Int, row: Int)?
     private var lastSize = CGSize.zero
 	/// What the mouse selects by since its button went down; nil for characters.
 	private var dragUnit: Editor.SelectionUnit?
@@ -80,15 +94,20 @@ public final class GridView: NSView {
     }
 
     public override func resignFirstResponder() -> Bool {
+		if hasMarkedText() { delegate?.gridViewFinishComposing(self) }
         delegate?.gridViewFocusChanged(self)
         return true
     }
 
     /// How many whole cells fit.
-    public var gridSize: (columns: Int, rows: Int) {
-		let box = GridBox(size: bounds.size, cellSize: renderer.cellSize)
-		return (box.columns, box.rows)
-    }
+    public var gridSize: (columns: Int, rows: Int) { (box.columns, box.rows) }
+	var box: GridBox { GridBox(size: bounds.size, cellSize: renderer.cellSize) }
+
+	/// What the renderer shows from now on.
+	func didShow(_ frame: Frame) {
+		topShift = frame.topShift
+		cursorCell = frame.composed.map { ($0.columns.lowerBound, $0.row) } ?? frame.cursor
+	}
 
     public override func layout() {
         super.layout()
@@ -107,6 +126,8 @@ public final class GridView: NSView {
     /// Keys are taken in this order: the terminal version's keys (so that both
     /// versions answer to the same ones), then the Mac's own text keys.
     public override func keyDown(with event: NSEvent) {
+		// An input method that is at work has the first word on every key.
+		if hasMarkedText() { return interpretKeyEvents([event]) }
 		if keys == .system {
 			// The function keys (Insert, which arrives as Help, is one) are not text.
 			switch event.specialKey {
@@ -267,7 +288,7 @@ public final class GridView: NSView {
     // MARK: Mouse
 
     private func cell(at event: NSEvent) -> (column: Int, row: Int) {
-		GridBox(size: bounds.size, cellSize: renderer.cellSize).cell(at: convert(event.locationInWindow, from: nil))
+		box.cell(at: convert(event.locationInWindow, from: nil), topShift: topShift)
     }
 
     public override func mouseDown(with event: NSEvent) {
@@ -285,9 +306,11 @@ public final class GridView: NSView {
     public override func mouseDragged(with event: NSEvent) {
         let (column, row) = cell(at: event)
         // Dragging past the top or bottom edge scrolls on.
-        if row < 0 { send(.scrollRows(-1)) }
-        if row >= gridSize.rows { send(.scrollRows(1)) }
-		let inside = min(max(row, 0), gridSize.rows - 1)
+		let y = convert(event.locationInWindow, from: nil).y
+        if y < 0 { send(.scrollRows(-1)) }
+        if y >= bounds.height { send(.scrollRows(1)) }
+		let last = box.cell(at: CGPoint(x: 0, y: bounds.height - 1), topShift: topShift).row
+		let inside = min(max(row, 0), max(last, 0))
 		if let dragUnit {
 			send(.select(dragUnit, column: max(column, 0), row: inside, extend: true))
 		} else {
@@ -300,12 +323,11 @@ public final class GridView: NSView {
         var rows = 0
         var columns = 0
         if event.hasPreciseScrollingDeltas {
-            // A trackpad reports points: collect them until they make a whole cell.
-            scrollRemainderY += event.scrollingDeltaY
+            // A trackpad reports points. Up and down the view follows them; sideways they
+			// are collected until they make a whole cell.
+			if event.scrollingDeltaY != 0 { send(.scrollBy(rows: -Double(event.scrollingDeltaY / cell.height))) }
             scrollRemainderX += event.scrollingDeltaX
-            rows = Int(scrollRemainderY / cell.height)
             columns = Int(scrollRemainderX / cell.width)
-            scrollRemainderY -= CGFloat(rows) * cell.height
             scrollRemainderX -= CGFloat(columns) * cell.width
         } else {
             rows = Int((event.scrollingDeltaY * 3).rounded(.awayFromZero))
@@ -338,33 +360,59 @@ public final class GridView: NSView {
 // MARK: Text input
 
 /// The least the system needs to deliver typed text, including what dead keys and
-/// input methods produce. Text that is still being composed is not shown; it
-/// arrives in `insertText` when it is finished.
+/// input methods produce. Text that is still being composed is shown at the cursor
+/// (`Editor.compose`); it arrives in `insertText` when it is finished.
 extension GridView {
     public func insertText(_ string: Any, replacementRange: NSRange) {
         markedText = ""
         let text = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
-        if !text.isEmpty { send(.insert(text: text)) }
+		if text.isEmpty { _ = delegate?.gridView(self, compose: nil) } else { send(.insert(text: text)) }
     }
 
     public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
-        markedText = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+        let text = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+		let units = text.utf16.count
+		let from = min(max(selectedRange.location, 0), units)
+		let to = min(from + min(max(selectedRange.length, 0), units), units)
+		func scalars(_ count: Int) -> Int { (text as NSString).substring(to: count).unicodeScalars.count }
+		let composed = text.isEmpty ? nil : ComposedText(text, selection: scalars(from)..<scalars(to))
+		guard isEditable, delegate?.gridView(self, compose: composed) == true else {
+			markedText = ""
+			inputContext?.discardMarkedText()
+			return
+		}
+		markedText = text
+		markedSelection = NSRange(location: from, length: to - from)
     }
 
-    public func unmarkText() { markedText = "" }
+	/// The system is done with it: it stays as it is.
+    public func unmarkText() {
+		guard hasMarkedText() else { return }
+		markedText = ""
+		delegate?.gridViewFinishComposing(self)
+	}
+
+	/// The text went into the document, not by the input method.
+	func composingEnded() {
+		guard hasMarkedText() else { return }
+		markedText = ""
+		inputContext?.discardMarkedText()
+	}
     public func hasMarkedText() -> Bool { !markedText.isEmpty }
     public func markedRange() -> NSRange {
         markedText.isEmpty ? NSRange(location: NSNotFound, length: 0) : NSRange(location: 0, length: markedText.utf16.count)
     }
-    public func selectedRange() -> NSRange { NSRange(location: NSNotFound, length: 0) }
+    public func selectedRange() -> NSRange {
+		hasMarkedText() ? markedSelection : NSRange(location: NSNotFound, length: 0)
+	}
     public func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
     public func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? { nil }
     public func characterIndex(for point: NSPoint) -> Int { 0 }
 
-    /// Where an input method puts its window: at the view's top left corner.
+    /// Where an input method puts its window: at the text it is working on, or the cursor.
     public func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
-        let cell = renderer.cellSize
-        let local = NSRect(x: 0, y: 0, width: cell.width, height: cell.height)
+		let cell = cursorCell ?? (0, 0)
+		let local = box.rect(column: cell.column, row: cell.row, topShift: topShift)
         return window?.convertToScreen(convert(local, to: nil)) ?? .zero
     }
 }

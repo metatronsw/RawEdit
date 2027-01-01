@@ -1,7 +1,7 @@
 # PLAN-NATIVE: közös szövegmag, Apple-felület és saját Markdown-nézet
 
-2026-12-31. **Az irány elfogadva (9. fejezet), az 1–6. lépés kész (8. fejezet); a többi
-még nem indulhat, a kódoláshoz külön engedély kell.** Átdolgozva ugyanaznap a ThinkNodes közös
+2026-12-31. **Az irány elfogadva (9. fejezet), mind a 12 lépés elkészült (8. fejezet); az eredmények a
+12.6–12.18-ban, amit senki nem próbált ki, az a végükön.** Átdolgozva ugyanaznap a ThinkNodes közös
 szerkesztője miatt (12. fejezet): új a sorrend, és a szövegmag WASM-ra is készül. Kinek szól: a
 RawEdit következő munkameneteinek és a ThinkNodesnak (nekik főleg az 1., a 7–9. és a 12. fejezet).
 
@@ -247,12 +247,12 @@ Mindegyik önmagában kész állapotot ad; a terminál és a Mac app közben vé
 | 4 | `EditorController`, dobozba ágyazás, pontos cellaszélesség, parancslista (12.1). **Kész** (12.10) | L | 3, P1 |
 | 5 | Blokkindex; Markdown-színezés bármekkora fájlban. **Kész** (12.11) | L | 3 |
 | 6 | Saját Markdown-elemző, HTML-kimenettel, összevetve a cmarkkal. **Kész** (12.12) | L | 5 |
-| 7 | Közös tördelő (külön, előbb átadva), majd natív nézet macOS-en, a WebKites mellett, kapcsolóval | L | 4, 6, a ThinkNodes P2 próbája |
-| 8 | Képpontos görgetés és a szerkesztés alatti szöveg (Mac) | M | 4 |
-| 9 | Natív Markdown-nézet iOS-en | M | 7 |
-| 10 | UIKites szerkesztő, a 3.4 javításaival | L | 4, 8 |
-| 11 | Egyszerű bemutató app iPadre és iPhone-ra | S | 9, 10 |
-| 12 | A natív nézet lesz az alap, a WebKites választható | S | 7, a 6.3 pótlása |
+| 7 | Közös tördelő (külön, előbb átadva), majd natív nézet macOS-en, a WebKites mellett, kapcsolóval. **Kész** (12.13, 12.14) | L | 4, 6, a P2 próba |
+| 8 | Képpontos görgetés és a szerkesztés alatti szöveg (Mac). **Kész** (12.15) | M | 4 |
+| 9 | Natív Markdown-nézet iOS-en. **Kész** (12.16) | M | 7 |
+| 10 | UIKites szerkesztő, a 3.4 javításaival. **Kész** (12.17) | L | 4, 8 |
+| 11 | Egyszerű bemutató app iPadre és iPhone-ra. **Kész** (12.18) | S | 9, 10 |
+| 12 | A natív nézet lesz az alap, a WebKites választható. **Kész** (12.14) | S | 7, a 6.3 pótlása |
 
 **Sorrend**: előbb a közös alap (2–4.), utána a Markdown-ág (5–7.), végül az iOS-es szerkesztő. A
 korábbi terv a Markdown-ágat vitte előre; ennek ára, hogy a 256 KB fölötti Markdown-színezés
@@ -306,6 +306,8 @@ Elfogadva (2026-12-31):
 11. **A mag összehangolja az egyidejű módosításokat** (12.3).
 
 ## 10. Mi nem lett ellenőrizve
+
+(A terv készítésekor; a későbbi lépéseké a 12. fejezetben áll.)
 
 - iOS-en semmi nem futott, csak lefordult; iPhone-on és iPaden nincs mérés. Az 1. lépés kódja
   iOS-re még le sem lett fordítva.
@@ -513,6 +515,7 @@ akkor is, ha a módosítások késve, egymást keresztezve érkeznek.
 Csak akkor nálunk, ha a ThinkNodes P2 próbája (szállított betű, közös szélességtábla) sikerül.
 Tisztázandó benne: az alávágás (kerning), az összetett írások, és a szállított betűből hiányzó jelek
 szélessége. Ha nem sikerül, a natív nézet Core Texttel tördel, és a sorok kliensenként eltérhetnek.
+**Sikerült**, feltétellel: a 12.13 írja le.
 
 ### 12.5 Ki mit csinál
 
@@ -668,7 +671,7 @@ menüi ugyanezt az állapotot kérdezik, a címeik egyezését teszt őrzi.
 (905 KB, tömörítve 318 KB). Rajz és gépelés ideje változatlan: egy képernyő 2,3 ms, egy leütés 0,36 ms.
 
 **Nincs kipróbálva**: iOS-en futás, a ThinkNodes valódi vászna, élő képernyőn nagyított (átméretezett) nézet.
-**Marad**: a doboz alján csak egész sor látszik; a félig látszó sor a képpontos görgetéssel jön (8. lépés).
+A doboz alján félig látszó sor a 8. lépéssel megjött (12.15).
 
 ### 12.11 Az 5. lépés eredménye (2026-12-31)
 
@@ -750,3 +753,84 @@ mérés szórásán belül maradt; a blokkindex 8 MB-on 31 ms helyett 36 ms.
 
 **Nem készült el**: a jelek táblája (11.4). **Nincs kipróbálva**: Linux, iOS-en futás (lefordul), böngésző (csak Node), a
 ThinkNodes kódja.
+
+### 12.13 A P2 próba eredménye (2027-01-01)
+
+**Kérdés**: ugyanabból a szélességtáblából ugyanott törik-e a sor a Core Textben, a WebKitben és a Chromiumban?
+**Igen, ha az alávágás és az összevont betűk (ligatúrák) ki vannak kapcsolva**: a táblához képest a Core Text 0, a
+WebKit legfeljebb 0,016, a Chromium 0,007 képponttal tér el **[E]**. Alapbeállítással 8–30 képpont az eltérés egy
+soron, akkor a sorok nem egyeznek.
+
+- CSS: `font-kerning: none; font-variant-ligatures: none; font-feature-settings: "calt" 0, "liga" 0, "kern" 0;
+  text-rendering: geometricPrecision`. A `font` rövidítés ezeket visszaállítja, tehát utána kell állniuk.
+- Kínai, japán és emodzsi: 1 em. Koreai: 0,865 em, 1 em-es helyen.
+- Arab, héber, dévanágari, thai: a szó egészét a rendszer méri, ezért ott a sor kliensenként eltérhet.
+- **Nincs kipróbálva**: böngésző Windowson és Linuxon; formázott szöveg szerkesztése böngészőben.
+
+### 12.14 A 7. és a 12. lépés eredménye (2027-01-01)
+
+**`RawEditPage`** (új cél a `RawEditKit`-ben, csak szabványkönyvtár): `PageContent` (miből áll a szöveg),
+`PageLayout` (sorok, magasságok, helyek), a betűk szélességét a `PageFonts` adja kívülről. Csak a látható blokkokat
+tördeli; a többi magassága becslés, és ha pontosra vált, a látható szöveg a helyén marad. Nem rajzol.
+
+**`MarkdownView`** (`RawEditMarkdown`): Core Text rajz, sem WebKit, sem cmark. Kijelölés, másolás, linkek, képek,
+keresés (`FindBar`), nyomtatás, nagyítás, világos és sötét szín, VoiceOver-elemek. Széles kód és táblázat magában
+görgethető oldalra.
+
+**Az alap a saját lap**; View > Markdown > Preview in WebKit adja a régit. A korlát 2 MB helyett 64 MB.
+
+**A csomag kettévált**: a WebKites `MarkdownPreview` külön termék, `RawEditMarkdownWeb`. Aki azt használja:
+`import RawEditMarkdownWeb`, és `MarkdownSplitPanel(editor:web:)`.
+
+| Saját lap, kiadási fordítás **[E]** | 1 MB | 8 MB | 32 MB |
+|---|---|---|---|
+| tartalom (háttérben) | 4,2 ms | 35 ms | 136 ms |
+| az elrendezés kezdete | 0,2 ms | 1,3 ms | 5 ms |
+| egy képernyő | 0,26 ms | 0,26 ms | 0,26 ms |
+
+A WebKites lap 2 MB-nál kb. 1,6 s volt (hibakereső fordítás).
+
+**Kimaradt**: jelek táblája, Mermaid, képletek; a szöveg nem követi a lapot. **Nincs kipróbálva**: VoiceOver és a
+nyomtatási ablak kézzel.
+
+### 12.15 A 8. lépés eredménye (2027-01-01)
+
+- **Képpontos görgetés**: az `Editor` a felső sor mellett a rész-sort is kezeli (`topShift`), és eggyel több sort ad
+  (`render(extraRows:)`). Oldalra továbbra is egész cellákat lép. A terminálban az eltolás mindig 0.
+- **Szerkesztés alatti szöveg** (`Composing.swift`): a kurzornál látszik aláhúzva, a dokumentumba csak készen kerül, a
+  visszavonásba és a naplóba sem. `EditorController.compose`, `Frame.composed`.
+- **Nincs kipróbálva**: valódi trackpad, élő kínai vagy japán bevitel a Macen.
+
+### 12.16 A 9. lépés eredménye (2027-01-01)
+
+`MarkdownView` iOS-en (`MarkdownTouchView.swift`): ugyanaz a vezérlő (`PageController`), elrendezés és rajz, mint a
+Macen; külön csak a görgetés, az érintéses kijelölés (`TouchSelection`), a menü és a VoiceOver. A lap korlátja 32 MB.
+Az osztott panel (`MarkdownSplitPanel`) csak Macen van; iOS-en a befogadó teszi egymás mellé a kettőt.
+
+### 12.17 A 10. lépés eredménye (2027-01-01)
+
+**`EditorPanel` iOS-en**: ugyanaz a név, delegált és parancsok, mint a Macen. Képpontos görgetés, koppintás, hosszú
+nyomás, fogantyúk, betűméret két ujjal, görgetőfogantyú, képernyős és valódi billentyűzet, beviteli módszerek. A
+rendszer billentyűzete csak a kurzor körüli sort látja, soha nem az egész szöveget.
+
+**A 3.4 javításai**:
+- a napló neve és fejléce nem függ az app mappájának változó azonosítójától;
+- ahol a fájl mellé nem írhatunk, a mentés a saját mappán át megy, a naplóba bejelentve, megszakítás után befejezhetően;
+- `NSFileCoordinator` a megnyitás, újratöltés és mentés körül (`Document.Options.coordinates`, iOS-en alapból be);
+- háttérbe kerülés előtt a napló lemezre kerül, és a zárja elengedve (`Session.rest()`, `goOn()`).
+
+**Próbák [E]**: öt teszt a mentésről mappa nélkül, minden írásnál megszakítva is, az elköltözött app-mappáról, a pihenő
+naplóról és az összehangolt fájlelérésről (Macen futnak, a mag közös).
+
+### 12.18 A 11. lépés eredménye (2027-01-01)
+
+Bemutató app: `Sources/iOS`, a `RawEdit.xcodeproj` `iOS` sémája, `make ios`. Saját fájllista és fájlválasztó, új fájl,
+szerkesztő, Markdown-lap, a parancsok menüje a `Command.list`-ből, kérdések, állapotsor. Induláskor egy mintafájlt nyit
+meg (`Welcome.md`). Az `iOS` séma hibakereső nélkül indít: a hibakereső ezen a gépen percekig tölt, és addig az app
+felfüggesztve, fekete képernyővel áll.
+
+**Kipróbálva**: a felhasználó iPhone 12 Pro Maxán (iOS 18.7) elindul, a szöveg és a formázott lap is működik.
+
+**Nincs kipróbálva**: iPad; szimulátor (ezen a gépen nem indult el); VoiceOver; kínai, japán bevitel; iCloudos fájl;
+valódi billentyűzet; az app leállítása utáni visszaállítás a telefonon; nagy fájl és a rajz sebessége készüléken.
+Automatikus teszt az érintéses felületre nincs.
