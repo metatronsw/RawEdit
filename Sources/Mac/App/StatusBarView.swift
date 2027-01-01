@@ -55,6 +55,8 @@ final class StatusBarView: NSView {
     private let message = StatusBarView.label()
     private let selection = StatusBarView.label()
     private let indexing = StatusBarView.label()
+	/// In the margin, so that nothing moves when it comes and goes.
+	let mark = ChangeMark()
     let line = HoverButton()
     let column = HoverButton()
     let offset = HoverButton()
@@ -97,10 +99,16 @@ final class StatusBarView: NSView {
         // The buttons bring their own margins.
         for button in [line, column, offset] { stack.setCustomSpacing(0, after: button) }
         stack.setCustomSpacing(4, after: selection)
-        stack.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 22, bottom: 0, right: 10)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
+		mark.translatesAutoresizingMaskIntoConstraints = false
+		addSubview(mark)
         NSLayoutConstraint.activate([
+			mark.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+			mark.centerYAnchor.constraint(equalTo: centerYAnchor),
+			mark.widthAnchor.constraint(equalToConstant: ChangeMark.size),
+			mark.heightAnchor.constraint(equalToConstant: ChangeMark.size),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor),
@@ -136,6 +144,7 @@ final class StatusBarView: NSView {
         if status.isLocked { left += " LOCKED" }
         if status.journalProblem != nil { left += " NO-JOURNAL" }
         if status.isSelecting { left += " SELECT" }
+		mark.update(status)
         info.stringValue = left
         message.stringValue = text
 

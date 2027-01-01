@@ -126,6 +126,10 @@ rawedit [options] FILE [+LINE]
 | Ctrl-A, Ctrl-C, Ctrl-X, Ctrl-V | Select all, copy, cut, paste |
 | F1 | Help |
 
+A `*` at the left edge of the status line means changes that are not saved. In the Mac app it is
+a star, there and before the name in the title bar; pointing at it tells when the file was last
+saved and modified.
+
 In the status line, click **Ln**, **Col**, the byte offset or the **%** indicator
 to type where to go, and **F1 help** to open the help. Some terminals keep Shift-PageUp/PageDown
 for their own scrollback; Alt-Shift-PageUp/PageDown selects by page there.

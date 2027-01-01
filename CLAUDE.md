@@ -205,6 +205,9 @@ Rétegek, lefelé függnek:
   harmadik gombja (a belső `_setDontSaveButtonTitle:` kipróbálva: nem jelenik meg). A bal gomb új, soha nem
   mentett dokumentum bezárásakor Delete, meglévő, módosított fájlénál Don't Save, sima mentésnél nincs (a felhasználó
   kérése). Meglévő fájlnál a ⌘S kérdés nélkül ment; bezáráskor változatlan hely és kódolás mellett a szokásos gyors mentés fut.
+- `ChangeMark.swift` (2027-01-01): a nem mentett módosítás csillaga a név előtt és a lábléc bal szélén, a súgóbuborékban
+  az utolsó mentés és módosítás ideje (`StatusInfo.lastSaved`, `lastModified`); a terminálban `*` a lábléc bal szélén.
+  A címsort a rendszer rendezi, a csillag a cím mezőjének helyét követi.
 - `StatusBarView.swift`: lábléc; a kattintható részek (`HoverButton`) egér alatt
   kiemelődnek, a mutató kézzé válik.
 - `AppDelegate.swift`: menük, megnyitás, kilépés, súgó. File > Open Recent a rendszer listájából. Az ablak helye és mérete
@@ -646,8 +649,8 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 341 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 218, motor 30, nézet 24, HTML 13, Markdown
-  24, programok 32). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
+- `make test`: 342 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 218, motor 30, nézet 24, HTML 13, Markdown
+  24, programok 33). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az

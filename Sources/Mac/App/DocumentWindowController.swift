@@ -46,6 +46,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 
     private var editor: Editor { session.editor }
 
+	private(set) lazy var titleMark = TitleMark(window: window)
 	private(set) lazy var findPanel = FindPanel(session: session, parent: window) { [weak self] in self?.refresh() }
 	private var hasFindPanel = false
 
@@ -115,6 +116,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		window.subtitle = session.document.path.map { ($0 as NSString).deletingLastPathComponent } ?? ""
 		window.representedURL = session.document.path.map { URL(fileURLWithPath: $0) }
 		window.isDocumentEdited = status.isModified
+		titleMark.update(status)
 		if hasFindPanel { findPanel.update() }
 		if session.document.path != pagePath { pathChanged() }
 		setChosenTags()

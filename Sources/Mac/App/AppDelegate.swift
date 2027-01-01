@@ -487,6 +487,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Overwriting bytes saves only those bytes. Inserting or deleting moves the rest of
         the file when saving; the message after a save tells how much was written.
 
+        A star before the name and at the left of the status bar: there are changes that are not
+        saved. Point at it to see when the file was last saved and modified.
+
         MEM in the status bar: the file was read into memory and no longer depends on the
         file on disk; undo survives every save. When another program changes the file, what differs
         is taken over within a second (if nothing is unsaved): the cursor and the view stay with

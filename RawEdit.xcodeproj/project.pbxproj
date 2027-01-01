@@ -40,6 +40,7 @@
 		5EED17000000000000000202 /* FindPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED17000000000000000201 /* FindPanel.swift */; };
 		5EED18000000000000000202 /* SaveSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED18000000000000000201 /* SaveSheet.swift */; };
 		5EED18000000000000000212 /* SettingsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED18000000000000000211 /* SettingsWindow.swift */; };
+		5EED18000000000000000222 /* ChangeMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED18000000000000000221 /* ChangeMark.swift */; };
 		5EED17000000000000000304 /* RawEditMarkdown in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000303 /* RawEditMarkdown */; };
 		5EED17000000000000000306 /* RawEditMarkdownWeb in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000305 /* RawEditMarkdownWeb */; };
 		5EED17000000000000000404 /* RawEditMarkdownEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 5EED17000000000000000403 /* RawEditMarkdownEngine */; };
@@ -83,6 +84,7 @@
 		5EED17000000000000000201 /* FindPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FindPanel.swift; path = Sources/Mac/App/FindPanel.swift; sourceTree = SOURCE_ROOT; };
 		5EED18000000000000000201 /* SaveSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SaveSheet.swift; path = Sources/Mac/App/SaveSheet.swift; sourceTree = SOURCE_ROOT; };
 		5EED18000000000000000211 /* SettingsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SettingsWindow.swift; path = Sources/Mac/App/SettingsWindow.swift; sourceTree = SOURCE_ROOT; };
+		5EED18000000000000000221 /* ChangeMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ChangeMark.swift; path = Sources/Mac/App/ChangeMark.swift; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000301 /* RawEditMarkdown – Markdown preview */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = "RawEditMarkdown – Markdown preview"; path = RawEditMarkdown; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000401 /* RawEditMarkdownEngine – Markdown to HTML */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = "RawEditMarkdownEngine – Markdown to HTML"; path = RawEditMarkdownEngine; sourceTree = SOURCE_ROOT; };
 		5EED17000000000000000701 /* RawEditHTML – web page of an HTML text */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = "RawEditHTML – web page of an HTML text"; path = RawEditHTML; sourceTree = SOURCE_ROOT; };
@@ -146,6 +148,7 @@
 				5EED17000000000000000201 /* FindPanel.swift */,
 				5EED18000000000000000201 /* SaveSheet.swift */,
 				5EED18000000000000000211 /* SettingsWindow.swift */,
+				5EED18000000000000000221 /* ChangeMark.swift */,
 				5EED17000000000000000501 /* MarkdownSource.swift */,
 			);
 			name = "App – windows, menus, start";
@@ -400,6 +403,7 @@
 				5EED17000000000000000202 /* FindPanel.swift in Sources */,
 				5EED18000000000000000202 /* SaveSheet.swift in Sources */,
 				5EED18000000000000000212 /* SettingsWindow.swift in Sources */,
+				5EED18000000000000000222 /* ChangeMark.swift in Sources */,
 				5EED17000000000000000502 /* MarkdownSource.swift in Sources */,
 				5EED1700000000000000000B /* AppDelegate.swift in Sources */,
 				5EED1700000000000000000D /* DocumentWindowController.swift in Sources */,

@@ -262,6 +262,9 @@ public final class Document: TextBuffer {
         return FileStamp.read(path) != stamp
     }
 
+	/// When the file was written last, as far as it was read or saved here. Nil if there is no file yet.
+	public var lastSaved: Date? { path == nil ? nil : stamp?.modified }
+
     /// Current size of the file on disk, if it exists.
     public func sizeOnDisk() -> Int? {
         guard let path else { return nil }

@@ -82,6 +82,10 @@ public final class Session {
         /// Nil for a document that has no file yet.
         public var fileName: String?
         public var isModified: Bool
+		/// When the file was written last, here or before it was opened. Nil if there is none yet.
+		public var lastSaved: Date?
+		/// When the content last changed since it was opened. Nil if it did not.
+		public var lastModified: Date?
         public var size: Int
         public var mode: Editor.Mode
         public var overwrite: Bool
@@ -179,6 +183,7 @@ public final class Session {
     private var runningIndexer: LineIndexer?
     private var warnedAboutExternalChange = false
 	private var sawEmptyFile = false
+	private var lastModified: Date?
     /// The journal problem the user has been told about.
     private var reportedJournalProblem: CodedText?
     /// Last bytes of the file as we know it, to tell "appended to" from "rewritten".
@@ -749,6 +754,7 @@ public final class Session {
 	func reportChange() {
 		guard document.contentVersion != reportedContent else { return }
 		reportedContent = document.contentVersion
+		lastModified = Date()
 		contentChanged()
 	}
 
@@ -1504,7 +1510,7 @@ public final class Session {
     public func statusInfo() -> StatusInfo {
         StatusInfo(
             fileName: document.path.map { ($0 as NSString).lastPathComponent },
-            isModified: document.isModified, size: document.count, mode: editor.mode, overwrite: editor.overwrite,
+            isModified: document.isModified, lastSaved: document.lastSaved, lastModified: lastModified, size: document.count, mode: editor.mode, overwrite: editor.overwrite,
             encoding: editor.encoding, wrap: editor.wrap, isLocked: document.isLocked,
             isInMemory: document.isInMemory, isSelecting: isSelecting, isReadOnly: isReadOnly,
             isJournaling: document.isJournaling, journalProblem: document.journalProblem.map(texts.string),

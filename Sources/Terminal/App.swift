@@ -417,8 +417,8 @@ final class App {
 
     private func statusLine(_ width: Int) -> String {
         let info = session.statusInfo()
-        var left = " " + (info.fileName ?? "[new file]")
-        if info.isModified { left += " *" }
+		// At the very edge: changes that are not saved.
+		var left = (info.isModified ? "*" : " ") + (info.fileName ?? "[new file]")
         left += " | " + humanSize(info.size)
         left += "  " + (info.mode == .hex ? "HEX" : "TEXT") + " " + (info.overwrite ? "OVR" : "INS")
         left += " " + info.encoding.displayName
