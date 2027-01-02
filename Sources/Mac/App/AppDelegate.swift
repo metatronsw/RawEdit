@@ -403,9 +403,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
           ⌘Z  undo         ⇧⌘Z  redo         ⌘X ⌘C ⌘V  cut, copy, paste      ⌘A  select all
           ⌥⌘O  insert <-> overwrite          Shift with any movement selects; so does dragging
           ⌘]  indent lines     ⌘[ / ⇧Tab  outdent lines     ⌃I  indent lines by their brackets
-          An opening bracket brings its closing one along (Settings > Editor).
+          An opening bracket brings its closing one along, and Return keeps the indentation (Settings > Editor).
+          ⌥↩  new line without indentation     ⌃↩  new line with that of the line, whatever is set
           Double click  a word     Triple click  a line     ⇧⌘B  inside of the { } around the cursor; again, the next ones
           ⌥⌘B  the function, class, element, rule or section that the cursor is in; again, the next one around it
+
+          Several cursors: typing, deleting, pasting and moving work at all of them, Esc goes back to one
+          Ctrl and drag over lines  a cursor in each line that has text, at the column of the mouse
+          Ctrl-Shift-click  one more cursor, or takes one away     Ctrl-Shift-↑ ↓  one more above or below
+          Option and drag  selects columns     Copied lines are pasted one to each cursor if there are as many
 
         Lines (the one of the cursor, or those of the selection)
           ⌘D  duplicate        ⇧⌘⌫  delete       ⌥⌘[  ⌥⌘]  move up, down       ⌘↩  ⇧⌘↩  insert below, above
@@ -601,6 +607,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(edit, "Select All", #selector(Window.selectAll(_:)), "a")
 		add(edit, "Select Line", #selector(Window.selectLine(_:)))
 		addListed(edit, Command.list.filter { $0.id == "selectBlock" || $0.id == "selectUnit" })
+		addListed(edit, Command.list.filter { ["addCaretAbove", "addCaretBelow", "splitSelection"].contains($0.id) }, lineBefore: ["addCaretAbove"])
         edit.addItem(.separator())
         add(edit, "Find…", #selector(Window.findText(_:)), "f")
         add(edit, "Replace…", #selector(Window.replaceText(_:)), "r")
@@ -611,7 +618,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 		add(edit, "Outdent Lines", #selector(Window.outdentLines(_:)), "[")
 		let all = Command.list
 		addListed(edit, all.filter { $0.id == "autoIndent" })
-		addListed(edit, all.filter { $0.id == "closingBrackets" }, lineBefore: ["closingBrackets"])
+		addListed(edit, all.filter { ["plainNewline", "indentedNewline", "keepIndentation", "closingBrackets"].contains($0.id) }, lineBefore: ["plainNewline"])
         add(edit, "Overwrite Mode", #selector(Window.toggleOverwrite(_:)), "o", [.command, .option])
 		edit.addItem(.separator())
 		let listed = Dictionary(grouping: Command.list) { $0.group }

@@ -75,7 +75,7 @@ private func offset(of text: String, in editor: Editor) -> Int {
 	#expect(try screen(editor).prefix(7).map { $0 } == ["import A", "", "struct One { ⋯", "}", "", "func last() { ⋯", "}"])
 	// What is inside keeps its own folds.
 	_ = try editor.toggleFold(at: offset(of: "struct", in: editor))
-	#expect(try screen(editor)[5] == "    func b( ⋯")
+	#expect(try screen(editor)[5] == "    func b(" && screen(editor)[7] == "    ) { ⋯")
 	_ = try editor.perform(.unfoldAll)
 	#expect(try screen(editor).prefix(18).joined(separator: "\n") == code.replacingOccurrences(of: "\t", with: "    ").trimmingCharacters(in: .newlines) + "\n")
 

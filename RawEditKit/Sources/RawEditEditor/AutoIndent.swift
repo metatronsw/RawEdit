@@ -23,6 +23,9 @@ struct IndentRules {
 	var endsWithLines = false
 	/// Nothing is known but the brackets: no strings and no comments.
 	var hasOnlyBrackets = false
+	var isJSON = false
+	/// A `[` counts like a `{` for `IndentScanner.pairs`.
+	var notesLists = false
 
 	/// Nil for what has no such signs, or where the indentation itself is the sign (Python, YAML).
 	static func of(path: String?, language: CodeLanguageKind?, comments: CommentStyle) -> IndentRules? {
@@ -60,6 +63,7 @@ struct IndentRules {
 			rules.hasTags = language == .jsx || isOne(of: ["tsx", "jsx"])
 		} else if language == .json || isOne(of: ["json", "jsonc", "json5", "scss", "less"]) {
 			rules.hasBareBodies = false
+			rules.isJSON = !isOne(of: ["scss", "less"])
 		} else {
 			rules.endsWithLines = isOne(of: ["go", "kt", "kts", "scala", "sc", "groovy", "gradle"])
 		}
@@ -91,7 +95,7 @@ struct IndentScanner {
 	}
 	/// A `{` and its `}`, or the first and the last sign of an element.
 	struct Pair {
-		enum Kind { case code, style, element }
+		enum Kind { case code, style, element, list }
 		var kind: Kind
 		var open: Int
 		var close: Int
@@ -126,6 +130,8 @@ struct IndentScanner {
 	private var lineIndent = 0
 	/// The `{` that are open, and the pairs that have ended; only if asked for.
 	var notesPairs = false
+	/// Where what is read next begins: added to all places that are noted.
+	var base = 0
 	var pairs: [Pair] = []
 	private var braces: [(open: Int, statement: Int, groups: [Int?])] = []
 	/// Where the present statement begins, and those around the open `(` and `[`.
@@ -138,7 +144,43 @@ struct IndentScanner {
 		return rules.isMarkup && levels.contains { $0.kind != .bracket && $0.kind != .label && $0.start < place }
 	}
 
-	private mutating func noteBracket(_ byte: UInt8, at place: Int) {
+	/// The first of the brackets and elements that begin at `place` or later and are open.
+	/// With where its statement begins.
+	func firstOpen(from place: Int) -> (place: Int, statement: Int)? {
+		var found: (place: Int, statement: Int)?
+		for brace in braces.reversed() {
+			guard brace.open >= place else { break }
+			found = (brace.open, brace.statement)
+		}
+		guard rules.hasTags else { return found }
+		for level in levels.reversed() {
+			guard case .tag = level.kind else { continue }
+			guard level.start >= place else { break }
+			if level.start < found?.place ?? Int.max { found = (level.start, level.start) }
+		}
+		return found
+	}
+
+	enum Condition { case none, begins, changes, ends }
+	/// What the line is for the compiler: `#if`, `#else`, `#endif`.
+	func condition(_ line: ArraySlice<UInt8>) -> Condition {
+		guard line.first == 0x23, inside == .code, isDirective(line) else { return .none }
+		let word = IndentScanner.word(line.dropFirst().drop { $0 == 0x20 || $0 == 0x09 })
+		if word.starts(with: [0x69, 0x66]) { return .begins }
+		if word.starts(with: [0x65, 0x6C]) { return .changes }
+		return word.starts(with: [0x65, 0x6E, 0x64, 0x69]) ? .ends : .none
+	}
+
+	private mutating func noteBracket(_ byte: UInt8, at index: Int) {
+		let place = base + index
+		if rules.notesLists, byte == 0x5B || byte == 0x5D {
+			if byte == 0x5B {
+				braces.append((place, place, []))
+			} else if let last = braces.popLast() {
+				pairs.append(Pair(kind: .list, open: last.open, close: place, statement: last.open))
+			}
+			return
+		}
 		switch byte {
 		case 0x28, 0x5B:
 			groups.append(begin)
@@ -159,7 +201,7 @@ struct IndentScanner {
 	}
 	/// An element, from the `<` on.
 	private mutating func noteElement(_ level: Level, end: Int) {
-		if notesPairs, case .tag = level.kind { pairs.append(Pair(kind: .element, open: level.start, close: end, statement: level.start)) }
+		if notesPairs, case .tag = level.kind { pairs.append(Pair(kind: .element, open: level.start, close: base + end, statement: level.start)) }
 	}
 
 	init(_ rules: IndentRules, step: Int) {
@@ -476,7 +518,7 @@ struct IndentScanner {
 			}
 		}
 		if notesPairs {
-			if begin == nil, byte != 0x3B, byte != 0x7D, byte != 0x29, byte != 0x5D { begin = start }
+			if begin == nil, byte != 0x3B, byte != 0x7D, byte != 0x29, byte != 0x5D { begin = base + start }
 			noteBracket(byte, at: start)
 		}
 		var quote = start
@@ -625,7 +667,7 @@ struct IndentScanner {
 		if rules.isHTML, IndentScanner.isWord(name, IndentScanner.optional), let top = levels.last, case .tag(name, false) = top.kind {
 			noteElement(levels.removeLast(), end: start - 1)
 		}
-		levels.append(Level(kind: .tag(name: name, isOpen: true), indent: header, start: start))
+		levels.append(Level(kind: .tag(name: name, isOpen: true), indent: header, start: base + start))
 		return after
 	}
 }

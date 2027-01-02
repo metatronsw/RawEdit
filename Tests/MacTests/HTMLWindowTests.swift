@@ -84,10 +84,18 @@ private func wait(_ what: String, until isDone: () async -> Bool) async throws {
 	#expect(controller.session.document.isModified)
 
 	_ = snapshot(controller.window.contentView!, "10-html-text")
-	let image: Data? = await withCheckedContinuation { done in
-		web()?.takeSnapshot(with: nil) { image, _ in done.resume(returning: image?.tiffRepresentation) }
+	// The text is there before WebKit has drawn it, so the picture may need some tries.
+	var shown: NSBitmapImageRep?
+	for _ in 0..<50 {
+		let image: Data? = await withCheckedContinuation { done in
+			guard let web = web() else { return done.resume(returning: nil) }
+			web.takeSnapshot(with: nil) { image, _ in done.resume(returning: image?.tiffRepresentation) }
+		}
+		shown = image.flatMap(NSBitmapImageRep.init(data:))
+		if let shown, colourCount(shown) > 10 { break }
+		try await Task.sleep(for: .milliseconds(100))
 	}
-	let picture = try #require(image.flatMap(NSBitmapImageRep.init(data:)))
+	let picture = try #require(shown)
 	#expect(colourCount(picture) > 10)
 	if let folder = ProcessInfo.processInfo.environment["RAWEDIT_SNAPSHOT_DIR"] {
 		try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("10-html-page.png"))

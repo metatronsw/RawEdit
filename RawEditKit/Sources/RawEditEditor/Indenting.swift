@@ -20,17 +20,22 @@ extension Editor {
 	}
 
 	func insertTab() throws {
-		guard indentsWithSpaces else { return try insert(text: "\t") }
+		if !otherCarets.isEmpty { return try insertTabAtCarets() }
 		sync()
+		try insert(text: try tab(at: selection?.lowerBound ?? cursor))
+	}
+
+	/// What Tab puts there.
+	func tab(at from: Int) throws -> String {
+		guard indentsWithSpaces else { return "\t" }
 		let width = max(indentText.utf8.count, 1)
-		let from = selection?.lowerBound ?? cursor
 		var column = 0
 		if case .found(let feed) = try document.snapshot().lineFeed(before: from, directScan: 64 << 10), from - feed <= 64 << 10 {
 			column = try displayColumn(of: from, lineStart: feed + 1)
 		} else if from <= 64 << 10 {
 			column = try displayColumn(of: from, lineStart: 0)
 		}
-		try insert(text: String(repeating: " ", count: width - column % width))
+		return String(repeating: " ", count: width - column % width)
 	}
 
 	private func displayColumn(of offset: Int, lineStart: Int) throws -> Int {

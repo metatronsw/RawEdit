@@ -396,7 +396,7 @@ public final class GridPainter {
 			flush()
 		}
 
-		if state.isCursorVisible, let cursor = grid.cursor {
+		for cursor in state.isCursorVisible ? (grid.cursor.map { [$0] } ?? []) + grid.otherCursors : [] {
 			let cell = CGRect(
 				x: CGFloat(cursor.column) * width, y: CGFloat(cursor.row) * height, width: width, height: height)
 			if !isActive {
@@ -509,6 +509,7 @@ public final class GridPainter {
 		top.pinned = []
 		top.topShift = 0
 		top.cursor = nil
+		top.otherCursors = []
 		top.composed = nil
 		top.cursorLine = nil
 		top.words = []

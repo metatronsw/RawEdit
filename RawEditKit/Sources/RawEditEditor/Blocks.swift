@@ -77,9 +77,10 @@ extension Editor {
 
 	/// Where to begin reading so that what is open at `place` is known: at the start if that is near, else at the
 	/// outermost line that `place` is part of, or some way before it. Then what is open from further back stays unknown.
-	private func startOfScan(for place: Int, in snapshot: TextSnapshot) throws -> Int {
+	/// `reach`: how much before it is read where no line tells.
+	func startOfScan(for place: Int, in snapshot: TextSnapshot, reach: Int = Editor.autoIndentReach) throws -> Int {
 		guard place > Editor.autoIndentReach else { return 0 }
-		let from = place - Editor.autoIndentReach
+		let from = place - reach
 		if case .found(let feed) = try snapshot.lineFeed(before: place), feed >= from {
 			if let header = try headers(of: feed + 1).first, header >= from { return header }
 			if case .found(let first) = try snapshot.lineFeed(atOrAfter: from) { return min(first, feed) + 1 }

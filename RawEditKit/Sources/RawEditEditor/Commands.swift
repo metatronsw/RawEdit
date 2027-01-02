@@ -19,6 +19,15 @@ public enum Command: Equatable, Sendable {
     case click(column: Int, row: Int, extend: Bool = false)
 	/// A double or triple click there: the whole word or line. `extend` drags on by such.
 	case select(Editor.SelectionUnit, column: Int, row: Int, extend: Bool = false)
+	/// Another cursor there, or none any more; `extend` drags on from it. See `Caret`.
+	case addCaret(column: Int, row: Int, extend: Bool = false)
+	/// A cursor in every line of a drag that has text; with `selects` the columns between.
+	case selectColumns(column: Int, row: Int, selects: Bool, extend: Bool = false)
+	/// One more cursor in the row above or below the others.
+	case addCaretAbove
+	case addCaretBelow
+	/// The selection as one in each of its lines.
+	case splitSelection
 
     // Editing
     case insert(text: String)
@@ -36,6 +45,10 @@ public enum Command: Equatable, Sendable {
 	case indent
 	/// Indents the lines as the text before them wants it; see `Editor.autoIndentLines`.
 	case autoIndent
+	/// Return without indentation, and with that of the line, whatever `Editor.keepsIndentation` says.
+	case plainNewline
+	case indentedNewline
+	case toggleKeepingIndentation
 	/// See `Editor.closesBrackets`.
 	case toggleClosingBrackets
 	case outdent
@@ -216,9 +229,15 @@ extension Command {
 		ListedCommand(.commandSelectLine, .edit, .selectLine),
 		ListedCommand(.commandSelectBlock, .edit, .selectBlock),
 		ListedCommand(.commandSelectUnit, .edit, .selectUnit),
+		ListedCommand(.commandAddCaretAbove, .edit, .addCaretAbove),
+		ListedCommand(.commandAddCaretBelow, .edit, .addCaretBelow),
+		ListedCommand(.commandSplitSelection, .edit, .splitSelection),
 		ListedCommand(.commandIndent, .edit, .indent),
 		ListedCommand(.commandOutdent, .edit, .outdent),
 		ListedCommand(.commandAutoIndent, .edit, .autoIndent),
+		ListedCommand(.commandPlainNewline, .edit, .plainNewline),
+		ListedCommand(.commandIndentedNewline, .edit, .indentedNewline),
+		ListedCommand(.commandKeepIndentation, .edit, .toggleKeepingIndentation),
 		ListedCommand(.commandClosingBrackets, .edit, .toggleClosingBrackets),
 		ListedCommand(.commandOverwrite, .edit, .toggleOverwrite),
 		// lines
@@ -344,7 +363,7 @@ extension Command {
 			.toggleDocumentation, .changeCase:
 			return mode == .text
 		// In the hex view these two only move.
-		case .newline, .tab, .backTab, .indent, .outdent, .autoIndent: return mode == .text
+		case .newline, .plainNewline, .indentedNewline, .tab, .backTab, .indent, .outdent, .autoIndent: return mode == .text
 		default: return false
 		}
 	}
@@ -375,6 +394,13 @@ extension Editor {
 			try click(column: column, row: row, extend: extend)
 		case .select(let unit, let column, let row, let extend):
 			try select(unit, column: column, row: row, extend: extend)
+		case .addCaret(let column, let row, let extend):
+			try addCaret(column: column, row: row, extend: extend)
+		case .selectColumns(let column, let row, let selects, let extend):
+			try selectColumns(column: column, row: row, selects: selects, extend: extend)
+		case .addCaretAbove: try addCaret(above: true)
+		case .addCaretBelow: try addCaret(above: false)
+		case .splitSelection: try splitSelection()
 
 		case .insert(let text):
 			isSelecting = false
@@ -389,8 +415,13 @@ extension Editor {
 			try insert(bytes: bytes)
 		case .newline:
 			isSelecting = false
-			if try breakBrackets() { break }
-			if mode == .text { try insert(text: "\n") } else { try move(.down) }
+			try breakLine(.usual)
+		case .plainNewline:
+			isSelecting = false
+			try breakLine(.plain)
+		case .indentedNewline:
+			isSelecting = false
+			try breakLine(.indented)
 		case .tab:
 			if mode == .hex {
 				hexPane = hexPane == .hex ? .ascii : .hex
@@ -401,11 +432,17 @@ extension Editor {
 			if mode == .hex {
 				hexPane = hexPane == .hex ? .ascii : .hex
 			} else {
-				try shiftLines(outwards: true)
+				try atEachCaret(byLines: true) { () throws -> Void in try shiftLines(outwards: true) }
 			}
-		case .indent: try shiftLines(outwards: false)
-		case .outdent: try shiftLines(outwards: true)
-		case .autoIndent: try autoIndentLines()
+		case .indent:
+			try atEachCaret(byLines: true) { () throws -> Void in try shiftLines(outwards: false) }
+		case .outdent:
+			try atEachCaret(byLines: true) { () throws -> Void in try shiftLines(outwards: true) }
+		case .autoIndent:
+			try atEachCaret(byLines: true) { () throws -> Void in try autoIndentLines() }
+		case .toggleKeepingIndentation:
+			keepsIndentation.toggle()
+			say(keepsIndentation ? .keepingIndentationOn : .keepingIndentationOff)
 		case .toggleClosingBrackets:
 			closesBrackets.toggle()
 			say(closesBrackets ? .closingBracketsOn : .closingBracketsOff)
@@ -431,8 +468,10 @@ extension Editor {
 			selectAll()
 		case .selectLine:
 			if try !selectLines() { say(.thisLineNotIndexed) }
-		case .selectBlock: try selectBlock()
-		case .selectUnit: try selectUnit()
+		case .selectBlock:
+			try atEachCaret(byLines: false) { () throws -> Void in try selectBlock() }
+		case .selectUnit:
+			try atEachCaret(byLines: false) { () throws -> Void in try selectUnit() }
 		case .copy:
 			if let bytes = try copy() { say(.copied, ["bytes": .number(bytes.count)]) }
 		case .cut:
@@ -477,28 +516,40 @@ extension Editor {
 			if fixedLanguage != nil { chooseLanguage(forPath: nil) }
 			say(usesSyntaxColours ? .coloursOn : .coloursOff)
 
-		case .deleteLines: try deleteLines()
+		case .deleteLines:
+			try atEachCaret(byLines: true) { () throws -> Void in try deleteLines() }
 		case .copyLines:
 			if let bytes = try copyLines() { say(.copied, ["bytes": .number(bytes.count)]) }
 		case .cutLines: if try copyLines() != nil { try deleteLines() }
 		case .pasteLines: try pasteLines()
 		case .overwriteLines: try overwriteLines()
-		case .duplicateLines: try duplicateLines()
+		case .duplicateLines:
+			try atEachCaret(byLines: true) { () throws -> Void in try duplicateLines() }
 		case .moveLinesUp: try moveLines(down: false)
 		case .moveLinesDown: try moveLines(down: true)
-		case .insertLineAbove: try insertLine(below: false)
-		case .insertLineBelow: try insertLine(below: true)
+		case .insertLineAbove:
+			try atEachCaret(byLines: true) { () throws -> Void in try insertLine(below: false) }
+		case .insertLineBelow:
+			try atEachCaret(byLines: true) { () throws -> Void in try insertLine(below: true) }
 		case .joinLines: try joinLines()
 		case .removeEmptyLines: try removeEmptyLines(everywhere: false)
 		case .removeAllEmptyLines: try removeEmptyLines(everywhere: true)
 		case .sortLines(let descending): try sortLines(descending: descending)
-		case .toggleComment: try toggleComment()
-		case .toggleDocumentation: try toggleComment(documentation: true)
+		case .toggleComment:
+			try atEachCaret(byLines: true) { () throws -> Void in try toggleComment() }
+		case .toggleDocumentation:
+			try atEachCaret(byLines: true) { () throws -> Void in try toggleComment(documentation: true) }
 		case .nextEmptyLine: try goToEmptyLine(forward: true)
 		case .previousEmptyLine: try goToEmptyLine(forward: false)
-		case .changeCase(let letters): try changeCase(to: letters)
+		case .changeCase(let letters):
+			try atEachCaret(byLines: false) { () throws -> Void in try changeCase(to: letters) }
 		case .delete(let movement):
 			isSelecting = false
+			if !otherCarets.isEmpty {
+				try selectFromCarets(to: movement)
+				_ = try deleteSelectionsOfCarets()
+				break
+			}
 			if selection == nil { try move(movement, extend: true) }
 			if selection == nil { clearSelection() } else { try deleteSelection() }
 
@@ -528,10 +579,15 @@ extension Editor {
 		switch command {
 		case .undo: return CommandState(isAvailable: document.canUndo)
 		case .redo: return CommandState(isAvailable: document.canRedo)
-		case .cut, .copy, .deleteSelection: return CommandState(isAvailable: selection != nil)
+		case .cut, .copy, .deleteSelection:
+			return CommandState(isAvailable: selection != nil || otherCarets.contains { $0.selection != nil })
+		case .addCaretAbove, .addCaretBelow: return CommandState(isAvailable: mode == .text && allowsSeveralCarets)
+		case .splitSelection: return CommandState(isAvailable: mode == .text && allowsSeveralCarets && selection != nil)
 		case .selectBlock: return CommandState(isAvailable: mode == .text)
 		case .selectUnit: return CommandState(isAvailable: mode == .text && canSelectUnit)
 		case .autoIndent: return CommandState(isAvailable: mode == .text && canAutoIndent)
+		case .plainNewline, .indentedNewline: return CommandState(isAvailable: mode == .text)
+		case .toggleKeepingIndentation: return CommandState(isOn: keepsIndentation)
 		case .toggleClosingBrackets: return CommandState(isOn: closesBrackets)
 		case .indent, .outdent, .goToLine, .goToColumn, .deleteLines, .copyLines, .cutLines, .pasteLines, .overwriteLines, .duplicateLines,
 			.moveLinesUp, .moveLinesDown, .insertLineAbove, .insertLineBelow, .joinLines, .splitLines, .removeAllEmptyLines,

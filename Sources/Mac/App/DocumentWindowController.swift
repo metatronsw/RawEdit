@@ -566,7 +566,10 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		editor.pinnedLines = aids.pinnedLines
 		editor.marksCursorLine = aids.cursorLine
 		editor.marksWords = aids.sameWords
+		editor.allowsSeveralCarets = true
+		panel.gridView.putsSeveralCarets = true
 		editor.closesBrackets = aids.closingBrackets
+		editor.keepsIndentation = aids.keepIndentation
 		panel.wordDelay = Double(aids.sameWordsDelay) / 1000
 		refresh()
 	}

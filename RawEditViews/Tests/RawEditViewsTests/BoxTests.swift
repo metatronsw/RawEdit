@@ -285,6 +285,62 @@ struct BoxTests {
 		for (index, entry) in editors.enumerated() { print(String(format: "draw, %@: %.2f ms", entry.0, times[index].sorted()[20])) }
 	}
 
+	/// RAWEDIT_SCROLL_BENCH=10 (megabytes, in a release build): every way to scroll, over several kinds of text, with all
+	/// that helps with code. A frame is the layout and the drawing of the whole view, 160 × 50 in double resolution.
+	@Test(.enabled(if: ProcessInfo.processInfo.environment["RAWEDIT_SCROLL_BENCH"] != nil))
+	func measureScrolling() throws {
+		let size = (Int(ProcessInfo.processInfo.environment["RAWEDIT_SCROLL_BENCH"] ?? "") ?? 10) << 20
+		func filled(_ part: String) -> [UInt8] { Array(String(repeating: part, count: size / part.utf8.count).utf8) }
+		let code = "class A {\n" + (0..<20).map { "\tfunc f\($0)() {\n\t\tif name {\n" + String(repeating: "\t\t\tcall(name, 1) // \($0)\n", count: 8) + "\t\t}\n\t}\n" }.joined() + "}\n"
+		let prose = String(repeating: "Árvíztűrő tükörfúrógép, és még néhány szó, hogy legyen mit tördelni. ", count: 9) + "\n\n"
+		let item = "{\"id\": 12, \"name\": \"some name\", \"list\": [1, 2, {\"a\": null}]}, "
+		let texts: [(String, String, [UInt8], WrapMode)] = [
+			("Swift", "a.swift", filled(code), .word), ("C", "a.c", filled(code), .word), ("prose", "a.txt", filled(prose), .word),
+			("Markdown", "a.md", filled("# Title\n\n" + prose + "- *one* `two`\n\n"), .word),
+			("one line", "a.json", filled(item), .word), ("one line, no wrap", "a.json", filled(item), .none),
+		]
+		let painter = GridPainter(font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)), cell = painter.cellSize
+		let all = CGRect(x: 0, y: 0, width: cell.width * 160, height: cell.height * 50)
+		let canvas = Canvas(Int(all.width * 2), Int(all.height * 2), zoom: 2), palette = makePalette(clear: false)
+		for (name, path, bytes, wrap) in texts {
+			for hex in name == "Swift" ? [false, true] : [false] {
+				let editor = Editor(document: Document(bytes: bytes), columns: 160, rows: 50)
+				editor.chooseLanguage(forPath: path)
+				editor.wrap = wrap
+				editor.foldingStyle = .ribbon
+				editor.marksCursorLine = true
+				editor.marksWords = true
+				editor.closesBrackets = true
+				editor.pinnedLines = 5
+				while let job = editor.blockJob() { _ = editor.apply(try job.run()) }
+				if hex { _ = try editor.perform(.toggleHex) }
+				let ways: [(String, Int, (Int) throws -> Void)] = [
+					("row", 200, { _ in try editor.scroll(rows: 1) }), ("part of a row", 200, { _ in try editor.scroll(byRows: 0.3) }),
+					("back", 200, { _ in try editor.scroll(rows: -3) }), ("page", 100, { _ in _ = try editor.perform(.move(.pageDown)) }),
+					("jump", 60, { try editor.scroll(toFraction: Double($0 * 37 % 60) / 60) }),
+				]
+				for (way, count, step) in ways {
+					try editor.scroll(toFraction: 0.5)
+					_ = try editor.render(extraRows: 1)
+					var layout: [Double] = [], whole: [Double] = []
+					for index in 0..<count {
+						let start = DispatchTime.now().uptimeNanoseconds
+						try step(index)
+						let frame = try editor.render(extraRows: 1)
+						layout.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
+						painter.draw(frame, in: canvas.context, dirty: all, palette: palette)
+						whole.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
+					}
+					layout.sort()
+					whole.sort()
+					print("SCROLL \(name)\(hex ? ", hex" : ""), \(way): " + String(
+						format: "layout %.2f ms, worst %.2f; with drawing %.2f ms, 95%% %.2f, worst %.2f", layout[count / 2], layout[count - 1],
+						whole[count / 2], whole[count * 95 / 100], whole[count - 1]))
+				}
+			}
+		}
+	}
+
 	/// Any fixed-width font: what is drawn in parts is what is drawn at once, and the rows are those of the same grid in
 	/// another font, since they are counted in cells.
 	@Test func noFontChangesMoreThanTheLetters() throws {

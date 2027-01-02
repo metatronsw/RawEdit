@@ -75,6 +75,8 @@ public final class Editor {
 			guard structure != oldValue else { return }
 			folds.removeAll()
 			nesting.removeAll()
+			keptScans.removeAll()
+			keptScansFarAway.removeAll()
 		}
 	}
 	/// What beside the text folds the lines below a line, or unfolds them.
@@ -93,6 +95,8 @@ public final class Editor {
 	public var marksCursorLine = false
 	/// A bracket that is typed brings the one that closes it along.
 	public var closesBrackets = false
+	/// Return indents the new line like the one it comes from.
+	public var keepsIndentation = false
 	/// The brackets that came along and have not been typed over yet.
 	var broughtBrackets: [BroughtBracket] = []
 	/// The word at the cursor is to be lit up wherever it is in view. When, is up to who runs the editor: see `markWord`.
@@ -104,6 +108,10 @@ public final class Editor {
 	public var pinnedLines = 0
 	var folds = Folds()
 	var nesting = Nesting()
+	/// For the blocks between brackets.
+	var keptScans = KeptScans()
+	/// The same for some part that is farther from the start.
+	var keptScansFarAway = KeptScans()
 	/// The starts of the pinned lines that were drawn last.
 	private var drawnPins: [Int] = []
 	/// The blocks that were drawn last.
@@ -113,7 +121,7 @@ public final class Editor {
 	/// The `contentVersion` that `folds` and `nesting` are for.
 	private var structureVersion = 0
 	/// The mouse went down on a sign for folding: until it does again, it selects nothing.
-	private var clickWasFold = false
+	private(set) var clickWasFold = false
 	/// The name of the file, as given to `chooseLanguage`.
 	private(set) var path: String?
 	/// How comments are marked, where neither the file's name nor its language tells.
@@ -134,16 +142,30 @@ public final class Editor {
 	/// The document's `contentVersion` that `blocks` is for.
 	private var blocksVersion = 0
 
-    public private(set) var cursor = 0
-    public private(set) var anchor: Int?
+    public internal(set) var cursor = 0
+    public internal(set) var anchor: Int?
+	/// Whether there can be more than one cursor; see `Caret`.
+	public var allowsSeveralCarets = false {
+		didSet { if !allowsSeveralCarets { dropCarets() } }
+	}
+	/// The cursors besides `cursor`, in the order of the text.
+	public internal(set) var otherCarets: [Caret] = []
+	/// Where a drag over lines began: the row, and the column in it.
+	var columnStart: (offset: Int, column: Int)?
+	/// The cursor that others were put above or below.
+	var columnOrigin: Int?
+	/// By the number of undo steps there were then.
+	var caretSteps: [Int: CaretStep] = [:]
+	/// The view does not follow the cursor for the moment.
+	var holdsView = false
     /// Offset of the first visible row.
-    public private(set) var topOffset = 0 {
+    public internal(set) var topOffset = 0 {
 		didSet { if topOffset != oldValue { topShift = 0 } }
 	}
 	/// How much of that row is above the view, from 0 up to (but not) 1: see `scroll(byRows:)`.
-	public private(set) var topShift = 0.0
+	public internal(set) var topShift = 0.0
 	/// How many rows the last frame had.
-	private var drawnRows = 0
+	private(set) var drawnRows = 0
 	/// Where the last of them ends (text view).
 	private var drawnEnd = 0
 	/// What an input method is still working on: shown at the cursor, but not in the document.
@@ -153,7 +175,7 @@ public final class Editor {
     /// Offset where the last row that `render` drew ends (for a scroll bar).
     public private(set) var visibleEnd = 0
     /// Current search hit (highlighted).
-    public private(set) var match: Range<Int>?
+    public internal(set) var match: Range<Int>?
     public private(set) var width: Int
     public private(set) var height: Int
     public var clipboard: [UInt8] = []
@@ -166,10 +188,11 @@ public final class Editor {
 	private var replacedEnd: (offset: Int, version: Int)?
 	/// The word or line that a double or triple click selected, for dragging on from it.
 	private var selectedUnit: Range<Int>?
+	private var isReverting = false
     private var hexLowNibble = false
     /// The byte as the first hex digit left it, while the second one is awaited.
     private var hexPendingByte: UInt8 = 0
-    private var preferredColumn: Int?
+    var preferredColumn: Int?
     private(set) var cache: [Row] = []
     private var cacheVersion = -1
     private var cacheParams: LayoutParams?
@@ -201,7 +224,7 @@ public final class Editor {
     enum TypingKind { case insert, backspace, delete }
 	/// The last rows of the document, for the scroll bar; see `scrollExtent`.
 	private var tail: Tail?
-    private var typingRun: (kind: TypingKind, at: Int, version: Int)?
+    var typingRun: (kind: TypingKind, at: Int, version: Int)?
 
     static let clipboardLimit = 256 << 20
 
@@ -293,6 +316,8 @@ public final class Editor {
 			structureVersion = document.contentVersion
 			folds.removeAll()
 			nesting.removeAll()
+			keptScans.removeAll()
+			keptScansFarAway.removeAll()
 			keptHeadings = nil
 		}
         let current = params
@@ -641,7 +666,7 @@ public final class Editor {
     }
 
     /// Document offset for a cursor placed at `column` of `row`.
-    private func offset(atColumn column: Int, in row: Row) throws -> Int {
+    func offset(atColumn column: Int, in row: Row) throws -> Int {
         guard row.isLong else { return row.offset(atColumn: column) }
         return try locate(row, .column(max(column, 0))).byte
     }
@@ -919,6 +944,9 @@ public final class Editor {
             snapshot, params, from: from, startsLine: startsLine, maxRows: height * 2, mustCover: offset)
     }
 
+	/// (`cache[try rowIndex(…)]` would look the index up in the rows from before it.)
+	func row(at index: Int) -> Row { cache[index] }
+
     /// Index of the row holding `offset`, laying out whatever is needed to get there.
     func rowIndex(for offset: Int) throws -> Int {
         if !covers(offset) {
@@ -949,7 +977,7 @@ public final class Editor {
     }
 
     /// `index` moved by `delta` rows, extending the cache as needed and clamping at the document ends.
-    private func rowIndex(_ index: Int, offsetBy delta: Int) throws -> Int {
+    func rowIndex(_ index: Int, offsetBy delta: Int) throws -> Int {
         var target = index + delta
         while target < 0 {
             let added = try extendBackward()
@@ -1042,7 +1070,11 @@ public final class Editor {
 			}
 		}
 		nesting.removeAll()
+		keptScans.edited(at: offset)
+		keptScansFarAway.edited(at: offset)
 		keptHeadings = nil
+		dropCarets()
+		if !isReverting { forgetSteps(from: document.undoDepth) }
 		moveBrackets(at: offset, removed: removed, inserted: inserted)
 		structureVersion = document.contentVersion
         invalidateCache(from: offset)
@@ -1238,6 +1270,7 @@ public final class Editor {
     public func setMode(_ newMode: Mode) throws {
         guard newMode != mode else { return }
         mode = newMode
+		dropCarets()
         hexLowNibble = false
         preferredColumn = nil
         horizontalScroll = 0
@@ -1256,6 +1289,7 @@ public final class Editor {
     /// Makes sure the cursor is on screen, scrolling as little as possible
     /// (or centring it when `center` is set and it was out of view).
     public func reveal(center: Bool = false) throws {
+		if holdsView { return }
         sync()
         if mode == .hex {
             let b = hexBytesPerRow
@@ -1372,7 +1406,7 @@ public final class Editor {
 	private func limitShift(at index: Int) throws {
 		guard topShift > 0 else { return }
 		let start = cache[index].start
-		if cache[try clampedTop(index + 1)].start <= start { topShift = 0 }
+		if row(at: try clampedTop(index + 1)).start <= start { topShift = 0 }
 	}
 
 	/// The place in the document where the view begins, with the part of the first row that is
@@ -1411,7 +1445,7 @@ public final class Editor {
 		if mode == .hex {
 			topOffset = min(offset / hexBytesPerRow, lastHexTop) * hexBytesPerRow
 		} else {
-			topOffset = cache[try clampedTop(try rowIndex(for: offset))].start
+			topOffset = row(at: try clampedTop(try rowIndex(for: offset))).start
 			trimCache()
 		}
 	}
@@ -1510,7 +1544,7 @@ public final class Editor {
 		if mode == .hex {
 			topOffset = min(offset / hexBytesPerRow, lastHexTop) * hexBytesPerRow
 		} else {
-			topOffset = cache[try clampedTop(try rowIndex(for: offset))].start
+			topOffset = row(at: try clampedTop(try rowIndex(for: offset))).start
 			trimCache()
 		}
 		return true
@@ -1574,7 +1608,7 @@ public final class Editor {
 	}
 
 	/// Where the character before `offset` begins: a letter with its combining marks is one.
-	private func previousBoundary(_ offset: Int) throws -> Int {
+	func previousBoundary(_ offset: Int) throws -> Int {
 		var start = try previousCharacter(offset)
 		var marks = 0
 		while marks < Editor.marksReach, try joinsPrevious(start) {
@@ -1585,7 +1619,7 @@ public final class Editor {
 	}
 
 	/// Where the character at `offset` ends, with its combining marks.
-	private func nextBoundary(_ offset: Int) throws -> Int {
+	func nextBoundary(_ offset: Int) throws -> Int {
 		var end = try nextCharacter(offset)
 		var marks = 0
 		while marks < Editor.marksReach, try joinsPrevious(end) {
@@ -1621,13 +1655,31 @@ public final class Editor {
     public func move(_ movement: Movement, extend: Bool = false) throws {
         sync()
         typingRun = nil
+        match = nil
+        hexLowNibble = false
+		if !otherCarets.isEmpty {
+			columnOrigin = nil
+			let main = caret
+			for index in otherCarets.indices {
+				caret = otherCarets[index]
+				_ = try moveCaret(movement, extend: extend)
+				otherCarets[index] = caret
+			}
+			caret = main
+		}
+		let scrolled = try moveCaret(movement, extend: extend)
+		mergeCarets()
+        if scrolled != 0 { try scroll(rows: scrolled) }
+        try reveal()
+    }
+
+	/// Moves the cursor and nothing else. Returns how many rows the view is to go along.
+	func moveCaret(_ movement: Movement, extend: Bool) throws -> Int {
         if extend {
             if anchor == nil { anchor = cursor }
         } else {
             anchor = nil
         }
-        match = nil
-        hexLowNibble = false
         let count = document.count
         var scrolled = 0
 
@@ -1676,10 +1728,10 @@ public final class Editor {
                 preferredColumn = column
                 if movement == .pageUp || movement == .pageDown { scrolled = delta }
             case .lineStart:
-                cursor = cache[try rowIndex(for: cursor)].start
+                cursor = row(at: try rowIndex(for: cursor)).start
                 preferredColumn = nil
             case .lineEnd:
-                cursor = cache[try rowIndex(for: cursor)].cursorEnd
+                cursor = row(at: try rowIndex(for: cursor)).cursorEnd
                 preferredColumn = nil
             case .documentStart:
                 cursor = 0
@@ -1701,14 +1753,14 @@ public final class Editor {
 			default: leaveFolds(forward: false)
 			}
 		}
-        if scrolled != 0 { try scroll(rows: scrolled) }
-        try reveal()
+		return scrolled
     }
 
     /// Places the cursor at a frame position (mouse click).
     public func click(column: Int, row: Int, extend: Bool = false) throws {
         sync()
 		if try clickFolds(column: column, row: row, extend: extend) { return }
+		dropCarets()
         typingRun = nil
         if extend {
             if anchor == nil { anchor = cursor }
@@ -1784,13 +1836,16 @@ public final class Editor {
 		try reveal()
 	}
 
+    /// With several cursors one is left, with what it has selected.
     public func clearSelection() {
+		if !otherCarets.isEmpty { return dropCarets() }
         anchor = nil
         match = nil
     }
 
     public func selectAll() {
         sync()
+		dropCarets()
         typingRun = nil
         anchor = 0
         cursor = document.count
@@ -1823,6 +1878,7 @@ public final class Editor {
 	}
 
 	func setSelection(anchor: Int?, cursor: Int) {
+		dropCarets()
 		typingRun = nil
 		match = nil
 		hexLowNibble = false
@@ -1931,6 +1987,7 @@ public final class Editor {
 
     public func goTo(offset: Int) throws {
         sync()
+		dropCarets()
         typingRun = nil
         cursor = min(max(offset, 0), document.count)
         anchor = nil
@@ -1982,6 +2039,7 @@ public final class Editor {
     /// (of a row in hex view). With `extend` the selection grows to the new position.
     public func jump(byFraction fraction: Double, extend: Bool = false) throws {
         sync()
+		dropCarets()
         typingRun = nil
         if extend {
             if anchor == nil { anchor = cursor }
@@ -2035,6 +2093,7 @@ public final class Editor {
             }
             return
         }
+		if !otherCarets.isEmpty { return try insertAtCarets(text: text) }
 		if try typeBracket(text) { return }
         try insertBytes(encoding.encode(text), characters: text.unicodeScalars.count, typed: true)
     }
@@ -2042,6 +2101,7 @@ public final class Editor {
     /// Inserts raw bytes (paste).
     public func insert(bytes: [UInt8]) throws {
         sync()
+		if !otherCarets.isEmpty { return try pasteAtCarets(bytes) }
         try insertBytes(bytes, characters: bytes.count, typed: false)
     }
 
@@ -2059,18 +2119,11 @@ public final class Editor {
         } else if overwrite, mode == .hex {
             range = cursor..<min(cursor + bytes.count, count)
         } else if overwrite, bytes != [0x0A] {
-            var end = cursor
-            for _ in 0..<characters {
-                guard end < count else { break }
-                let next = try document.bytes(in: end..<end + 1)[0]
-                if next == 0x0A || next == 0x0D { break }
-                end = try nextBoundary(end)
-            }
-            range = cursor..<end
+            range = try overwritten(from: cursor, characters: characters)
         }
         var coalesce = false
         if typed, selected == nil, let run = typingRun, run.kind == .insert, run.at == cursor,
-            run.version == document.version, bytes != [0x0A]
+            run.version == document.version, bytes[0] != 0x0A
         {
             coalesce = true
         }
@@ -2081,6 +2134,18 @@ public final class Editor {
         typingRun = typed ? (.insert, cursor, document.version) : nil
         try reveal()
     }
+
+	/// What as many characters take the place of, up to the end of the line.
+	func overwritten(from start: Int, characters: Int) throws -> Range<Int> {
+		var end = start
+		for _ in 0..<characters {
+			guard end < document.count else { break }
+			let next = try document.bytes(in: end..<end + 1)[0]
+			if next == 0x0A || next == 0x0D { break }
+			end = try nextBoundary(end)
+		}
+		return start..<end
+	}
 
     private static func hexValue(_ scalar: Unicode.Scalar) -> UInt8? {
         switch scalar.value {
@@ -2141,6 +2206,7 @@ public final class Editor {
 
     public func deleteBackward() throws {
         sync()
+		if !otherCarets.isEmpty { return try deleteAtCarets(forward: false) }
         if let selected = selection {
             if refuseLengthChange() { return }
             try delete(selected, kind: nil)
@@ -2155,6 +2221,7 @@ public final class Editor {
 
     public func deleteForward() throws {
         sync()
+		if !otherCarets.isEmpty { return try deleteAtCarets(forward: true) }
         if let selected = selection {
             if refuseLengthChange() { return }
             try delete(selected, kind: nil)
@@ -2170,6 +2237,7 @@ public final class Editor {
 	@discardableResult
 	public func deleteSelection() throws -> Bool {
 		sync()
+		if !otherCarets.isEmpty { return try deleteSelectionsOfCarets() }
 		guard let selected = selection, !refuseLengthChange() else { return false }
 		try delete(selected, kind: nil)
 		return true
@@ -2180,13 +2248,17 @@ public final class Editor {
         sync()
         typingRun = nil
         let before = document.count
+		let step = caretSteps[document.undoDepth]
         guard let result = document.undo() else { return false }
+		isReverting = true
+		defer { isReverting = false }
         // As one replacement: the range that changed, and what it took the place of.
         let changed = result.changed
         didEdit(
             at: changed.lowerBound, removed: changed.count - (document.count - before), inserted: changed.count)
         cursor = min(result.affected.upperBound, document.count)
         anchor = nil
+		putBack(step?.before)
         try reveal(center: true)
         return true
     }
@@ -2197,12 +2269,16 @@ public final class Editor {
         typingRun = nil
         let before = document.count
         guard let result = document.redo() else { return false }
+		let step = caretSteps[document.undoDepth]
+		isReverting = true
+		defer { isReverting = false }
         // As one replacement: the range that changed, and what it took the place of.
         let changed = result.changed
         didEdit(
             at: changed.lowerBound, removed: changed.count - (document.count - before), inserted: changed.count)
         cursor = min(result.affected.upperBound, document.count)
         anchor = nil
+		putBack(step?.after)
         try reveal(center: true)
         return true
     }
@@ -2213,6 +2289,11 @@ public final class Editor {
     @discardableResult
     public func copy() throws -> [UInt8]? {
         sync()
+		if !otherCarets.isEmpty {
+			guard let bytes = try bytesOfCarets() else { return nil }
+			clipboard = bytes
+			return bytes
+		}
         guard let selected = selection else { return nil }
         guard selected.count <= Editor.clipboardLimit else {
             notice = CodedText(.editTooLargeToCopy, ["bytes": .number(selected.count)])
@@ -2224,6 +2305,7 @@ public final class Editor {
 
     public func cut() throws {
         guard try copy() != nil else { return }
+		if !otherCarets.isEmpty { return _ = try deleteSelectionsOfCarets() }
         try deleteBackward()
     }
 
@@ -2377,6 +2459,7 @@ public final class Editor {
     public func show(match found: Range<Int>, version: Int) throws -> Bool {
         sync()
 		guard version == document.snapshotVersion, found.upperBound <= document.count else { return false }
+		dropCarets()
         typingRun = nil
         anchor = found.isEmpty ? nil : found.lowerBound
         cursor = found.upperBound
@@ -2588,7 +2671,7 @@ public final class Editor {
 		if mode == .hex {
 			topOffset = min(newTop, document.count) / hexBytesPerRow * hexBytesPerRow
 		} else {
-			topOffset = cache[try rowIndex(for: min(newTop, document.count))].start
+			topOffset = row(at: try rowIndex(for: min(newTop, document.count))).start
 		}
 		topShift = shift
 		return true
@@ -2666,6 +2749,12 @@ public final class Editor {
 		let hexDigitIsAwaited = hexLowNibble
 		let column = preferredColumn
 		let newTop = delta.position(of: topOffset)
+		var others: [Caret] = []
+		for other in otherCarets {
+			let range = moved(other.range)
+			let isAtEnd = other.cursor == other.range.upperBound
+			others.append(Caret(cursor: isAtEnd ? range.upperBound : range.lowerBound, anchor: isAtEnd ? range.lowerBound : range.upperBound))
+		}
 
 		let removed = last.offset + last.removed - first.offset
 		didEdit(at: first.offset, removed: removed, inserted: removed + delta.growth)
@@ -2677,6 +2766,8 @@ public final class Editor {
 			cursor = delta.position(of: cursor)
 			if anchor != nil { anchor = cursor }
 		}
+		otherCarets = others
+		caretSteps = [:]
 		selectedUnit = selectedUnit.map(moved)
 		match = hit
 		preferredColumn = column
@@ -2687,7 +2778,7 @@ public final class Editor {
 		if mode == .hex {
 			topOffset = min(newTop, document.count) / hexBytesPerRow * hexBytesPerRow
 		} else {
-			topOffset = cache[try rowIndex(for: min(newTop, document.count))].start
+			topOffset = row(at: try rowIndex(for: min(newTop, document.count))).start
 		}
 		topShift = shift
 		return here
@@ -2731,6 +2822,8 @@ public final class Editor {
         /// How much of the document the line index covers, 0...1.
         public var indexedFraction: Double
         public var selectionLength: Int
+		/// How many cursors there are.
+		public var caretCount = 1
     }
 
     public func status() throws -> Status {
@@ -2741,7 +2834,8 @@ public final class Editor {
             offset: cursor, count: document.count, line: nil, column: nil,
             lineCount: summary.isComplete ? summary.lineCount : nil,
             indexedFraction: document.count == 0 ? 1 : Double(summary.coveredBytes) / Double(document.count),
-            selectionLength: selection?.count ?? 0)
+            selectionLength: otherCarets.reduce(selection?.count ?? 0) { $0 + ($1.selection?.count ?? 0) })
+		status.caretCount = caretCount
         if summary.isComplete {
             status.indexedFraction = 1
         } else {
@@ -2858,6 +2952,10 @@ public final class Editor {
         visibleEnd = cache[min(top + height, cache.count) - 1].end
 		drawnEnd = cache[min(top + frame.rows, cache.count) - 1].end
         let selected = selection
+		// Of the others only what is in view.
+		let inView = otherCarets.filter { $0.range.upperBound >= cache[top].start && $0.range.lowerBound <= drawnEnd }
+		let otherSelections = inView.compactMap { $0.selection }
+		frame.otherCursors = []
 		frame.words = []
 		frame.foldMarks = []
 		frame.cursorLine = marksCursorLine ? cursorRows(from: top, rows: frame.rows) : nil
@@ -2879,6 +2977,12 @@ public final class Editor {
             }
         }
 
+		// (Of blocks between brackets, all in view at once.)
+		var foldStarts: [Int]?
+		if foldingStyle == .triangle, blockRules != nil {
+			foldStarts = []
+			for block in try blocks(from: top, rows: frame.rows) where !block.beginsAbove { foldStarts?.append(block.start) }
+		}
         for r in 0..<frame.rows {
             let index = top + r
             guard index < cache.count else {
@@ -2892,8 +2996,10 @@ public final class Editor {
 				while last + 1 < cache.count, !cache[last + 1].startsLine { last += 1 }
 				if cache[last].isFolded {
 					put(Cell("\u{25B8}", .gutter), gutter - 2, r, &frame)
-				} else if try isFoldable(at: row.start, in: snapshot) {
-					put(Cell("\u{25BE}", [.gutter, .dim]), gutter - 2, r, &frame)
+				} else {
+					let canFold: Bool
+					if let foldStarts { canFold = foldStarts.contains(row.start) } else { canFold = try isFoldable(at: row.start, in: snapshot) }
+					if canFold { put(Cell("\u{25BE}", [.gutter, .dim]), gutter - 2, r, &frame) }
 				}
 			}
             if row.startsLine, showLineNumbers {
@@ -2928,6 +3034,7 @@ public final class Editor {
                 // Shorter than the left edge: nothing of it, not even its line end, is in view.
                 if from.byte >= contentEnd, from.column < scroll { window?.reachedEnd = false }
             }
+			let rowSelections = otherSelections.isEmpty ? [] : otherSelections.filter { $0.lowerBound < row.end && $0.upperBound > row.start }
             var tokens: TokenCursor?
             if let language {
                 if let window {
@@ -2956,10 +3063,12 @@ public final class Editor {
                 let offset = window.map { $0.offsets[i] } ?? row.start + Int(row.offsets[i])
                 if let style = tokens?.style(at: offset) { cell.style.formUnion(style) }
                 if let selected, selected.contains(offset) { cell.style.insert(.selected) }
+				for other in rowSelections where other.contains(offset) { cell.style.insert(.selected) }
                 if let match, match.contains(offset) { cell.style.insert(.match) }
                 put(cell, gutter + c, r, &frame)
             }
-            if row.endsWithNewline, let selected, selected.contains(row.start + Int(row.contentLength)),
+			let lineEnd = row.start + Int(row.contentLength)
+            if row.endsWithNewline, selected?.contains(lineEnd) ?? false || rowSelections.contains(where: { $0.contains(lineEnd) }),
                 window?.reachedEnd ?? true
             {
                 let c = cells.count - first
@@ -3001,15 +3110,15 @@ public final class Editor {
 			}
         }
 
-        if covers(cursor) {
+		func cell(of cursor: Int) throws -> (column: Int, row: Int)? {
+			guard covers(cursor) else { return nil }
             let index = find(cursor)
-            if index >= top, index < top + frame.rows {
-                let column = try column(of: cursor, in: cache[index]) - scroll
-                if column >= 0, column <= visible {
-                    frame.cursor = (min(gutter + column, width - 1), index - top)
-                }
-            }
+			guard index >= top, index < top + frame.rows else { return nil }
+			let column = try column(of: cursor, in: cache[index]) - scroll
+			return column >= 0 && column <= visible ? (min(gutter + column, width - 1), index - top) : nil
         }
+		frame.cursor = try cell(of: cursor)
+		for other in inView { if let place = try cell(of: other.cursor) { frame.otherCursors.append(place) } }
 		// The word at the cursor is no news without another one.
 		if !hasOtherPlace { frame.words = [] }
 		try drawPins(from: top, &frame)

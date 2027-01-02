@@ -221,8 +221,18 @@ open class TextBuffer {
 
 	/// The same with other bytes for each range: `bytes` holds them all, one after the
 	/// other, and `ends` tells where each of them ends in there.
-	public func replace(ranges: [Range<Int>], with bytes: [UInt8], ends: [Int]) {
+	/// With `coalesce` it joins the previous undo step.
+	public func replace(ranges: [Range<Int>], with bytes: [UInt8], ends: [Int], coalesce: Bool = false) {
 		precondition(ranges.count == ends.count && (ends.last ?? 0) == bytes.count)
+		replace(ranges, bytes, ends: ends, coalesce: coalesce)
+	}
+
+	/// The same bytes for each range, for typing at many places: what is typed next there goes on in the same pieces.
+	public func replace(ranges: [Range<Int>], withEach bytes: [UInt8], coalesce: Bool = false) {
+		replace(ranges, bytes, ends: nil, coalesce: coalesce)
+	}
+
+	private func replace(_ ranges: [Range<Int>], _ bytes: [UInt8], ends: [Int]?, coalesce: Bool) {
 		guard let first = ranges.first, let last = ranges.last else { return }
 		_ = recorder?.willEdit()
 		let all = bytes.isEmpty ? nil : addPiece(bytes)
@@ -230,7 +240,9 @@ open class TextBuffer {
 		var position = first.lowerBound
 		var used = 0
 		var cuts = Cuts()
-		for (range, end) in zip(ranges, ends) {
+		for (index, range) in ranges.enumerated() {
+			if ends == nil { used = 0 }
+			let end = ends?[index] ?? bytes.count
 			precondition(range.lowerBound >= position && range.upperBound <= count, "ranges must be sorted and disjoint")
 			if range.lowerBound > position { new.append(contentsOf: table.slices(in: position..<range.lowerBound)) }
 			if let all, end > used { new.append(Piece(source: all.source, offset: all.offset + used, length: end - used)) }
@@ -239,8 +251,8 @@ open class TextBuffer {
 			position = range.upperBound
 		}
 		let whole = first.lowerBound..<last.upperBound
-		recorder?.willReplace(whole, with: new, coalesce: false, cuts: cuts)
-		record(edit(whole, new, cuts: cuts))
+		recorder?.willReplace(whole, with: new, coalesce: coalesce, cuts: cuts)
+		record(edit(whole, new, cuts: cuts), coalesce: coalesce)
 		recorder?.didEdit()
 	}
 
@@ -273,6 +285,8 @@ open class TextBuffer {
         public var changed: Range<Int>
     }
 
+    /// How many steps can be undone, with the one that is being made.
+	package var undoDepth: Int { undoStack.count + (openGroup.isEmpty ? 0 : 1) }
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
 

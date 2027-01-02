@@ -75,6 +75,12 @@ public final class GridView: NSView {
     private var lastSize = CGSize.zero
 	/// What the mouse selects by since its button went down; nil for characters.
 	private var dragUnit: Editor.SelectionUnit?
+	/// What dragging on does with several cursors (see `Caret`).
+	private enum CaretDrag { case one, columns(selects: Bool) }
+	private var caretDrag: CaretDrag?
+	/// Whether the mouse can put several cursors, with the keys that Xcode has for it: Ctrl-Shift-click one more, or one
+	/// less; dragging with Option selects columns. With Ctrl a drag puts a cursor in each line that has text.
+	public var putsSeveralCarets = false
 
     public init(renderer: FrameRenderer) {
         self.renderer = renderer
@@ -310,6 +316,21 @@ public final class GridView: NSView {
 		if isOnPinned { return send(.clickPinned(row: pinned)) }
         let (column, row) = cell(at: event)
 		let shift = event.modifierFlags.contains(.shift)
+		caretDrag = nil
+		if putsSeveralCarets {
+			let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
+			if flags == [.control, .shift] {
+				caretDrag = .one
+				// (A double click would take it away again.)
+				if event.clickCount == 1 { send(.addCaret(column: max(column, 0), row: max(row, 0))) }
+				return
+			}
+			if flags == .control || (flags == .option && event.clickCount == 1) {
+				dragUnit = nil
+				caretDrag = .columns(selects: flags == .option)
+				return send(.selectColumns(column: max(column, 0), row: max(row, 0), selects: flags == .option))
+			}
+		}
 		dragUnit = shift || event.clickCount < 2 ? nil : event.clickCount == 2 ? .word : .line
 		if let dragUnit {
 			send(.select(dragUnit, column: max(column, 0), row: max(row, 0)))
@@ -346,7 +367,12 @@ public final class GridView: NSView {
         if y >= bounds.height { send(.scrollRows(1)) }
 		let last = box.cell(at: CGPoint(x: 0, y: bounds.height - 1), topShift: topShift).row
 		let inside = min(max(row, 0), max(last, 0))
-		if let dragUnit {
+		if let caretDrag {
+			switch caretDrag {
+			case .one: send(.addCaret(column: max(column, 0), row: inside, extend: true))
+			case .columns(let selects): send(.selectColumns(column: max(column, 0), row: inside, selects: selects, extend: true))
+			}
+		} else if let dragUnit {
 			send(.select(dragUnit, column: max(column, 0), row: inside, extend: true))
 		} else {
 			send(.click(column: max(column, 0), row: inside, extend: true))

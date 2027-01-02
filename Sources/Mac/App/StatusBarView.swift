@@ -60,6 +60,8 @@ final class StatusBarView: NSView {
     private let message = StatusBarView.label()
     private let selection = StatusBarView.label()
     private let indexing = StatusBarView.label()
+	/// In the middle, over the rest; only in a build for debugging.
+	private let build = StatusBarView.label()
 	/// In the margin, so that nothing moves when it comes and goes.
 	let mark = ChangeMark()
     let line = HoverButton()
@@ -131,6 +133,17 @@ final class StatusBarView: NSView {
         addSubview(stack)
 		mark.translatesAutoresizingMaskIntoConstraints = false
 		addSubview(mark)
+		#if DEBUG
+		build.stringValue = "debug"
+		build.textColor = .systemOrange
+		// A long message goes on behind it.
+		build.drawsBackground = true
+		build.backgroundColor = .windowBackgroundColor
+		build.translatesAutoresizingMaskIntoConstraints = false
+		addSubview(build)
+		build.centerXAnchor.constraint(equalTo: centerXAnchor).isActive = true
+		build.centerYAnchor.constraint(equalTo: centerYAnchor).isActive = true
+		#endif
         NSLayoutConstraint.activate([
 			mark.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
 			mark.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -241,8 +254,9 @@ final class StatusBarView: NSView {
         StatusBarView.set(offset, position.map { "0x" + String($0.offset, radix: 16, uppercase: true) })
         StatusBarView.set(percent, position.flatMap { $0.count > 0 ? "\($0.offset * 100 / $0.count)%" : nil })
         let selected = position?.selectionLength ?? 0
-        selection.isHidden = selected == 0
-        selection.stringValue = "sel \(selected)"
+		let carets = position?.caretCount ?? 1
+        selection.isHidden = selected == 0 && carets == 1
+		selection.stringValue = [carets > 1 ? "\(carets) cursors" : nil, selected > 0 ? "sel \(selected)" : nil].compactMap { $0 }.joined(separator: ", ")
         let fraction = position?.indexedFraction ?? 1
         indexing.isHidden = fraction >= 1
         indexing.stringValue = "indexing \(Int(fraction * 100))%"

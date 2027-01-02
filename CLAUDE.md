@@ -26,6 +26,8 @@ jelenleg a terminálos és a macOS-es (AppKit) felület létezik.
   `xcodebuild -project RawEdit.xcodeproj -scheme RawEdit -configuration Debug build` (`-derivedDataPath` nélkül).
   `make debug-app` és külön 5.9-es `swift build` nem kell mellé: az Xcode úgyis az 5.9-es Swifttel fordít (a terminálos
   programot a `Terminal` séma). A tesztek Swift 6-tal futnak, mint eddig. **Az appot a felhasználó indítja.**
+  **A release build mindig ide kerül** (2027-01-02-i kérés): `RawEdit.app` a tár gyökerében. Ugyanaz a fordítás
+  `-configuration Release`-zel, majd a kész app átmásolása (`ditto`) a régi helyére.
   Ha mégis indítani kell: **egyszerre mindig csak egy példány fusson** (2026-12-31-i kérés), előtte a futót zárd be,
   kérdés nélkül, `kill PID`-del (sima TERM, soha nem `-9`): így a nem mentett szerkesztés a naplóban megmarad, és a fájl
   következő megnyitásakor visszaállítható.
@@ -545,8 +547,8 @@ A felhasználó kérése; a részletek az én döntéseim, finomításuk még h�
 - **Gyorsbillentyűk** (`ShortcutTable`): a táblázat a kész menüből és a `Command.list` `keys` csoportjából készül, ezért
   új menüpont magától bekerül. Azonosító: a `Command.list`-é, másnál `app.` + a cím. A menüpont az első ⌘-s billentyűt
   mutatja, a többit a `panel.onKey` adja. Mentés csak ütközés nélkül. Új parancs alapbillentyűje: `AppDelegate.listedKeys`.
-- **Összecsukás és felső sorok** (`Structure.swift`): behúzás szerint, nem elemzővel, ezért nyelvtől és mérettől
-  független; Markdownban a címsorok szerint. Ahol nincs felismert fájltípus, nincs (`TextStructure.none`). A terminálban ki van kapcsolva.
+- **Összecsukás** (2027-01-02): ahol a nyelvnek vannak zárójelei, a `{ }` blokkok szerint (lásd lent), máshol (Python, YAML)
+  behúzás szerint (`Structure.swift`), Markdownban a címsorok szerint. A felső sorok mindenhol a behúzásból. Ahol nincs felismert fájltípus, nincs (`TextStructure.none`). A terminálban ki van kapcsolva.
 - **Automatikus mentés** (`Session.saveIfDue`): soha nem kérdez; ami kérdést kívánna, elvenné a visszavonást vagy 32
   MB-nál többet írna, azt a felhasználóra hagyja. Alapból ki.
 - **Megjegyzésjel** (`CommentStyle`): kiterjesztés, fájlnév, nyelv, végül a szöveg alapján; különben `//`.
@@ -568,12 +570,26 @@ VSCode-szerű IDE, de **külön modulokban**, amelyek a magot és más programot
   megrendelve.
 - **Az `Editor`-ban alapból minden ki van kapcsolva** (`foldingStyle`, `marksCursorLine`, `marksWords`, `closesBrackets`),
   a `Frame` új részei ilyenkor üresek. Az app kapcsolja be őket (`CodeAids`, `app.aids`, `setAids`); a terminálban nincsenek.
-- **Szalag** (`Ribbon.swift`): a blokkok a behúzásból, képkockánként, csak a látható sorokhoz; a nézet alatti és fölötti
+- **Szalag** (`Ribbon.swift`): a blokkok képkockánként, csak a látható sorokhoz; a nézet alatti és fölötti
   sorokba épp csak belenéz. A záró sor a blokké, kivéve ha új blokkot is nyit (`} else {`). Hogy a nézetben látszó rész az
   egésznek a darabja, azt a véletlenszerű `blocksInViewArePartsOfTheWhole` őrzi.
+- **Blokkok zárójelek szerint** (`BracketBlocks.swift`, `Editor.blockRules`): az Auto Indent elemzője jár végig a sorokon
+  (`BlockScan`), 4 KB-onként megjegyzett állapottal (`KeptScans`); szerkesztés a mögötte állókat dobja el. Soronként csak a
+  legkülső blokk számít, a záró sor mindig látszik, a fájl végéig nyitva maradó `{` nem blokk. Az összecsukott részt átlépi,
+  nem olvassa. A fájl első 1 MB-ja pontos; azon túl 64 KB-ról indul (`KeptScans.reach`), a kezdet
+  becslés, külön megjegyezve (`keptScansFarAway`): 1 MB-os nekifutással egy ugrás 53 ms volt, így 5 (rajzzal). `#else` után az `#if` előtti állapot tér vissza.
+- **Több kurzor** (`Carets.swift`, 2027-01-02): a `cursor` a legutóbbi, a többi az `otherCarets`-ben, legfeljebb 10 000;
+  `allowsSeveralCarets` nélkül nincs. Gépelés: egyetlen `replace(ranges:withEach:)`, egy visszavonási lépés és egy naplórekord.
+  Ami egy helyre szól (ugrás, keresés, hex), eldobja a többit: új szerkesztő műveletnél a `didEdit` is, ezért vagy az
+  `editCarets`, vagy az `atEachCaret` kell hozzá. Egér (Mac): Ctrl + húzás minden szöveges sorba egyet (a felhasználó kérése),
+  Ctrl-Shift-kattintás, Option + húzás, ⌃⇧↑ / ⌃⇧↓ az Xcode szerint. A nézetnek ne legyen `menu(for:)`-ja, mert a
+  Ctrl-kattintást az vinné el.
+- **Return** (`Brackets.swift`, `breakLine`): `keepsIndentation` (az appban alapból be), és a beállítástól független
+  `.plainNewline` (⌥↩) és `.indentedNewline` (⌃↩).
+- **Embedded Swift**: hibát dobó záró blokknak ki kell írni a típusát (`{ () throws -> Void in …`).
 - **Azonos szavak** (`MarkedWords.swift`): csak a látható sorokban keres; a várakozás az `EditorController.wordDelay`.
 - **Zárójelpárok** (`Brackets.swift`): csak a magával hozott zárójelen lép át (`broughtBrackets`), a már ott lévőn nem.
-  Idézőjel nem jön párban; a sima Return nem viszi tovább a behúzást, csak zárójelek között.
+  Idézőjel nem jön párban.
 - **Auto Indent** (`AutoIndent.swift`): zárójelek szerint, saját kis elemzővel; ahol a behúzás jelentés (Python, YAML) vagy
   nincs zárójel, nem fut. A lépést a szöveg előtte álló részéhez igazítja. A `thisProjectIsIndentedRight` ennek a tárnak a
   kódján próbálja; `RAWEDIT_INDENT=1` kiírja az eltéréseket. Több soros szöveg és megjegyzés belseje a helyén marad.
@@ -589,7 +605,8 @@ VSCode-szerű IDE, de **külön modulokban**, amelyek a magot és más programot
   szélen elvenné az egeret az ablak szélétől, és kihúzható lenne az üres oldal.
 - **Betű fajtánként** (`LetterFont`, `tokenFonts`, beállításban `theme.fonts`): egy méret, a cella a fő betűé. A View > Font
   menü megszűnt, a helye a Settings > Theme.
-- Mérés: `RAWEDIT_MEASURE=4 … --filter measureAids` (mag), `RAWEDIT_DRAW_BENCH=1 … --filter measureDrawing` (rajz).
+- Mérés: `RAWEDIT_MEASURE=4 … --filter measureAids` (mag), `RAWEDIT_DRAW_BENCH=1 … --filter measureDrawing` (rajz),
+  `--filter measureCarets` (több kurzor), `RAWEDIT_SCROLL_BENCH=10 … --filter measureScrolling` (RawEditViews: görgetés rajzzal).
 
 ## Kódszínezés
 
@@ -711,8 +728,8 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 408 teszt (Swift Testing) hat csomagban (2027-01-01, macOS: mag 265, motor 30, nézet 31, HTML 13, Markdown
-  25, programok 44). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
+- `make test`: 422 teszt (Swift Testing) hat csomagban (2027-01-02, macOS: mag 277, motor 30, nézet 32, HTML 13, Markdown
+  25, programok 45). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az

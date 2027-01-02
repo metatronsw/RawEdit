@@ -114,6 +114,10 @@ All of it is off until it is turned on, each by itself, and what is off costs no
 | `marksCursorLine` | the rows of the cursor's line, however it is wrapped | `frame.cursorLine` |
 | `marksWords` | the same words as the one at the cursor, as far as they are in view | `frame.words` |
 | `closesBrackets` | an opening bracket brings its closing one along | nothing |
+| `keepsIndentation` | Return indents the new line like the one before it; `.plainNewline` and `.indentedNewline` do as they say anyway | nothing |
+| `allowsSeveralCarets` | more cursors than one: `.addCaret`, `.selectColumns`, `.addCaretAbove`, `.addCaretBelow`, `.splitSelection` | `frame.otherCursors` |
+
+What folds is between brackets where the language has them, and told by the indentation elsewhere (`blockRules`).
 
 The words light up when `markWord()` is called, which is for the front end to do once the cursor has rested for a while
 (`EditorController` in `RawEditViews` does it after `wordDelay`); they go out by themselves. `autoIndentLines()`

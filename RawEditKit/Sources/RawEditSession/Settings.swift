@@ -133,6 +133,11 @@ public struct Settings {
 		get { int("editor", "sameWordsDelay", 0...10_000) }
 		set { self["editor", "sameWordsDelay"] = newValue }
 	}
+	/// Return indents the new line like the one before it. (Not in the terminal.)
+	public var keepIndentation: Bool? {
+		get { bool("editor", "keepIndentation") }
+		set { self["editor", "keepIndentation"] = newValue }
+	}
 	/// An opening bracket brings its closing one along.
 	public var closingBrackets: Bool? {
 		get { bool("editor", "closingBrackets") }

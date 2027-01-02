@@ -88,6 +88,8 @@ public struct Frame: Sendable {
     public var rows: Int
     public var cells: [Cell]
     public var cursor: (column: Int, row: Int)?
+	/// More of them (see `Editor.otherCarets`).
+	public var otherCursors: [(column: Int, row: Int)] = []
 	/// How much of the first row is above the view (a part of a row; see `Editor.topShift`).
 	/// Renderers draw the whole grid so much higher.
 	public var topShift = 0.0

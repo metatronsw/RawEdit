@@ -22,13 +22,20 @@ extension Editor {
 	/// next one below; what the first is part of is known from `Nesting`.
 	func blocks(from top: Int, rows: Int) throws -> [Frame.Block] {
 		guard mode == .text, structure != .none, top < cache.count, let first = try lineStart(ofRow: top) else { return [] }
-		let found = structure == .headings ? try blocksOfHeadings(from: top, rows: rows, first: first) : try blocksOfLines(from: top, rows: rows, first: first)
+		let found: [Frame.Block]
+		if structure == .headings {
+			found = try blocksOfHeadings(from: top, rows: rows, first: first)
+		} else if let rules = blockRules {
+			found = try blocksOfBrackets(from: top, rows: rows, first: first, rules)
+		} else {
+			found = try blocksOfLines(from: top, rows: rows, first: first)
+		}
 		// The outer ones first.
 		return found.sorted { $0.level != $1.level ? $0.level < $1.level : $0.rows.lowerBound < $1.rows.lowerBound }
 	}
 
 	/// `lastRow`: of the line, as far as it is in view.
-	private func isFolded(at start: Int, lastRow: Int) throws -> Bool {
+	func isFolded(at start: Int, lastRow: Int) throws -> Bool {
 		guard !folds.isEmpty, !cache[lastRow].isFolded, !cache[lastRow].endsWithNewline else { return cache[lastRow].isFolded }
 		guard case .found(let feed) = try document.snapshot().lineFeed(atOrAfter: start, directScan: 64 << 10) else { return false }
 		return folds.hidden.part(holding: feed + 1)?.lowerBound == feed + 1

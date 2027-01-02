@@ -52,8 +52,8 @@ private func blocks(_ editor: Editor) throws -> [String] {
 	#expect(try blocks(editor).isEmpty)
 	editor.foldingStyle = .ribbon
 	#expect(editor.showsFolding && editor.gutterWidth == 7)
-	// (The parameters, then the body; `if` and `else`.)
-	#expect(try blocks(editor) == ["2-14 0", "16-18 0", "5-6 1", "7-13 1", "8-9 2", "10-12 2"])
+	// (Parameters are no block; `if` and `else`.)
+	#expect(try blocks(editor) == ["2-14 0", "16-18 0", "7-13 1", "8-9 2", "10-12 2"])
 	#expect(try editor.render().blockColumns == 4..<7)
 	editor.resize(columns: 60, rows: 6)
 	try editor.scroll(toOffset: offset(of: "\t) {", in: editor))
@@ -88,7 +88,7 @@ private func blocks(_ editor: Editor) throws -> [String] {
 	editor.foldingStyle = .ribbon
 	#expect(try blocks(editor).isEmpty && !editor.canAutoIndent)
 	editor.fixedLanguage = .swift
-	#expect(try blocks(editor).count == 6 && editor.canAutoIndent)
+	#expect(try blocks(editor).count == 5 && editor.canAutoIndent)
 	editor.fixedLanguage = nil
 	#expect(try blocks(editor).isEmpty)
 }
@@ -128,20 +128,27 @@ private func blocks(_ editor: Editor) throws -> [String] {
 @Test func blocksInViewArePartsOfTheWhole() throws {
 	var rng = SplitMix(11)
 	for round in 0..<60 {
-		var text = "", depth = 0
+		var text = "", ends: [String] = []
+		var depth: Int { ends.count }
 		for _ in 0..<80 {
 			switch Int.random(in: 0..<10, using: &rng) {
 			case 0...2 where depth < 6:
-				text += String(repeating: "\t", count: depth) + ["if x {", "call(", "a long line that is wrapped because it is so long {"].randomElement(using: &rng)! + "\n"
-				depth += 1
+				let line = ["if x {", "call(", "a long line that is wrapped because it is so long {"].randomElement(using: &rng)!
+				text += String(repeating: "\t", count: depth) + line + "\n"
+				ends.append(line.hasSuffix("(") ? ")" : "}")
 			case 3...4 where depth > 0:
-				depth -= 1
-				text += String(repeating: "\t", count: depth) + ["}", ")", "} else {"].randomElement(using: &rng)! + "\n"
-				if text.hasSuffix("{\n") { depth += 1 }
+				let end = ends.removeLast()
+				text += String(repeating: "\t", count: depth) + end
+				if end == "}", Bool.random(using: &rng) {
+					text += " else {"
+					ends.append(end)
+				}
+				text += "\n"
 			case 5: text += ["\n", "\t\n", "#if X\n"].randomElement(using: &rng)!
 			default: text += String(repeating: "\t", count: depth) + "value\n"
 			}
 		}
+		while let end = ends.popLast() { text += String(repeating: "\t", count: depth) + end + "\n" }
 		if Bool.random(using: &rng) { text.removeLast() }
 		let whole = codeEditor(text, columns: 40, rows: 400), part = codeEditor(text, columns: 40, rows: Int.random(in: 1...20, using: &rng))
 		for editor in [whole, part] {
@@ -174,6 +181,147 @@ private func blocks(_ editor: Editor) throws -> [String] {
 			if shown != expected { return }
 		}
 	}
+}
+
+/// Each part that can be folded, as its first line and the one that closes it, counted from 1.
+private func folds(_ text: String, _ path: String) throws -> [String] {
+	let editor = codeEditor(text, path: path), rules = try #require(editor.blockRules)
+	let bytes = Array(text.utf8)
+	func line(_ offset: Int) -> Int { bytes[..<offset].reduce(1) { $0 + ($1 == 0x0A ? 1 : 0) } }
+	return try editor.allFoldableBlocks(rules).map { "\(line($0.lowerBound) - 1)-\(line($0.upperBound))" }
+}
+
+@Test func onlyWhatIsBetweenBracketsFolds() throws {
+	// Parameters, a chain of calls and `case` are indented and are no blocks.
+	#expect(try folds("""
+		func a(
+			x: Int
+		) {
+			let b = c
+				.d()
+				.e()
+			switch x {
+			case 1:
+				f()
+			default: break
+			}
+		}
+		""", "a.swift") == ["3-12", "7-11"])
+	// Blocks that are not indented, or not as they should be, and brackets in lines of their own.
+	#expect(try folds("""
+		int main()
+		{
+		if (a) {
+		b();
+		}
+		   else {
+		c();
+		 }
+		}
+		""", "a.c") == ["2-9", "3-5", "6-8"])
+	// In strings and comments they do not count.
+	#expect(try folds("""
+		let a = "{"
+		// {
+		/* {
+		   { */
+		let b = \"\"\"
+			{
+			\"\"\"
+		func c() { /* } */
+			d("}")
+		}
+		let e = { 1 }
+		struct F {
+		}
+		""", "a.swift") == ["8-10"])
+	// Both parts of an `#if` begin the same block.
+	#expect(try folds("""
+		#if A
+		void a() {
+		#else
+		void b() {
+		#endif
+			c();
+		}
+		void d() {
+			e();
+		}
+		""", "a.c") == ["4-7", "8-10"])
+	#expect(try folds("{\n\"a\": [\n1,\n2\n],\n\"b\": [{\n\"c\": 1\n}, {\n\"d\": \"]\"\n}]\n}", "a.json") == ["1-11", "2-5", "6-10", "8-10"])
+	#expect(try folds("a {\n  b: c;\n}\n@media x {\na {\nb: c\n}\n}\n", "a.css") == ["1-3", "4-8", "5-7"])
+	#expect(try folds("<div>\n<p>\na\n<br>\n</p>\n<ul>\n<li>a\nb\n<li>c\n</ul>\n<style>\na {\nb: c\n}\n</style>\n</div>\n", "a.html") == [
+		"1-16", "2-5", "6-10", "7-9", "11-15", "12-14",
+	])
+	// Where the indentation is the sign, it still is.
+	let python = codeEditor("def a():\n\tb()\n\tc()\n\nd()\n", path: "a.py")
+	python.foldingStyle = .ribbon
+	#expect(try blocks(python) == ["0-2 0"])
+	let wide = codeEditor("func a() {\nb()\nc()\n}\n")
+	wide.foldingStyle = .triangle
+	#expect(try screen(wide).prefix(3).map { $0.contains("\u{25BE}") } == [true, false, false])
+}
+
+/// Against going through the whole text, in the middle of a large one, and while it is edited.
+@Test func blocksStayRightWhileTheTextChanges() throws {
+	var rng = SplitMix(5)
+	let pieces = ["if a {\n", "}\n", "} else {\n", "b(\n", ")\n", "c\n", "\n", "\t\td { e }\n", "// {\n", "\"}\"\n", "{ {\n", "} }\n", "/*\n", "*/\n", "#if A\n", "#else\n", "#endif\n"]
+	for round in 0..<12 {
+		let text = (0..<(round % 3 == 0 ? 20_000 : 60)).map { _ in pieces.randomElement(using: &rng)! }.joined()
+		let editor = codeEditor(text, rows: 20)
+		editor.foldingStyle = .ribbon
+		for _ in 0..<15 {
+			let place = Int.random(in: 0...editor.document.count, using: &rng)
+			if Bool.random(using: &rng) { try editor.scroll(toOffset: place) } else { try editor.goTo(offset: place) }
+			_ = try editor.render()
+			_ = try editor.perform([.insert(text: "{"), .insert(text: "}"), .deleteBackward, .newline, .insert(text: "/*"), .undo, .deleteLines].randomElement(using: &rng)!)
+			let shown = try editor.render().blocks
+			let fresh = codeEditor(content(editor), rows: 20)
+			fresh.foldingStyle = .ribbon
+			try fresh.scroll(toOffset: editor.topOffset)
+			#expect(try fresh.topOffset != editor.topOffset || fresh.render().blocks == shown, "round \(round)")
+			if let block = shown.first(where: { !$0.beginsAbove && !$0.endsBelow }) {
+				let rules = try #require(editor.blockRules)
+				#expect(try editor.foldableBlock(at: block.start, rules) != nil, "round \(round)")
+			}
+		}
+	}
+}
+
+/// On the code of this project, which is indented right: a line that ends in `{` and has its `}` below, at the same
+/// column, is a block, and nothing else is.
+@Test func blocksOfThisProjectAreFound() throws {
+	let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+	var count = 0, others: [String] = []
+	for folder in ["RawEditKit/Sources", "RawEditViews/Sources", "Sources"] {
+		let files = FileManager.default.enumerator(at: root.appendingPathComponent(folder), includingPropertiesForKeys: nil)
+		while let file = files?.nextObject() as? URL {
+			guard file.pathExtension == "swift", let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
+			let editor = codeEditor(text)
+			let found = try editor.allFoldableBlocks(try #require(editor.blockRules))
+			var expected: [Range<Int>] = []
+			var open: [(indent: Int, next: Int)] = []
+			var at = 0
+			for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+				let blank = line.prefix { $0 == " " || $0 == "\t" }, next = at + line.utf8.count + 1
+				// (Some lines are indented by spaces, those around them by tabs.)
+				let indent = blank.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
+				let code = line.dropFirst(blank.count).replacingOccurrences(of: " +// .*$", with: "", options: .regularExpression)
+				if code.hasPrefix("}"), let index = open.lastIndex(where: { $0.indent == indent }) {
+					if open[index].next < at { expected.append(open[index].next..<at) }
+					open.removeLast(open.count - index)
+				}
+				if code.hasSuffix("{") || code.range(of: "\\{ [^{}]*\\bin$", options: .regularExpression) != nil, !code.hasPrefix("//") { open.append((indent, next)) }
+				at = next
+			}
+			expected.sort { $0.lowerBound < $1.lowerBound }
+			let wrong = Set(found).symmetricDifference(expected).map { text.utf8.prefix($0.lowerBound).split(separator: 10, omittingEmptySubsequences: false).count - 1 }.sorted()
+			count += found.count
+			for line in wrong { others.append("\(file.lastPathComponent):\(line)") }
+		}
+	}
+	// (Code in a string, and a few conditions whose `{` is in a line that is not indented like its `}`.)
+	#expect(count > 1000 && others.count < 15, "\(count), \(others)")
 }
 
 @Test func theLineOfTheCursorIsKnownWithAllItsRows() throws {
@@ -827,7 +975,7 @@ func measureAids() throws {
 	]
 	let editors = kinds.map { kind in
 		let editor = Editor(document: Document(bytes: bytes), columns: 160, rows: 50)
-		editor.chooseLanguage(forPath: "a.conf")
+		editor.chooseLanguage(forPath: "a.swift")
 		kind.1(editor)
 		return editor
 	}
@@ -882,4 +1030,63 @@ func measureAids() throws {
 		try editor.autoIndentLines()
 		print(String(format: "  one line: %.1f ms", Double(DispatchTime.now().uptimeNanoseconds - line) / 1e6))
 	}
+}
+
+@Test func returnKeepsTheIndentation() throws {
+	let cases: [(String, Int, Command, Bool, String)] = [
+		("\t  a\n", 4, .newline, true, "\t  a\n\t  |\n"), ("\t  a\n", 4, .newline, false, "\t  a\n|\n"),
+		("\t  a\n", 4, .plainNewline, true, "\t  a\n|\n"), ("\t  a\n", 4, .indentedNewline, false, "\t  a\n\t  |\n"),
+		// In the middle of the text and of the blanks; at the very start nothing moves.
+		("\tab", 2, .newline, true, "\ta\n\t|b"), ("\t\ta", 1, .newline, true, "\t\n\t|\ta"), ("\ta", 0, .newline, true, "\n|\ta"),
+		// Between brackets.
+		("\t{}", 2, .newline, true, "\t{\n\t\t|\n\t}"), ("\t{}", 2, .plainNewline, true, "\t{\n|}"),
+	]
+	for (text, place, command, keeps, expected) in cases {
+		let editor = codeEditor(text)
+		editor.keepsIndentation = keeps
+		editor.closesBrackets = true
+		try editor.goTo(offset: place)
+		_ = try editor.perform(command)
+		var shown = Array(content(editor).utf8)
+		shown.insert(UInt8(ascii: "|"), at: editor.cursor)
+		#expect(String(decoding: shown, as: UTF8.self) == expected)
+		_ = try editor.undo()
+		#expect(content(editor) == text)
+	}
+	// What is overwritten or selected, and several cursors.
+	let editor = codeEditor("\tabc\n  def\n")
+	editor.keepsIndentation = true
+	editor.overwrite = true
+	try editor.goTo(offset: 2)
+	_ = try editor.perform(.newline)
+	#expect(content(editor) == "\ta\n\tbc\n  def\n")
+	_ = try editor.undo()
+	editor.overwrite = false
+	try editor.select(2..<3)
+	_ = try editor.perform(.newline)
+	#expect(content(editor) == "\ta\n\tc\n  def\n")
+	_ = try editor.undo()
+	editor.allowsSeveralCarets = true
+	try editor.select(0..<11)
+	_ = try editor.perform(.splitSelection)
+	_ = try editor.perform(.move(.lineEnd))
+	_ = try editor.perform(.newline)
+	_ = try editor.perform(.insert(text: "x"))
+	#expect(content(editor) == "\tabc\n\tx\n  def\n  x\n")
+}
+
+@Test func aHeadOfSeveralLinesFoldsItsOwnBlock() throws {
+	let text = "class A {\n\tfunc b(\n\t\tc: D\n\t) {\n\t\te()\n\t}\n}\n"
+	for place in ["func b", "c: D"] {
+		let editor = codeEditor(text)
+		_ = try editor.toggleFold(at: offset(of: place, in: editor))
+		#expect(editor.folds.all == [offset(of: "\t\te()", in: editor)..<offset(of: "\t}\n", in: editor)])
+	}
+	let c = codeEditor("void a()\n{\n\tb();\n\td();\n}\n", path: "a.c")
+	_ = try c.toggleFold(at: 0)
+	#expect(c.folds.all == [11..<23])
+	// A statement before a block is not its head.
+	let before = codeEditor("class A {\n\tx()\n\tif y {\n\t\tz()\n\t}\n}\n")
+	_ = try before.toggleFold(at: offset(of: "x()", in: before))
+	#expect(before.folds.all.first?.lowerBound == 10)
 }

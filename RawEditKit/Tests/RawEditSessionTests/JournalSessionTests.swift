@@ -255,3 +255,32 @@ private final class FailingFile: RandomAccessFile, @unchecked Sendable {
         #expect(finished > 2, "memory \(memory): the save should have been interrupted a few times")
     }
 }
+
+@Test func whatSeveralCursorsTypedIsBroughtBackToo() throws {
+	let dir = TempDir()
+	let path = dir.file("a", "one\n\ntwo\nthree\n")
+	let first = try Harness(path: path)
+	let editor = first.session.editor
+	editor.allowsSeveralCarets = true
+	editor.showLineNumbers = false
+	_ = try editor.render()
+	first.session.perform(.selectColumns(column: 0, row: 0, selects: false))
+	first.session.perform(.selectColumns(column: 0, row: 3, selects: false, extend: true))
+	first.type("- ")
+	first.session.perform(.move(.lineEnd))
+	first.type("é!")
+	let expected = "- oneé!\n\n- twoé!\n- threeé!\n"
+	#expect(first.text == expected && first.session.statusInfo().position?.caretCount == 3)
+	first.session.document.abandonJournal()
+
+	let second = try Harness(path: path)
+	second.session.answer(choice: "r")
+	#expect(second.text == expected)
+	second.session.perform(.undo)
+	second.session.perform(.undo)
+	#expect(second.text == "one\n\ntwo\nthree\n")
+	second.session.perform(.redo)
+	second.session.perform(.redo)
+	second.session.perform(.save)
+	#expect(contents(path) == expected && !has(journalOf(path)))
+}

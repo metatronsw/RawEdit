@@ -14,6 +14,8 @@ struct CodeAids: Equatable {
 	/// In milliseconds.
 	var sameWordsDelay = 500
 	var closingBrackets = true
+	/// Return indents the new line like the one before it.
+	var keepIndentation = true
 	/// What folds when it is switched on again.
 	var usedFolding = FoldingStyle.ribbon
 
@@ -26,6 +28,7 @@ struct CodeAids: Equatable {
 		if let value = settings.sameWords { sameWords = value }
 		if let value = settings.sameWordsDelay { sameWordsDelay = value }
 		if let value = settings.closingBrackets { closingBrackets = value }
+		if let value = settings.keepIndentation { keepIndentation = value }
 	}
 
 	/// Switches what the command does. False if it is none of these.
@@ -36,6 +39,7 @@ struct CodeAids: Equatable {
 		case .toggleCursorLine: cursorLine.toggle()
 		case .toggleSameWords: sameWords.toggle()
 		case .toggleClosingBrackets: closingBrackets.toggle()
+		case .toggleKeepingIndentation: keepIndentation.toggle()
 		default: return false
 		}
 		return true
@@ -187,6 +191,7 @@ extension AppDelegate {
 			if new.sameWords != old.sameWords { $0.sameWords = new.sameWords }
 			if new.sameWordsDelay != old.sameWordsDelay { $0.sameWordsDelay = new.sameWordsDelay }
 			if new.closingBrackets != old.closingBrackets { $0.closingBrackets = new.closingBrackets }
+			if new.keepIndentation != old.keepIndentation { $0.keepIndentation = new.keepIndentation }
 		}
 	}
 
@@ -255,6 +260,7 @@ extension AppDelegate {
 		"comment": "cmd+/", "documentationComment": "alt+cmd+/", "upperCase": "ctrl+cmd+u", "lowerCase": "ctrl+shift+cmd+u",
 		"nextEmptyLine": "ctrl+cmd+]", "previousEmptyLine": "ctrl+cmd+[", "fold": "alt+cmd+left", "foldAll": "alt+shift+cmd+left",
 		"unfoldAll": "alt+shift+cmd+right", "autoIndent": "ctrl+i", "selectBlock": "shift+cmd+b", "selectUnit": "alt+cmd+b",
+		"plainNewline": "alt+return", "indentedNewline": "ctrl+return", "addCaretAbove": "ctrl+shift+up", "addCaretBelow": "ctrl+shift+down",
 	]
 
 	/// Adds these commands of `Command.list`, with a line in front of each of `after`.

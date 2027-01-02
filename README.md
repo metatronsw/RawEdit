@@ -191,7 +191,8 @@ version only reads it. It can be edited by hand, everything in it can be left ou
 {
   "editor": { "tabWidth": 4, "indentWithSpaces": false, "lineNumbers": true, "tildes": true,
               "syntaxColours": true, "wrap": "word", "folding": "ribbon", "enclosingLines": 5,
-              "cursorLine": true, "sameWords": true, "sameWordsDelay": 500, "closingBrackets": true },
+              "cursorLine": true, "sameWords": true, "sameWordsDelay": 500, "closingBrackets": true,
+              "keepIndentation": true },
   "files": { "memory": "automatic", "memoryLimit": "10M", "autosave": "pause", "autosaveSeconds": 30,
              "safeSave": false, "journal": true },
   "shortcuts": { "duplicateLine": ["cmd+d", "ctrl+d"], "deleteLine": ["ctrl+shift+k"] }
@@ -245,8 +246,18 @@ of what the cursor is in, in whole lines and with the comment that documents it:
 on outwards (Swift, JavaScript, TypeScript, C and its relatives, Go, Kotlin); in HTML an element, in CSS a rule, in
 Markdown the section of a heading.
 
+**Return** indents the new line like the one it comes from; **Edit > Keep Indentation on Return** or **Settings > Editor**
+switches that off. Whatever is set, ⌥↩ (**Plain New Line**) does without and ⌃↩ (**Indented New Line**) does it.
+
+**Several cursors** type, delete, paste and move together, as one undo step; Esc or a click goes back to one. **Ctrl and
+drag** over lines puts one into every line that has text, at the column of the mouse or at the end of a shorter line.
+Ctrl-Shift-click adds one or takes it away, ⌃⇧↑ and ⌃⇧↓ add one above or below, dragging with Option selects columns, and
+**Edit > Split Selection By Lines** makes a selection of each line. As many copied lines as there are cursors are pasted
+one to each, anything else whole to all. Most of what works on lines, and the case of letters, works at each of them too.
+
 Code can be **folded** at the ribbon beside the text, where every block is a bar that lies on the one around it, or
-with triangles (**Settings > Editor**), by its indentation; Markdown by its headings. While scrolling, the lines that the code is part of stay at the top of the window, and a click goes to them.
+with triangles (**Settings > Editor**), by its `{ }` blocks (HTML and XML by elements, JSON by lists too), however it is indented;
+languages without them, like Python and YAML, by their indentation, and Markdown by its headings. While scrolling, the lines that the code is part of stay at the top of the window, and a click goes to them.
 
 The **line of the cursor** has a background of its own, the **same words** as the one at the cursor light up when it
 rests, and an opening bracket **brings its closing one** along (typing that one steps over it, Backspace takes both,

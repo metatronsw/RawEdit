@@ -225,7 +225,11 @@ private final class Exchange {
 		switch dice.roll(9) {
 		case 0, 1, 2: document.replace(from..<to, with: letters, coalesce: dice.roll(2) == 0)
 		case 3: document.insert(letters, at: from)
-		case 4: if count > 9 { document.replace(ranges: [1..<2, 4..<4, 5..<8], with: letters) }
+		case 4:
+			guard count > 9 else { break }
+			if dice.roll(2) == 0 { document.replace(ranges: [1..<2, 4..<4, 5..<8], with: letters) } else {
+				document.replace(ranges: [1..<2, 4..<4, 5..<8], withEach: letters, coalesce: dice.roll(2) == 0)
+			}
 		case 5: document.groupingUndo { document.replace(from..<to, with: letters); document.insert([65], at: 0) }
 		case 6, 7: _ = document.undo()
 		default: _ = document.redo()

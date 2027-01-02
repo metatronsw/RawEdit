@@ -62,7 +62,7 @@ private func makeApp(_ path: String) -> AppDelegate {
 	app.newDocument(nil)
 	let first = try #require(app.controllers.first)
 	let now = first.session.editor
-	#expect(now.foldingStyle == .ribbon && now.pinnedLines == 5 && now.marksCursorLine && now.marksWords && now.closesBrackets)
+	#expect(now.foldingStyle == .ribbon && now.pinnedLines == 5 && now.marksCursorLine && now.marksWords && now.closesBrackets && now.keepsIndentation)
 	#expect(first.panel.wordDelay == 0.5)
 	let editor = app.settingsWindow.editor
 	editor.update()

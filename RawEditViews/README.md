@@ -52,7 +52,9 @@ panel.palette = { isDark in EditorPalette(paper: …, ink: …) }
   `panel.wordDelay` seconds) and `.closesBrackets`, all off at first; the README of `RawEditKit` has the list. They are
   drawn in the colours `.cursorLine`, `.words` and `.ribbon` of the palette. A renderer of your own finds them in the
   `Frame`, and `GridPainter` draws them without a view too.
-- **Mouse**: double click selects a word, triple click a line; dragging on extends by these.
+- **Mouse**: double click selects a word, triple click a line; dragging on extends by these. With
+  `session.editor.allowsSeveralCarets` and `panel.gridView.putsSeveralCarets` it puts several cursors (Ctrl, Option or
+  Ctrl-Shift).
 - **Read-only**: `session.isReadOnly`.
 - **Crashes**: `Document(bytes:journalPath:name:)` writes every edit to a journal; see
   the README of `RawEditKit`.

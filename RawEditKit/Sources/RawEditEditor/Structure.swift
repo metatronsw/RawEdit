@@ -8,7 +8,8 @@ import RawEditHighlight
 public enum TextStructure: Sendable {
 	/// Nothing: plain text.
 	case none
-	/// Lines belong to the last line before them that is indented less.
+	/// Lines belong to the last line before them that is indented less. What can be folded is between brackets, where the
+	/// kind of text has them: see `Editor.blockRules`.
 	case indentation
 	/// To the heading before them (Markdown, as far as the index of its blocks has got).
 	case headings
@@ -278,6 +279,7 @@ extension Editor {
 			let end = next?.offset ?? snapshot.count
 			return feed + 1 < end ? feed + 1..<end : nil
 		case .indentation:
+			if let rules = blockRules { return try foldableBlock(at: start, rules) }
 			var scanner = LineScanner(snapshot, from: start, limit: start + foldLimit, tabWidth: tabWidth)
 			guard let head = try scanner.next(), head.indent >= 0, head.end - head.start <= longLineLimit else { return nil }
 			var end = head.end
@@ -304,6 +306,7 @@ extension Editor {
 	/// Whether anything belongs to the line; looks no further than the next line that has text.
 	func isFoldable(at start: Int, in snapshot: TextSnapshot) throws -> Bool {
 		if structure == .headings { return heading(at: start) != nil }
+		if let rules = blockRules { return try beginsBlock(at: start, rules) }
 		var scanner = LineScanner(snapshot, from: start, limit: start + (16 << 10), tabWidth: tabWidth, chunk: 512)
 		guard let head = try scanner.next(), head.indent >= 0, !(skipsHash && head.kind == .hash) else { return false }
 		while let line = try scanner.next() {
@@ -329,7 +332,14 @@ extension Editor {
 		}
 		var range = try foldable(at: start)
 		if range == nil, !exactly, notice == nil {
-			for header in try headers(of: start).reversed() {
+			var around: [Int] = []
+			if let rules = blockRules {
+				for part in try scan(at: start, rules).open { around.append(part.line) }
+				if let line = try lineOfBlock(headedBy: start, rules) { around.append(line) }
+			} else {
+				around = try headers(of: start)
+			}
+			for header in around.reversed() {
 				range = try foldable(at: header)
 				start = header
 				if range != nil { break }
@@ -365,6 +375,8 @@ extension Editor {
 		var all: [Range<Int>] = []
 		if structure == .headings {
 			for mark in headingMarks { if let range = try foldable(at: mark.offset) { all.append(range) } }
+		} else if let rules = blockRules {
+			all = try allFoldableBlocks(rules)
 		} else {
 			// In one pass: a line closes what is open above it and not indented less.
 			var open: [(indent: Int, head: Int, last: Int)] = []

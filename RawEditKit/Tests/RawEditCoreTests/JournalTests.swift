@@ -34,7 +34,16 @@ func randomStep(_ doc: Document, _ model: inout [UInt8], _ rng: inout SplitMix, 
         }
         guard !ranges.isEmpty else { return false }
 		if Bool.random(using: &rng) {
-			doc.replace(ranges: ranges, with: randomBytes(Int.random(in: 0...3, using: &rng), &rng))
+			let bytes = randomBytes(Int.random(in: 0...3, using: &rng), &rng)
+			if Bool.random(using: &rng) {
+				doc.replace(ranges: ranges, with: bytes)
+			} else {
+				// As when one types at several places.
+				var expected = model
+				for range in ranges.reversed() { expected.replaceSubrange(range, with: bytes) }
+				doc.replace(ranges: ranges, withEach: bytes, coalesce: Bool.random(using: &rng))
+				#expect(try content(doc) == expected)
+			}
 		} else {
 			// Other bytes for each of them.
 			var bytes: [UInt8] = [], ends: [Int] = [], expected = model
@@ -45,7 +54,7 @@ func randomStep(_ doc: Document, _ model: inout [UInt8], _ rng: inout SplitMix, 
 				ends.append(bytes.count)
 			}
 			for (range, part) in zip(ranges, parts).reversed() { expected.replaceSubrange(range, with: part) }
-			doc.replace(ranges: ranges, with: bytes, ends: ends)
+			doc.replace(ranges: ranges, with: bytes, ends: ends, coalesce: Bool.random(using: &rng))
 			#expect(try content(doc) == expected)
 		}
     case 4 where groups:

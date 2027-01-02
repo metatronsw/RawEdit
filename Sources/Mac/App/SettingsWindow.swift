@@ -330,6 +330,7 @@ final class EditorSettings: NSObject, SettingsPage {
 	let sameWords = NSButton(checkboxWithTitle: "Words that are the same as the one at the cursor, after", target: nil, action: nil)
 	let wordDelay = NumberField(0...5000, label: "Milliseconds before the same words are lit up", step: 100)
 	let brackets = NSButton(checkboxWithTitle: "An opening bracket brings its closing one along:  ( )  [ ]  { }", target: nil, action: nil)
+	let keepIndent = NSButton(checkboxWithTitle: "Return indents the new line like the one before it", target: nil, action: nil)
 	let pinned = NSButton(checkboxWithTitle: "Enclosing lines of code stay at the top, up to", target: nil, action: nil)
 	let pinnedCount = NumberField(1...20, label: "Most lines kept at the top")
 
@@ -344,7 +345,7 @@ final class EditorSettings: NSObject, SettingsPage {
 		tabWidth.onChange = { [weak self] _ in self?.indentChanged() }
 		pinnedCount.onChange = { [weak self] _ in self?.lookChosen(nil) }
 		wordDelay.onChange = { [weak self] _ in self?.lookChosen(nil) }
-		for box in [lineNumbers, endMarks, folding, pinned, cursorLine, sameWords, brackets] as [NSControl] {
+		for box in [lineNumbers, endMarks, folding, pinned, cursorLine, sameWords, keepIndent, brackets] as [NSControl] {
 			box.target = self
 			box.action = #selector(lookChosen(_:))
 		}
@@ -355,14 +356,14 @@ final class EditorSettings: NSObject, SettingsPage {
 				SettingsWindow.row(indents),
 				SettingsWindow.note("For the Tab key and for indenting lines. Text that is there already stays as it is."),
 			])),
-			("Typing:", brackets),
+			("Typing:", SettingsWindow.column([keepIndent, brackets])),
 			("Show:", SettingsWindow.column([lineNumbers, endMarks])),
 			("Highlight:", SettingsWindow.column([
 				cursorLine, SettingsWindow.row([sameWords, wordDelay.view, NSTextField(labelWithString: "ms")]),
 			])),
 			("Folding:", SettingsWindow.column([
 				folding, SettingsWindow.row([pinned, pinnedCount.view]),
-				SettingsWindow.note("Code belongs to the line above it that is indented less; Markdown to its headings."),
+				SettingsWindow.note("Code folds by its { } blocks, or where it has none by its indentation; Markdown by its headings."),
 			])),
 		])
 		form.rowSpacing = 16
@@ -385,6 +386,7 @@ final class EditorSettings: NSObject, SettingsPage {
 		sameWords.state = aids.sameWords ? .on : .off
 		wordDelay.value = aids.sameWordsDelay
 		wordDelay.isEnabled = aids.sameWords
+		keepIndent.state = aids.keepIndentation ? .on : .off
 		brackets.state = aids.closingBrackets ? .on : .off
 	}
 
@@ -400,6 +402,7 @@ final class EditorSettings: NSObject, SettingsPage {
 		aids.cursorLine = cursorLine.state == .on
 		aids.sameWords = sameWords.state == .on
 		aids.sameWordsDelay = wordDelay.value
+		aids.keepIndentation = keepIndent.state == .on
 		aids.closingBrackets = brackets.state == .on
 		if app.lineNumbers != wanted.0 { app.toggleLineNumbers() }
 		if app.endMarks != wanted.1 { app.toggleEndMarks() }
