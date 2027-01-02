@@ -233,7 +233,7 @@ final class FindPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 			countState = .none
 			if session.countsUnasked, !now.subject.text.isEmpty {
 				let timer = Timer(timeInterval: 0.15, repeats: false) { [weak self] _ in
-					onMainThread { self?.startCount() }
+					onMainThread { [weak self] in self?.startCount() }
 				}
 				RunLoop.main.add(timer, forMode: .common)
 				countTimer = timer
