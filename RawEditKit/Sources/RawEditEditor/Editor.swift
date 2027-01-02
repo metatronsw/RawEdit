@@ -122,6 +122,8 @@ public final class Editor {
 	private var structureVersion = 0
 	/// The mouse went down on a sign for folding: until it does again, it selects nothing.
 	private(set) var clickWasFold = false
+	/// The language of the file, known without syntax colours too.
+	public private(set) var fileLanguage: CodeLanguageKind?
 	/// The name of the file, as given to `chooseLanguage`.
 	private(set) var path: String?
 	/// How comments are marked, where neither the file's name nor its language tells.
@@ -254,6 +256,7 @@ public final class Editor {
 
 	private func findStructure() {
 		let kind = fixedLanguage ?? language ?? path.flatMap { CodeHighlight.language(forPath: $0) }
+		fileLanguage = kind
 		structure = TextStructure.of(path: path, language: kind)
 		hashIsForCompiler = CommentStyle.of(path: path, language: kind) == .slashes
 	}

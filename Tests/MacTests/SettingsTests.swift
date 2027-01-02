@@ -135,6 +135,46 @@ private func makeApp(_ path: String) -> AppDelegate {
 	for controller in app.controllers { controller.window.orderOut(nil) }
 }
 
+/// A kind of file with colours and letters of its own: its windows have them, the others do not.
+@MainActor
+@Test func aKindOfFileHasAThemeOfItsOwn() throws {
+	let path = settingsPath(), app = makeApp(path)
+	defer { NSWindow.removeFrame(usingName: app.frameName) }
+	app.newDocument(nil)
+	let plain = try #require(app.controllers.first), page = app.settingsWindow.theme
+	page.look.selectedSegment = 0
+	page.update()
+	func choose(_ kind: FileKind) throws {
+		page.kinds.select(try #require(page.kinds.itemArray.first { $0.representedObject as? String == kind.rawValue }))
+		page.kindChosen(nil)
+	}
+	try choose(.html)
+	#expect(!page.reset.isEnabled && page.fonts.titleOfSelectedItem == "Same as All Files")
+	page.themes.selectItem(withTitle: "Solarized")
+	page.themeChosen(nil)
+	page.fonts.selectItem(withTitle: "Menlo")
+	page.fontChosen(nil)
+	#expect(page.reset.isEnabled && page.fonts.titleOfSelectedItem == "Menlo" && page.themes.titleOfSelectedItem == "Solarized")
+	func paper(_ controller: DocumentWindowController) -> String { EditorPalette.text(of: controller.panel.palette(false).paper) }
+	#expect(paper(plain) != "#FDF6E3" && plain.panel.fontName == app.fontName)
+	// The window takes them over when its file becomes one of that kind, also in the next run.
+	for app in [app, makeApp(path)] {
+		if app.controllers.isEmpty { app.newDocument(nil) }
+		let window = try #require(app.controllers.first)
+		window.session.editor.chooseLanguage(forPath: "a.html")
+		window.refresh()
+		#expect(paper(window) == "#FDF6E3" && window.panel.fontName == "Menlo")
+		window.window.orderOut(nil)
+	}
+	// The usual colours are a choice too, whatever all files have.
+	app.setColours(light: EditorTheme.all[2].light, dark: EditorTheme.all[2].dark)
+	page.themes.selectItem(withTitle: "RawEdit")
+	page.themeChosen(nil)
+	#expect(app.settings.colours(isDark: false, of: .html).isEmpty && !app.settings.colours(isDark: false, of: .css).isEmpty)
+	page.resetChosen(nil)
+	#expect(!app.settings.hasTheme(.html) && paper(plain) == EditorTheme.all[2].light["paper"] && plain.panel.fontName == app.fontName)
+}
+
 @MainActor
 private func key(_ characters: String, _ flags: NSEvent.ModifierFlags, code: UInt16 = 0) throws -> NSEvent {
 	try #require(NSEvent.keyEvent(

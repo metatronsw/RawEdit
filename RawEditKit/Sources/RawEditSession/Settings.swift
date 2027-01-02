@@ -1,13 +1,14 @@
 import Foundation
 import RawEditCore
 import RawEditEditor
+import RawEditHighlight
 
 /// What is remembered between runs: one JSON file for every front end, which people may edit too.
 ///
 ///     {
 ///       "editor":    { "tabWidth": 4, "indentWithSpaces": false, "lineNumbers": true, … },
 ///       "files":     { "memory": "automatic", "memoryLimit": "10M", "autosave": "off", … },
-///       "theme":     { "light": { "paper": "#FFFFFF", … }, "dark": { … } },
+///       "theme":     { "light": { "paper": "#FFFFFF", … }, "dark": { … }, "kinds": { "swift": { "dark": { … } }, … } },
 ///       "shortcuts": { "deleteLine": ["cmd+shift+backspace"], … }
 ///     }
 ///
@@ -193,18 +194,66 @@ public struct Settings {
 		set { sections["shortcuts"] = newValue.keys.isEmpty ? nil : newValue.json }
 	}
 
-	/// Colours by name, as `#RRGGBB`; only what differs from the usual ones.
-	public func colours(isDark: Bool) -> [String: String] {
-		let theme = (sections["theme"] as? [String: Any])?[isDark ? "dark" : "light"] as? [String: Any] ?? [:]
-		return theme.compactMapValues { $0 as? String }
+	/// Colours by name, as `#RRGGBB`; only what differs from the usual ones. Those of a kind of file take the place of
+	/// the common ones as a whole (an empty list is the usual colours); without any it has the common ones.
+	public func colours(isDark: Bool, of kind: FileKind? = nil) -> [String: String] {
+		let name = isDark ? "dark" : "light"
+		let theme = kind.flatMap { self[$0, name] } ?? self["theme", name]
+		return (theme as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
 	}
+	public mutating func setColours(_ colours: [String: String], isDark: Bool, of kind: FileKind? = nil) {
+		let name = isDark ? "dark" : "light"
+		if let kind { self[kind, name] = colours } else { self["theme", name] = colours.isEmpty ? nil : colours }
+	}
+
 	/// Other letters for some kinds of text: by the same names, the `font` (a family) and the `style` (`Bold Italic`).
-	public var fonts: [String: [String: String]] {
-		get { self["theme", "fonts"] as? [String: [String: String]] ?? [:] }
-		set { self["theme", "fonts"] = newValue.isEmpty ? nil : newValue }
+	public func fonts(of kind: FileKind? = nil) -> [String: [String: String]] {
+		(kind.flatMap { self[$0, "fonts"] } ?? self["theme", "fonts"]) as? [String: [String: String]] ?? [:]
 	}
-	public mutating func setColours(_ colours: [String: String], isDark: Bool) {
-		self["theme", isDark ? "dark" : "light"] = colours.isEmpty ? nil : colours
+	public mutating func setFonts(_ fonts: [String: [String: String]], of kind: FileKind? = nil) {
+		if let kind { self[kind, "fonts"] = fonts } else { self["theme", "fonts"] = fonts.isEmpty ? nil : fonts }
+	}
+
+	/// The font of the text in files of this kind; nil for the common one, and empty for the system's.
+	public func fontName(of kind: FileKind) -> String? { self[kind, "font"] as? String }
+	public mutating func setFontName(_ name: String?, of kind: FileKind) { self[kind, "font"] = name }
+
+	public func hasTheme(_ kind: FileKind) -> Bool { !((kinds[kind.rawValue] as? [String: Any]) ?? [:]).isEmpty }
+	/// Back to the common colours and letters.
+	public mutating func removeTheme(of kind: FileKind) { kinds[kind.rawValue] = nil }
+
+	private var kinds: [String: Any] {
+		get { self["theme", "kinds"] as? [String: Any] ?? [:] }
+		set { self["theme", "kinds"] = newValue.isEmpty ? nil : newValue }
+	}
+	private subscript(kind: FileKind, key: String) -> Any? {
+		get { (kinds[kind.rawValue] as? [String: Any])?[key] }
+		set {
+			var values = kinds[kind.rawValue] as? [String: Any] ?? [:]
+			values[key] = newValue
+			kinds[kind.rawValue] = values.isEmpty ? nil : values
+		}
+	}
+}
+
+/// The kinds of files that can have colours and letters of their own.
+public enum FileKind: String, CaseIterable, Sendable {
+	case text, swift, javaScript, html, css, xml, json, markdown, shell, conf
+
+	/// Of a file in this language; without one it is plain text.
+	public init(_ language: CodeLanguageKind?) {
+		switch language {
+		case nil: self = .text
+		case .swift: self = .swift
+		case .javaScript, .jsx: self = .javaScript
+		case .html: self = .html
+		case .css: self = .css
+		case .xml: self = .xml
+		case .json: self = .json
+		case .markdown: self = .markdown
+		case .shell: self = .shell
+		case .conf: self = .conf
+		}
 	}
 }
 

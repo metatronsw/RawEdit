@@ -642,6 +642,10 @@ VSCode-szerű IDE, de **külön modulokban**, amelyek a magot és más programot
   szélen elvenné az egeret az ablak szélétől, és kihúzható lenne az üres oldal.
 - **Betű fajtánként** (`LetterFont`, `tokenFonts`, beállításban `theme.fonts`): egy méret, a cella a fő betűé. A View > Font
   menü megszűnt, a helye a Settings > Theme.
+- **Téma fájlfajtánként** (`FileKind`, Settings.swift, 2027-01-02): a beállításfájlban `theme.kinds.<fajta>`: `light`, `dark`,
+  `fonts`, `font` (üres: a rendszeré). Amelyik megvan, az egészében a közös helyére lép, nem ráíródik; az üres színlista a
+  szokásos színek. A méret közös. Az ablak fajtája az `Editor.fileLanguage`-ből jön (színezés nélkül is); ha változik,
+  `onKindChanged` → `applyTheme`.
 - Mérés: `RAWEDIT_MEASURE=4 … --filter measureAids` (mag), `RAWEDIT_DRAW_BENCH=1 … --filter measureDrawing` (rajz),
   `--filter measureCarets` (több kurzor), `RAWEDIT_SCROLL_BENCH=10 … --filter measureScrolling` (RawEditViews: görgetés rajzzal).
 
@@ -765,8 +769,8 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 435 teszt (Swift Testing) hat csomagban (2027-01-02, macOS: mag 278, motor 30, nézet 37, HTML 14, Markdown
-  25, programok 51). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
+- `make test`: 436 teszt (Swift Testing) hat csomagban (2027-01-02, macOS: mag 278, motor 30, nézet 37, HTML 14, Markdown
+  25, programok 52). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az

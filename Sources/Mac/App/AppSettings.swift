@@ -106,8 +106,8 @@ extension AppDelegate {
 	/// Gives a new window everything that is not in its session already.
 	func apply(to controller: DocumentWindowController) {
 		controller.setAids(aids)
-		controller.setPalette(palette)
-		controller.panel.tokenFonts = tokenFonts
+		applyTheme(to: controller)
+		controller.onKindChanged = { [weak self] in self?.applyTheme(to: $0) }
 		controller.onToggleAid = { [weak self] command in
 			guard let self else { return false }
 			var aids = self.aids
@@ -201,36 +201,50 @@ extension AppDelegate {
 
 	// MARK: Colours
 
-	var palette: (_ isDark: Bool) -> EditorPalette {
-		let light = settings.colours(isDark: false), dark = settings.colours(isDark: true)
+	/// For files of this kind; nil is what counts for every kind that has nothing of its own.
+	func palette(of kind: FileKind?) -> (_ isDark: Bool) -> EditorPalette {
+		let light = settings.colours(isDark: false, of: kind), dark = settings.colours(isDark: true, of: kind)
 		return { EditorPalette.system(isDark: $0).themed($0 ? dark : light) }
 	}
 
-	func setColours(light: [String: String], dark: [String: String]) {
-		remember {
-			$0.setColours(light, isDark: false)
-			$0.setColours(dark, isDark: true)
+	/// The colours and letters for the kind of file that is in the window.
+	func applyTheme(to controller: DocumentWindowController) {
+		let kind = controller.fileKind
+		controller.setPalette(palette(of: kind))
+		controller.panel.fontName = fontName(of: kind)
+		controller.panel.tokenFonts = tokenFonts(of: kind)
+	}
+
+	func changeTheme(_ change: (inout Settings) -> Void) {
+		remember(change)
+		for controller in controllers { applyTheme(to: controller) }
+	}
+
+	func setColours(light: [String: String], dark: [String: String], of kind: FileKind? = nil) {
+		changeTheme {
+			$0.setColours(light, isDark: false, of: kind)
+			$0.setColours(dark, isDark: true, of: kind)
 		}
-		for controller in controllers { controller.setPalette(palette) }
 	}
 
 	/// Letters of their own for some kinds of text.
-	var tokenFonts: [TokenClass: LetterFont] {
+	func tokenFonts(of kind: FileKind?) -> [TokenClass: LetterFont] {
 		var fonts: [TokenClass: LetterFont] = [:]
-		for (name, values) in settings.fonts {
+		for (name, values) in settings.fonts(of: kind) {
 			if let token = EditorPalette.Part(rawValue: name)?.token { fonts[token] = LetterFont(family: values["font"], face: values["style"]) }
 		}
 		return fonts
 	}
 
-	func setFont(_ font: LetterFont, for part: EditorPalette.Part) {
-		remember {
+	func setFont(_ font: LetterFont, for part: EditorPalette.Part, of kind: FileKind? = nil) {
+		changeTheme {
+			var fonts = $0.fonts(of: kind)
 			var values: [String: String] = [:]
 			values["font"] = font.family
 			values["style"] = font.face
-			$0.fonts[part.rawValue] = values.isEmpty ? nil : values
+			fonts[part.rawValue] = values.isEmpty ? nil : values
+			$0.setFonts(fonts, of: kind)
 		}
-		for controller in controllers { controller.panel.tokenFonts = tokenFonts }
 	}
 
 	// MARK: Keys

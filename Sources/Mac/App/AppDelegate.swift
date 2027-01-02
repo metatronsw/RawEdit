@@ -116,17 +116,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	private(set) var fontName = UserDefaults.standard.string(forKey: AppDelegate.fontNameKey) {
 		didSet {
 			UserDefaults.standard.set(fontName, forKey: AppDelegate.fontNameKey)
-			for controller in controllers { controller.setFont(fontName) }
+			for controller in controllers { controller.panel.fontName = fontName(of: controller.fileKind) }
 			settingsChanged()
 		}
 	}
-	var fontFamily: String { font?.familyName ?? LetterFont.systemFamily }
-	var fontTitle: String { font.map { $0.displayName ?? $0.fontName } ?? "System" }
+	/// The one in use for files of this kind (see `Settings.fontName`).
+	func fontName(of kind: FileKind?) -> String? {
+		guard let name = kind.flatMap({ settings.fontName(of: $0) }) else { return fontName }
+		return name.isEmpty ? nil : name
+	}
+	func fontFamily(of kind: FileKind?) -> String { font(of: kind)?.familyName ?? LetterFont.systemFamily }
+	func fontTitle(of kind: FileKind?) -> String { font(of: kind).map { $0.displayName ?? $0.fontName } ?? "System" }
 
-	private var font: NSFont? {
-		guard let fontName else { return nil }
-		return NSFont(name: fontName, size: fontSize)
-			?? NSFontManager.shared.font(withFamily: fontName, traits: [], weight: 5, size: fontSize)
+	private func font(of kind: FileKind?) -> NSFont? {
+		guard let name = fontName(of: kind) else { return nil }
+		return NSFont(name: name, size: fontSize) ?? NSFontManager.shared.font(withFamily: name, traits: [], weight: 5, size: fontSize)
 	}
 
 	/// The text is drawn in a grid. What the font says of itself is not always so, hence the measuring.
@@ -149,23 +153,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	}()
 
 	/// From Settings > Theme. Nil is the system's own font.
-	func setFont(_ name: String?) { fontName = name }
+	func setFont(_ name: String?, of kind: FileKind? = nil) {
+		if let kind { changeTheme { $0.setFontName(name ?? "", of: kind) } } else { fontName = name }
+	}
 	func setFontSize(_ size: CGFloat) { fontSize = size }
 
+	/// What the font panel was opened for.
+	private var fontPanelKind: FileKind?
+
 	/// The system's font panel: single faces, and the size.
-	@objc func showFonts(_ sender: Any?) {
+	func showFonts(_ sender: Any?, of kind: FileKind?) {
+		fontPanelKind = kind
 		let manager = NSFontManager.shared
 		manager.target = self
-		manager.setSelectedFont(font ?? .monospacedSystemFont(ofSize: fontSize, weight: .regular), isMultiple: false)
+		manager.setSelectedFont(font(of: kind) ?? .monospacedSystemFont(ofSize: fontSize, weight: .regular), isMultiple: false)
 		manager.orderFrontFontPanel(sender)
 	}
 
 	@objc func changeFont(_ sender: NSFontManager?) {
-		let old = font ?? .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+		let old = font(of: fontPanelKind) ?? .monospacedSystemFont(ofSize: fontSize, weight: .regular)
 		guard let new = sender?.convert(old) else { return }
 		guard AppDelegate.isFixedWidth(new) else { return NSSound.beep() }
 		// The system's own has no name that could be asked for.
-		if new.fontName != old.fontName { fontName = new.fontName.hasPrefix(".") ? nil : new.fontName }
+		if new.fontName != old.fontName { setFont(new.fontName.hasPrefix(".") ? nil : new.fontName, of: fontPanelKind) }
 		if new.pointSize != fontSize { fontSize = new.pointSize }
 	}
 
@@ -317,7 +327,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	/// `blank` is an empty window that this one replaces.
     private func add(_ session: Session, inPlaceOf blank: DocumentWindowController? = nil) {
         let controller = DocumentWindowController(session: session, fontSize: fontSize)
-		controller.setFont(fontName)
         controller.onClose = { [weak self] closed in
             self?.controllers.removeAll { $0 === closed }
         }

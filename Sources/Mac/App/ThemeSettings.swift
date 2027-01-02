@@ -4,13 +4,16 @@ import RawEditEditor
 import RawEditSession
 import RawEditViews
 
-/// Settings > Theme: the colours of the text, for light and dark windows.
+/// Settings > Theme: the colours and letters of the text, for light and dark windows, for all files or for one kind of them.
 @MainActor
 final class ThemeSettings: NSObject, SettingsPage {
 	let title = "Theme", symbol = "paintpalette"
 	let view = NSView()
 	private weak var app: AppDelegate?
 
+	/// What is set here: the common theme, or that of one kind.
+	let kinds = NSPopUpButton()
+	let reset = NSButton(title: "Same as All Files", target: nil, action: nil)
 	let look = NSSegmentedControl(labels: ["Light", "Dark"], trackingMode: .selectOne, target: nil, action: nil)
 	let themes = NSPopUpButton()
 	let fonts = NSPopUpButton()
@@ -20,6 +23,24 @@ final class ThemeSettings: NSObject, SettingsPage {
 	private(set) var faces: [EditorPalette.Part: NSPopUpButton] = [:]
 	/// A piece of code in these colours.
 	private let sample: EditorPanel
+
+	private static let names: [FileKind: String] = [
+		.text: "Plain Text", .swift: "Swift", .javaScript: "JavaScript", .html: "HTML", .css: "CSS", .xml: "XML", .json: "JSON",
+		.markdown: "Markdown", .shell: "Shell Scripts", .conf: "Configuration Files",
+	]
+	/// The names of files of each kind, and what is shown of it.
+	private static let samples: [FileKind: (path: String, code: String)] = [
+		.text: ("sample.txt", "A plain text has no syntax, only a name.\n\nThe colours of the text, the background, the cursor's line and\nthe same words are seen here: name, 10240, \"notes.txt\".\n"),
+		.javaScript: ("sample.js", "// What a file is made of.\nimport { read } from \"./files.js\";\n\nexport class Document {\n\tconstructor(name) {\n\t\tthis.name = name;\n\t\tthis.size = 10240;\n\t}\n\n\tdescribe() {\n\t\treturn `${this.name}: ${this.size}`;\n\t}\n}\n"),
+		.html: ("sample.html", "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n\t<title>A name</title>\n\t<style>\n\t\tbody { margin: 20px; color: #333; }\n\t</style>\n</head>\n<body>\n\t<!-- A comment. -->\n\t<p class=\"name\">Notes &amp; more</p>\n</body>\n</html>\n"),
+		.css: ("sample.css", "/* A comment. */\n@media (max-width: 600px) {\n\t.name > a:hover {\n\t\tcolor: #3366FF;\n\t\tmargin: 0 1.5em;\n\t\tbackground: url(\"paper.png\");\n\t}\n}\n"),
+		.xml: ("sample.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- A comment. -->\n<document size=\"10240\">\n\t<name>notes.txt</name>\n\t<text><![CDATA[a < b]]></text>\n</document>\n"),
+		.json: ("sample.json", "{\n\t\"name\": \"notes.txt\",\n\t\"size\": 10240,\n\t\"open\": true,\n\t\"pages\": [\n\t\t{ \"title\": \"First\", \"next\": null }\n\t]\n}\n"),
+		.markdown: ("sample.md", "# A name\n\nSome *slanted* and **bold** text with `code` and\na [link](https://example.com).\n\n- One\n- Two\n\n```swift\nlet name = \"notes.txt\"\n```\n"),
+		.shell: ("sample.sh", "#!/bin/sh\n# A comment.\nname=\"notes.txt\"\n\nif [ -f \"$name\" ]; then\n\techo \"${name}: $(wc -c < \"$name\")\"\nelse\n\texit 1\nfi\n"),
+		.conf: ("sample.conf", "# A comment.\n[document]\nname = \"notes.txt\"\nsize = 10240\nopen = true\n\n[pages]\nfirst: 1\n"),
+	]
+	private var shownSample: FileKind? = .swift
 
 	private static let code = """
 		import Foundation
@@ -54,6 +75,20 @@ final class ThemeSettings: NSObject, SettingsPage {
 		sample = EditorPanel(session: session, fontSize: 12)
 		sample.showsScroller = false
 		super.init()
+
+		kinds.addItem(withTitle: "All Files")
+		kinds.menu?.addItem(.separator())
+		for kind in FileKind.allCases {
+			kinds.addItem(withTitle: "")
+			kinds.lastItem?.representedObject = kind.rawValue
+		}
+		kinds.target = self
+		kinds.action = #selector(kindChosen(_:))
+		reset.target = self
+		reset.action = #selector(resetChosen(_:))
+		reset.toolTip = "Gives up the colours and fonts that only these files have"
+		let kindRow = SettingsWindow.row([NSTextField(labelWithString: "Theme of:"), kinds, reset])
+		kindRow.alignment = .centerY
 
 		look.target = self
 		look.action = #selector(lookChosen(_:))
@@ -127,17 +162,39 @@ final class ThemeSettings: NSObject, SettingsPage {
 		box.widthAnchor.constraint(equalToConstant: 640).isActive = true
 		box.heightAnchor.constraint(equalToConstant: 210).isActive = true
 		let stack = SettingsWindow.column([
-			fontRow, top, middle, box,
-			SettingsWindow.note("The theme “RawEdit” has the system's own colours. The terminal version keeps the colours of the terminal.", width: 600),
+			kindRow, fontRow, top, middle, box,
+			SettingsWindow.note("A kind of file without a theme of its own looks like all files. The size of the font is the same everywhere. The theme “RawEdit” has the system's own colours. The terminal version keeps the colours of the terminal.", width: 600),
 		])
 		stack.spacing = 16
 		SettingsWindow.fill(view, with: stack)
 	}
 
 	private var isDark: Bool { look.selectedSegment == 1 }
-	private var colours: [String: String] { app?.settings.colours(isDark: isDark) ?? [:] }
+	/// Nil for all files.
+	private var kind: FileKind? { (kinds.selectedItem?.representedObject as? String).flatMap(FileKind.init) }
+	private var colours: [String: String] { app?.settings.colours(isDark: isDark, of: kind) ?? [:] }
+
+	/// Marks the kinds that have something of their own, and shows a piece of the chosen one.
+	private func showKind() {
+		guard let app else { return }
+		for item in kinds.itemArray {
+			guard let kind = (item.representedObject as? String).flatMap(FileKind.init) else { continue }
+			item.title = (ThemeSettings.names[kind] ?? kind.rawValue) + (app.settings.hasTheme(kind) ? "  •" : "")
+		}
+		reset.isEnabled = kind.map { app.settings.hasTheme($0) } ?? false
+		let shown = kind ?? .swift
+		guard shown != shownSample else { return }
+		shownSample = shown
+		let (path, code) = ThemeSettings.samples[shown] ?? ("sample.swift", ThemeSettings.code)
+		let editor = sample.session.editor
+		_ = try? sample.session.replaceContent(with: Array(code.utf8))
+		editor.chooseLanguage(forPath: path)
+		if let word = code.range(of: "name") { try? editor.goTo(offset: code.utf8.distance(from: code.startIndex, to: word.lowerBound)) }
+		_ = try? editor.markWord()
+	}
 
 	func update() {
+		showKind()
 		let isDark = isDark, colours = colours
 		let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
 		var palette = EditorPalette.system(isDark: isDark)
@@ -159,7 +216,8 @@ final class ThemeSettings: NSObject, SettingsPage {
 	}
 
 	private func showFont(_ app: AppDelegate) {
-		sample.fontName = app.fontName
+		let kind = kind, chosen = kind.map { app.settings.fontName(of: $0) } ?? (app.fontName ?? ""), name = app.fontName(of: kind)
+		sample.fontName = name
 		sample.fontSize = app.fontSize
 		showLetters(app)
 		fontSize.value = Int(app.fontSize.rounded())
@@ -169,19 +227,23 @@ final class ThemeSettings: NSObject, SettingsPage {
 			item.representedObject = name
 			menu.addItem(item)
 		}
-		add("System", nil)
+		if kind != nil {
+			add("Same as All Files", nil)
+			menu.addItem(.separator())
+		}
+		add("System", "")
 		menu.addItem(.separator())
 		// A single face, chosen in the system's panel, or a family that does not say it is of fixed width.
-		if let name = app.fontName, !AppDelegate.fixedFamilies.contains(name) { add(app.fontTitle, name) }
+		if chosen != nil, let name, !AppDelegate.fixedFamilies.contains(name) { add(app.fontTitle(of: kind), name) }
 		for family in AppDelegate.fixedFamilies { add(family, family) }
 		menu.addItem(.separator())
 		menu.addItem(NSMenuItem(title: "Other…", action: nil, keyEquivalent: ""))
 		fonts.menu = menu
-		fonts.select(menu.items.first { $0.representedObject as? String == app.fontName && !$0.isSeparatorItem })
+		fonts.select(menu.items.first { $0.representedObject as? String == chosen && !$0.isSeparatorItem })
 	}
 
 	private func showLetters(_ app: AppDelegate) {
-		let fonts = app.tokenFonts
+		let fonts = app.tokenFonts(of: kind)
 		sample.tokenFonts = fonts
 		for (part, popup) in families {
 			guard let token = part.token, let face = faces[part] else { continue }
@@ -193,7 +255,7 @@ final class ThemeSettings: NSObject, SettingsPage {
 				popup.selectItem(at: 0)
 			}
 			face.removeAllItems()
-			face.addItems(withTitles: LetterFont.faces(ofFamily: chosen.family ?? app.fontFamily))
+			face.addItems(withTitles: LetterFont.faces(ofFamily: chosen.family ?? app.fontFamily(of: kind)))
 			let name = chosen.face ?? "Regular"
 			if face.item(withTitle: name) == nil { face.insertItem(withTitle: name, at: 0) }
 			face.selectItem(withTitle: name)
@@ -210,23 +272,31 @@ final class ThemeSettings: NSObject, SettingsPage {
 		guard let app, let part = families.first(where: { $0.value === sender })?.key else { return }
 		var chosen = letters(part)
 		// The style stays, if the other family has it.
-		if let face = chosen.face, !LetterFont.faces(ofFamily: chosen.family ?? app.fontFamily).contains(face) { chosen.face = nil }
-		app.setFont(chosen, for: part)
+		if let face = chosen.face, !LetterFont.faces(ofFamily: chosen.family ?? app.fontFamily(of: kind)).contains(face) { chosen.face = nil }
+		app.setFont(chosen, for: part, of: kind)
 	}
 
 	@objc func faceChosen(_ sender: NSPopUpButton) {
 		guard let app, let part = faces.first(where: { $0.value === sender })?.key else { return }
-		app.setFont(letters(part), for: part)
+		app.setFont(letters(part), for: part, of: kind)
 	}
 
 	@objc func fontChosen(_ sender: Any?) {
 		guard let app, let item = fonts.selectedItem else { return }
 		if item === fonts.lastItem {
 			showFont(app)
-			app.showFonts(sender)
-		} else {
-			app.setFont(item.representedObject as? String)
+			app.showFonts(sender, of: kind)
+		} else if let name = item.representedObject as? String {
+			app.setFont(name.isEmpty ? nil : name, of: kind)
+		} else if let kind {
+			app.changeTheme { $0.setFontName(nil, of: kind) }
 		}
+	}
+
+	@objc func kindChosen(_ sender: Any?) { update() }
+
+	@objc func resetChosen(_ sender: Any?) {
+		if let kind { app?.changeTheme { $0.removeTheme(of: kind) } }
 	}
 
 	@objc func lookChosen(_ sender: Any?) { update() }
@@ -235,13 +305,15 @@ final class ThemeSettings: NSObject, SettingsPage {
 	@objc func themeChosen(_ sender: Any?) {
 		guard EditorTheme.all.indices.contains(themes.indexOfSelectedItem) else { return }
 		let theme = EditorTheme.all[themes.indexOfSelectedItem]
-		app?.setColours(light: theme.light, dark: theme.dark)
+		app?.setColours(light: theme.light, dark: theme.dark, of: kind)
 	}
 
 	@objc func colourChosen(_ sender: NSColorWell) {
 		guard let app, let part = wells.first(where: { $0.value === sender })?.key else { return }
 		var changed = colours
 		changed[part.rawValue] = EditorPalette.text(of: sender.color.cgColor)
-		app.setColours(light: isDark ? app.settings.colours(isDark: false) : changed, dark: isDark ? changed : app.settings.colours(isDark: true))
+		app.setColours(
+			light: isDark ? app.settings.colours(isDark: false, of: kind) : changed,
+			dark: isDark ? changed : app.settings.colours(isDark: true, of: kind), of: kind)
 	}
 }

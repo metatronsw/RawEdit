@@ -45,6 +45,10 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 	var onToggleEndMarks: (() -> Void)?
 	/// So is what helps with code (see `CodeAids`). False: it is no such command.
 	var onToggleAid: ((Command) -> Bool)?
+	/// The file is of another kind than before, which can have another theme.
+	var onKindChanged: ((DocumentWindowController) -> Void)?
+	var fileKind: FileKind { FileKind(editor.fileLanguage) }
+	private lazy var shownKind = fileKind
 	/// The user chose what is shown of files of this kind.
 	var onPageMode: ((PageKind, MarkdownSplitPanel.Mode) -> Void)?
 	/// The user chose light or dark for a web page.
@@ -171,6 +175,10 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		titleField?.toolTip = status.isModified ? ChangeMark.times(status) : nil
 		if hasFindPanel { findPanel.update() }
 		if session.document.path != pagePath { pathChanged() }
+		if fileKind != shownKind {
+			shownKind = fileKind
+			onKindChanged?(self)
+		}
 		pageStateChanged()
 		setChosenTags()
 
@@ -199,7 +207,6 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 	}
 
 	/// Of the text only; nil is the system's own fixed-width font.
-	func setFont(_ name: String?) { panel.fontName = name }
 
 	// MARK: The page beside the text
 

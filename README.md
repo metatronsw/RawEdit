@@ -197,12 +197,15 @@ version only reads it. It can be edited by hand, everything in it can be left ou
               "keepIndentation": true, "droppedFiles": "cursor" },
   "files": { "memory": "automatic", "memoryLimit": "10M", "autosave": "pause", "autosaveSeconds": 30,
              "safeSave": false, "journal": true },
+  "theme": { "dark": { "keyword": "#FF7EB6" }, "fonts": { "comment": { "style": "Italic" } },
+             "kinds": { "html": { "font": "Menlo", "dark": { "paper": "#002B36", "ink": "#93A1A1" } } } },
   "shortcuts": { "duplicateLine": ["cmd+d", "ctrl+d"], "deleteLine": ["ctrl+shift+k"] }
 }
 ```
 
 `memory` is `automatic`, `always` or `never`; `autosave` is `off`, `pause` (after so many seconds without an edit) or
-`interval`; `folding` is `off`, `triangle` or `ribbon`, `droppedFiles` is `cursor` or `mouse`, and `sameWordsDelay` is in milliseconds. A shortcut has the keys of one function, any number of them; `ctrl`, `alt`, `shift` and `cmd` (which a
+`interval`; `folding` is `off`, `triangle` or `ribbon`, `droppedFiles` is `cursor` or `mouse`, and `sameWordsDelay` is in milliseconds. Under `kinds` are the themes of single kinds of files: `text`, `swift`, `javaScript`, `html`, `css`, `xml`,
+`json`, `markdown`, `shell`, `conf`. What one has there (`light`, `dark`, `fonts`, `font`) counts for it in place of the common one. A shortcut has the keys of one function, any number of them; `ctrl`, `alt`, `shift` and `cmd` (which a
 terminal never gets) go in front. The terminal version has no folding, none of the other things in the last line under
 `editor`, and no keys of its own for working on lines: those can be given here (`deleteLine`, `duplicateLine`,
 `moveLineUp`, `comment`, `sortLines`, `autoIndent`, …).
@@ -279,7 +282,8 @@ cannot be saved.
 
 **Settings > Theme** sets the font of the text, for every window and remembered: any installed one of fixed width, since
 the text is drawn in a grid. Comments, keywords and other kinds of words can have a font and a style of their own, in
-the same size. A new window has the place and size of the one used last, also in the next run.
+the same size. **Theme of** at the top chooses what all this is for: all files, or one kind of them (Swift, HTML, Markdown,
+plain text …), which then has colours and fonts of its own until **Same as All Files** gives them up. A new window has the place and size of the one used last, also in the next run.
 
 Finding and replacing have a small window that stays open while **Next** and
 **Prev** go from hit to hit. It counts the matches in the background: by itself in
