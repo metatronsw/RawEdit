@@ -1790,6 +1790,35 @@ public final class Editor {
         cursor = try offset(atColumn: max(column - gutterWidth + horizontalScroll, 0), in: cache[index])
     }
 
+	/// Where a click at a frame position would put the cursor, and the cell there. Nothing changes.
+	public func place(atColumn column: Int, row: Int) throws -> (offset: Int, column: Int, row: Int) {
+		sync()
+		let row = min(max(row, 0), max(height, drawnRows) - 1)
+		if mode == .hex {
+			let b = hexBytesPerRow
+			let isText = column >= asciiStart
+			var i = 0
+			if isText { i = min(column - asciiStart, b - 1) } else { while i + 1 < b, hexColumn(i + 1) <= column { i += 1 } }
+			let first = topOffset / b * b
+			let offset = min(first + row * b + i, document.count)
+			let inRow = offset % b
+			return (offset, isText ? asciiStart + inRow : hexColumn(inRow), max(offset - first, 0) / b)
+		}
+		let top = try rowIndex(for: topOffset)
+		let index = try rowIndex(top, offsetBy: row)
+		let found = cache[index]
+		let offset = try offset(atColumn: max(column - gutterWidth + horizontalScroll, 0), in: found)
+		// (Looking for the row may have put others before it.)
+		let first = try rowIndex(for: topOffset)
+		return (offset, gutterWidth + max(try self.column(of: offset, in: found) - horizontalScroll, 0), index - first)
+	}
+
+	/// Puts the cursor there, with nothing selected and no others, and leaves the view where it is.
+	public func placeCursor(at offset: Int) {
+		sync()
+		setSelection(anchor: nil, cursor: min(max(offset, 0), document.count))
+	}
+
 	/// A click on a sign for folding, or on the one after a folded line.
 	private func clickFolds(column: Int, row: Int, extend: Bool) throws -> Bool {
 		if extend { return clickWasFold }

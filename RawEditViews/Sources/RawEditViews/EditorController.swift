@@ -313,6 +313,25 @@ public final class EditorController {
 		refresh()
 	}
 
+	/// Whether something can be put into the document now.
+	public var takesContent: Bool {
+		if case .none = session.interaction { return !session.isReadOnly }
+		return false
+	}
+
+	/// Puts the content of files at the cursor as if it was pasted, or at `offset` (see `Session.content(ofFiles:)`): one
+	/// step to undo. Returns how many characters the document's encoding does not have.
+	@discardableResult
+	public func insertFiles(_ paths: [String], at offset: Int? = nil) throws -> Int {
+		guard takesContent else { return 0 }
+		let (bytes, lost) = try session.content(ofFiles: paths)
+		guard !bytes.isEmpty else { return 0 }
+		finishComposing()
+		if let offset { editor.placeCursor(at: offset) }
+		perform(.pasteRaw(bytes: bytes))
+		return lost
+	}
+
 	// MARK: Input methods
 
 	/// An input method is working on text that the document does not have yet.

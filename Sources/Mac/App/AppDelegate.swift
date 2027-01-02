@@ -395,7 +395,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         Files
           ⌘N  new          ⌘O  open          ⌘S  save          ⇧⌘S  save as          ⌘W  close
-          Files can also be dropped on a window; File > Open Recent has the last ones.
+          File > Open Recent has the last ones; files dropped on the icon in the Dock are opened too.
+          A file dropped on a window: its content goes to the cursor, with ⌥ to the mouse (Settings > Editor).
           Save As can write another encoding: the text is converted, and undo begins anew. It asks first if
           there are characters that the encoding does not have.
 

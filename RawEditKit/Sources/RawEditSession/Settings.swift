@@ -138,6 +138,11 @@ public struct Settings {
 		get { bool("editor", "keepIndentation") }
 		set { self["editor", "keepIndentation"] = newValue }
 	}
+	/// Where the content of a file goes that is dropped on a window. (Not in the terminal.)
+	public var droppedFiles: DropPlace? {
+		get { (self["editor", "droppedFiles"] as? String).flatMap(DropPlace.init) }
+		set { self["editor", "droppedFiles"] = newValue?.rawValue }
+	}
 	/// An opening bracket brings its closing one along.
 	public var closingBrackets: Bool? {
 		get { bool("editor", "closingBrackets") }

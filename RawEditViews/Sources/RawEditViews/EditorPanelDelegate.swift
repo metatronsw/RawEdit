@@ -19,6 +19,9 @@ public protocol EditorPanelDelegate: AnyObject {
 	/// A save that takes long; called on the main thread, which it keeps busy.
 	func editorPanel(_ panel: EditorPanel, showProgress text: String)
 	func editorPanel(_ panel: EditorPanel, droppedFiles paths: [String])
+	/// The same with the place that `EditorPanel.dropPlace` and the keys say; nil: the cursor's. Without it the one above
+	/// is called. `panel.controller.insertFiles` puts their content there.
+	func editorPanel(_ panel: EditorPanel, droppedFiles paths: [String], at offset: Int?)
 	func editorPanelShowHelp(_ panel: EditorPanel)
 	/// Lets the program carry out a command itself. True: it did, the panel does nothing.
 	func editorPanel(_ panel: EditorPanel, handles command: Command) -> Bool
@@ -31,6 +34,9 @@ extension EditorPanelDelegate {
 	public func editorPanelDidScroll(_ panel: EditorPanel) {}
 	public func editorPanel(_ panel: EditorPanel, showProgress text: String) {}
 	public func editorPanel(_ panel: EditorPanel, droppedFiles paths: [String]) {}
+	public func editorPanel(_ panel: EditorPanel, droppedFiles paths: [String], at offset: Int?) {
+		editorPanel(panel, droppedFiles: paths)
+	}
 	public func editorPanelShowHelp(_ panel: EditorPanel) {}
 	public func editorPanel(_ panel: EditorPanel, handles command: Command) -> Bool { false }
 }

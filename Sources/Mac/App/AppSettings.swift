@@ -16,6 +16,8 @@ struct CodeAids: Equatable {
 	var closingBrackets = true
 	/// Return indents the new line like the one before it.
 	var keepIndentation = true
+	/// Where the content of a dropped file goes; with Option to the other place.
+	var droppedFiles = DropPlace.cursor
 	/// What folds when it is switched on again.
 	var usedFolding = FoldingStyle.ribbon
 
@@ -29,6 +31,7 @@ struct CodeAids: Equatable {
 		if let value = settings.sameWordsDelay { sameWordsDelay = value }
 		if let value = settings.closingBrackets { closingBrackets = value }
 		if let value = settings.keepIndentation { keepIndentation = value }
+		if let value = settings.droppedFiles { droppedFiles = value }
 	}
 
 	/// Switches what the command does. False if it is none of these.
@@ -192,6 +195,7 @@ extension AppDelegate {
 			if new.sameWordsDelay != old.sameWordsDelay { $0.sameWordsDelay = new.sameWordsDelay }
 			if new.closingBrackets != old.closingBrackets { $0.closingBrackets = new.closingBrackets }
 			if new.keepIndentation != old.keepIndentation { $0.keepIndentation = new.keepIndentation }
+			if new.droppedFiles != old.droppedFiles { $0.droppedFiles = new.droppedFiles }
 		}
 	}
 

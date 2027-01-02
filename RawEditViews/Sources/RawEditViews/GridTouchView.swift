@@ -18,7 +18,7 @@ public final class GridTouchView: UIView, TouchSelectionHost {
 	private(set) var selecting: TouchSelection!
 	private var grid: Frame?
 	private var state = GridPainter.State()
-	var isEditable = true {
+	public var isEditable = true {
 		didSet { if isEditable != oldValue, isFirstResponder { reloadInputViews() } }
 	}
 
@@ -578,8 +578,8 @@ extension GridTouchView: UITextInput, UIPointerInteractionDelegate {
 }
 #endif
 
-// Older SDKs do not say that this is only called on the main thread. (See `GridView`.)
-#if canImport(UIKit) && compiler(>=6.0)
+// The SDKs before Swift 6.1 do not say that this is only called on the main thread. (See `GridView`.)
+#if canImport(UIKit) && compiler(>=6.0) && !compiler(>=6.1)
 extension GridTouchView: @preconcurrency UIAccessibilityReadingContent {}
 #elseif canImport(UIKit)
 extension GridTouchView: UIAccessibilityReadingContent {}

@@ -81,6 +81,9 @@ private func makeApp(_ path: String) -> AppDelegate {
 	editor.wordDelay.value = 1200
 	editor.brackets.state = .off
 	editor.lookChosen(nil)
+	#expect(first.panel.dropPlace == .cursor && editor.drops.map(\.state) == [.on, .off] && app.settings.droppedFiles == nil)
+	editor.dropChosen(editor.drops[1])
+	#expect(first.panel.dropPlace == .mouse && editor.drops.map(\.state) == [.off, .on] && app.settings.droppedFiles == .mouse)
 	app.toggleLineNumbers()
 	#expect(editor.lineNumbers.state == .off, "the window follows the menu")
 	#expect(first.panel.wordDelay == 1.2)

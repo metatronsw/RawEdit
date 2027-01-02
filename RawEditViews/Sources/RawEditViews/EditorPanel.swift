@@ -170,6 +170,10 @@ public final class EditorPanel: NSView, EditorSurface, EditorControllerDelegate,
 		set { gridView.onKey = newValue }
 	}
 
+	/// For a program that puts the content of dropped files into the document: where it goes, which a mark shows while they
+	/// are over the panel. With Option held down it is the other place. Nil: no mark, the files are only passed on.
+	public var dropPlace: DropPlace?
+
 	// MARK: Showing the document
 
 	/// The editor has the keyboard.
@@ -294,9 +298,18 @@ public final class EditorPanel: NSView, EditorSurface, EditorControllerDelegate,
 		// Asked while the first responder is changing: look again when it has.
 		Task { @MainActor [weak self] in self?.refresh() }
 	}
-	public func gridView(_ view: GridView, openFiles paths: [String]) {
-		delegate?.editorPanel(self, droppedFiles: paths)
+	public func gridView(_ view: GridView, openFiles paths: [String], column: Int, row: Int, withOption: Bool) {
+		let offset = dropPlace(withOption) == .mouse ? try? editor.place(atColumn: column, row: row).offset : nil
+		delegate?.editorPanel(self, droppedFiles: paths, at: offset)
 	}
+	public func gridView(_ view: GridView, dropMarkAtColumn column: Int, row: Int, withOption: Bool) -> GridView.DropMark {
+		guard let place = dropPlace(withOption) else { return .none }
+		guard controller.takesContent else { return .refused }
+		if place == .cursor { return .cursor }
+		guard let cell = try? editor.place(atColumn: column, row: row) else { return .none }
+		return .cell(column: cell.column, row: cell.row)
+	}
+	private func dropPlace(_ withOption: Bool) -> DropPlace? { withOption ? dropPlace?.other : dropPlace }
 	public func gridViewShowHelp(_ view: GridView) { delegate?.editorPanelShowHelp(self) }
 	public func gridViewPaste(_ view: GridView) { controller.pasteFromPasteboard() }
 	public func gridView(_ view: GridView, compose text: ComposedText?) -> Bool { controller.compose(text) }

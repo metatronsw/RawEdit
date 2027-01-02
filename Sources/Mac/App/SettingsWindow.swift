@@ -331,6 +331,7 @@ final class EditorSettings: NSObject, SettingsPage {
 	let wordDelay = NumberField(0...5000, label: "Milliseconds before the same words are lit up", step: 100)
 	let brackets = NSButton(checkboxWithTitle: "An opening bracket brings its closing one along:  ( )  [ ]  { }", target: nil, action: nil)
 	let keepIndent = NSButton(checkboxWithTitle: "Return indents the new line like the one before it", target: nil, action: nil)
+	private(set) var drops: [NSButton] = []
 	let pinned = NSButton(checkboxWithTitle: "Enclosing lines of code stay at the top, up to", target: nil, action: nil)
 	let pinnedCount = NumberField(1...20, label: "Most lines kept at the top")
 
@@ -349,6 +350,11 @@ final class EditorSettings: NSObject, SettingsPage {
 			box.target = self
 			box.action = #selector(lookChosen(_:))
 		}
+		for (index, title) in ["At the cursor", "Where the mouse is"].enumerated() {
+			let choice = NSButton(radioButtonWithTitle: title, target: self, action: #selector(dropChosen(_:)))
+			choice.tag = index
+			drops.append(choice)
+		}
 		folding.setAccessibilityLabel("Folding")
 		let form = SettingsWindow.form([
 			("Tab width:", SettingsWindow.row([tabWidth.view, NSTextField(labelWithString: "columns")])),
@@ -357,6 +363,10 @@ final class EditorSettings: NSObject, SettingsPage {
 				SettingsWindow.note("For the Tab key and for indenting lines. Text that is there already stays as it is."),
 			])),
 			("Typing:", SettingsWindow.column([keepIndent, brackets])),
+			("Dropped files:", SettingsWindow.column([
+				SettingsWindow.row(drops),
+				SettingsWindow.note("The content of a file dropped on a window goes there; with ⌥ held down, to the other place."),
+			])),
 			("Show:", SettingsWindow.column([lineNumbers, endMarks])),
 			("Highlight:", SettingsWindow.column([
 				cursorLine, SettingsWindow.row([sameWords, wordDelay.view, NSTextField(labelWithString: "ms")]),
@@ -387,11 +397,18 @@ final class EditorSettings: NSObject, SettingsPage {
 		wordDelay.value = aids.sameWordsDelay
 		wordDelay.isEnabled = aids.sameWords
 		keepIndent.state = aids.keepIndentation ? .on : .off
+		for choice in drops { choice.state = DropPlace.allCases[choice.tag] == aids.droppedFiles ? .on : .off }
 		brackets.state = aids.closingBrackets ? .on : .off
 	}
 
 	private func indentChanged() { app?.setIndentation(width: tabWidth.value, spaces: indents[1].state == .on) }
 	@objc func indentChosen(_ sender: NSButton) { indentChanged() }
+	@objc func dropChosen(_ sender: NSButton) {
+		guard let app else { return }
+		var aids = app.aids
+		aids.droppedFiles = DropPlace.allCases[sender.tag]
+		app.setAids(aids)
+	}
 	@objc func lookChosen(_ sender: Any?) {
 		guard let app else { return }
 		// (All of it first: each change shows the page anew.)

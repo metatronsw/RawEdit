@@ -365,7 +365,56 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
         memoryOptions = currentMemoryOptions
     }
 
-	func editorPanel(_ panel: EditorPanel, droppedFiles paths: [String]) { onOpenFiles?(paths) }
+	/// More than this is asked about before it goes into the document: all of it is kept in memory and in the journal.
+	static let dropLimit = 64 << 20
+
+	/// The content of dropped files goes into the document.
+	func editorPanel(_ panel: EditorPanel, droppedFiles paths: [String], at offset: Int?) {
+		do {
+			// (Each of several cursors gets all of it.)
+			let size = try Session.size(ofFiles: paths), copies = offset == nil ? editor.caretCount : 1
+			guard size > DocumentWindowController.dropLimit / copies else { return insertFiles(paths, at: offset) }
+			let alert = NSAlert()
+			let name = paths.count == 1 ? "“\((paths[0] as NSString).lastPathComponent)”" : "\(paths.count) files"
+			alert.messageText = "Insert \(name) into this document?"
+			alert.informativeText = "\(humanSize(size))\(copies > 1 ? " at each of \(copies) cursors" : "") would be kept in memory and in the edit journal, and the window does not answer until it is done."
+			alert.addButton(withTitle: "Insert")
+			alert.addButton(withTitle: paths.count == 1 ? "Open in New Window" : "Open in New Windows")
+			alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1B}"
+			alert.beginSheetModal(for: window) { [weak self] response in
+				switch response {
+				case .alertFirstButtonReturn: self?.insertFiles(paths, at: offset)
+				case .alertSecondButtonReturn: self?.onOpenFiles?(paths)
+				default: break
+				}
+			}
+		} catch {
+			sayDropFailed(paths, error)
+		}
+	}
+
+	private func insertFiles(_ paths: [String], at offset: Int?) {
+		do {
+			let lost = try panel.controller.insertFiles(paths, at: offset)
+			window.makeFirstResponder(panel.gridView)
+			guard lost > 0 else { return }
+			session.message = "\(lost) characters that \(editor.encoding.displayName) does not have became ?"
+			refresh()
+		} catch {
+			sayDropFailed(paths, error)
+		}
+	}
+
+	private func sayDropFailed(_ paths: [String], _ error: Error) {
+		let path = (error as NSError).userInfo[NSFilePathErrorKey] as? String
+		var isFolder: ObjCBool = false
+		if let path, FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue {
+			session.message = "“\((path as NSString).lastPathComponent)” is a folder: only files can be inserted"
+		} else {
+			session.message = "Nothing was inserted: \(error.localizedDescription)"
+		}
+		refresh()
+	}
 	func editorPanelShowHelp(_ panel: EditorPanel) { onShowHelp?() }
 
     // MARK: Questions
@@ -570,6 +619,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		panel.gridView.putsSeveralCarets = true
 		editor.closesBrackets = aids.closingBrackets
 		editor.keepsIndentation = aids.keepIndentation
+		panel.dropPlace = aids.droppedFiles
 		panel.wordDelay = Double(aids.sameWordsDelay) / 1000
 		refresh()
 	}

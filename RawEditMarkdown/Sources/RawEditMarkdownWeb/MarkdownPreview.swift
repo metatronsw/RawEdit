@@ -189,17 +189,13 @@ public final class MarkdownPreview: NSView, MarkdownPage {
 		if isRepeated { hasFailed = true } else { loadFrame() }
 	}
 
-	// Named for the system explicitly: the type of the handler differs between SDKs.
-	@objc(webView:decidePolicyForNavigationAction:decisionHandler:)
-	public func webView(
-		_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
-		decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
-	) {
+	// The asynchronous form: that of the other one's handler differs between SDKs.
+	public func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
 		let url = action.request.url
 		// Only our own frame is ever loaded.
-		if action.navigationType == .other, url?.scheme == "about" { return decisionHandler(.allow) }
-		decisionHandler(.cancel)
+		if action.navigationType == .other, url?.scheme == "about" { return .allow }
 		if action.navigationType == .linkActivated, let url { open(url) }
+		return .cancel
 	}
 
 	func open(_ url: URL) {
@@ -392,10 +388,10 @@ private final class ImageLoader: NSObject {
 }
 #endif
 
-// Older SDKs do not say that these are only called on the main thread.
+// The SDKs before Swift 6.1 do not say that these are only called on the main thread.
 // Not inside the condition above: where that is false, Swift 5.9 would read this syntax
 // of Swift 6 and stop.
-#if canImport(AppKit) && compiler(>=6.0)
+#if canImport(AppKit) && compiler(>=6.0) && !compiler(>=6.1)
 extension MarkdownPreview: @preconcurrency WKNavigationDelegate {}
 extension ImageLoader: @preconcurrency WKURLSchemeHandler {}
 #elseif canImport(AppKit)

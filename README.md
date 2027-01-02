@@ -192,7 +192,7 @@ version only reads it. It can be edited by hand, everything in it can be left ou
   "editor": { "tabWidth": 4, "indentWithSpaces": false, "lineNumbers": true, "tildes": true,
               "syntaxColours": true, "wrap": "word", "folding": "ribbon", "enclosingLines": 5,
               "cursorLine": true, "sameWords": true, "sameWordsDelay": 500, "closingBrackets": true,
-              "keepIndentation": true },
+              "keepIndentation": true, "droppedFiles": "cursor" },
   "files": { "memory": "automatic", "memoryLimit": "10M", "autosave": "pause", "autosaveSeconds": 30,
              "safeSave": false, "journal": true },
   "shortcuts": { "duplicateLine": ["cmd+d", "ctrl+d"], "deleteLine": ["ctrl+shift+k"] }
@@ -200,7 +200,7 @@ version only reads it. It can be edited by hand, everything in it can be left ou
 ```
 
 `memory` is `automatic`, `always` or `never`; `autosave` is `off`, `pause` (after so many seconds without an edit) or
-`interval`; `folding` is `off`, `triangle` or `ribbon`, and `sameWordsDelay` is in milliseconds. A shortcut has the keys of one function, any number of them; `ctrl`, `alt`, `shift` and `cmd` (which a
+`interval`; `folding` is `off`, `triangle` or `ribbon`, `droppedFiles` is `cursor` or `mouse`, and `sameWordsDelay` is in milliseconds. A shortcut has the keys of one function, any number of them; `ctrl`, `alt`, `shift` and `cmd` (which a
 terminal never gets) go in front. The terminal version has no folding, none of the other things in the last line under
 `editor`, and no keys of its own for working on lines: those can be given here (`deleteLine`, `duplicateLine`,
 `moveLineUp`, `comment`, `sortLines`, `autoIndent`, …).
@@ -220,12 +220,15 @@ journal; the memory choices are remembered, are in **RawEdit > Settings** (⌘,)
 from the next file that is opened or reloaded), and **Help > RawEdit Keys** lists everything. The keys of the terminal
 version (Ctrl-S, Ctrl-F, Ctrl-G, Ctrl-H and the rest of the table above) work in
 the window as well. Files can be opened from
-the Finder, dropped on a window, chosen in **File > Open Recent**, or given on the command line with the options
+the Finder, dropped on the app's icon, chosen in **File > Open Recent**, or given on the command line with the options
 above:
 
 ```sh
 RawEdit.app/Contents/MacOS/RawEdit --hex FILE +120
 ```
+
+**A file dropped on a window** is not opened: its content is inserted at the cursor as if it was pasted, or with ⌥ held
+down where the mouse is; a mark shows the place. **Settings > Editor** swaps the two. Over 64 MB it asks first.
 
 **Save As** has the encoding beside the name and the folder: with another one than the file has, the text is converted
 (in the background, whatever its size), and what that encoding does not have is asked about first.

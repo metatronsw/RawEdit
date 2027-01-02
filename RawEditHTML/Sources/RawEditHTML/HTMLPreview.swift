@@ -302,14 +302,12 @@ public final class HTMLPreview: NSView {
 		if isRepeated { hasFailed = true } else { load() }
 	}
 
-	// Named for the system explicitly: the type of the handler differs between SDKs.
-	@objc(webView:decidePolicyForNavigationAction:preferences:decisionHandler:)
+	// The asynchronous form: that of the other one's handler differs between SDKs.
 	public func webView(
-		_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
-		decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
-	) {
+		_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences
+	) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
 		preferences.allowsContentJavaScript = runsScripts
-		decisionHandler(mayGo(action) ? .allow : .cancel, preferences)
+		return (mayGo(action) ? .allow : .cancel, preferences)
 	}
 
 	private func mayGo(_ action: WKNavigationAction) -> Bool {
@@ -507,10 +505,10 @@ extension HTMLPreview {
 }
 #endif
 
-// Older SDKs do not say that these are only called on the main thread.
+// The SDKs before Swift 6.1 do not say that these are only called on the main thread.
 // Not inside the condition above: where that is false, Swift 5.9 would read this syntax
 // of Swift 6 and stop.
-#if canImport(AppKit) && compiler(>=6.0)
+#if canImport(AppKit) && compiler(>=6.0) && !compiler(>=6.1)
 extension HTMLPreview: @preconcurrency WKNavigationDelegate, @preconcurrency WKUIDelegate {}
 extension PageServer: @preconcurrency WKURLSchemeHandler, @preconcurrency WKScriptMessageHandler {}
 #elseif canImport(AppKit)

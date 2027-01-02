@@ -10,7 +10,10 @@ public protocol GridViewDelegate: AnyObject {
     func gridViewDidResize(_ view: GridView)
     /// Having or losing the keyboard changes how the cursor is drawn.
     func gridViewFocusChanged(_ view: GridView)
-    func gridView(_ view: GridView, openFiles paths: [String])
+	/// Files were dropped at a cell.
+	func gridView(_ view: GridView, openFiles paths: [String], column: Int, row: Int, withOption: Bool)
+	/// Files are over a cell: what shows where they would go.
+	func gridView(_ view: GridView, dropMarkAtColumn column: Int, row: Int, withOption: Bool) -> GridView.DropMark
     func gridViewShowHelp(_ view: GridView)
     /// Paste from the system clipboard.
     func gridViewPaste(_ view: GridView)
@@ -22,6 +25,7 @@ public protocol GridViewDelegate: AnyObject {
 }
 
 extension GridViewDelegate {
+	public func gridView(_ view: GridView, dropMarkAtColumn column: Int, row: Int, withOption: Bool) -> GridView.DropMark { .none }
 	public func gridView(_ view: GridView, compose text: ComposedText?) -> Bool { false }
 	public func gridViewFinishComposing(_ view: GridView) {}
 }
@@ -30,6 +34,16 @@ extension GridViewDelegate {
 /// scroll wheel and turns them into commands; the drawing is left to a
 /// `FrameRenderer`, whose view fills this one.
 public final class GridView: NSView {
+	/// What shows where dropped files would go.
+	public enum DropMark: Equatable, Sendable {
+		/// They cannot be dropped now.
+		case refused
+		case none
+		/// At the cursor, if that is in view.
+		case cursor
+		case cell(column: Int, row: Int)
+	}
+
 	/// Which keys the view answers to by itself.
 	public enum Keys: Sendable {
 		/// The terminal version's keys (Ctrl with letters and arrows, F1, F3, F4, Insert)
@@ -59,6 +73,12 @@ public final class GridView: NSView {
             install(renderer)
         }
     }
+
+	/// Shows where dropped files would go.
+	let dropMark = NSView()
+	private var lastDragScroll = Date.distantPast
+	/// The keys that are held down while files are over the view. (A test says them itself.)
+	var dragKeys: () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags }
 
     private var scrollRemainderX: CGFloat = 0
     /// Text an input method is still composing, and what it has selected of it (UTF-16).
@@ -406,16 +426,67 @@ public final class GridView: NSView {
         return (urls ?? []).map { $0.path }
     }
 
-    public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        droppedPaths(sender).isEmpty ? [] : .copy
-    }
+	/// The cell under the files. The lines that stay at the top are not what is below them.
+	private func dropCell(_ sender: NSDraggingInfo) -> (column: Int, row: Int) {
+		let point = convert(sender.draggingLocation, from: nil), (column, row) = box.cell(at: point, topShift: topShift)
+		let last = box.cell(at: CGPoint(x: 0, y: bounds.height - 1), topShift: topShift).row
+		return (max(column, 0), min(max(row, pinnedRows), max(last, 0)))
+	}
 
-    public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let paths = droppedPaths(sender)
-        guard !paths.isEmpty else { return false }
-        delegate?.gridView(self, openFiles: paths)
-        return true
-    }
+	private func follow(_ sender: NSDraggingInfo) -> NSDragOperation {
+		guard !droppedPaths(sender).isEmpty else { return [] }
+		let option = dragKeys().contains(.option)
+		var (column, row) = dropCell(sender)
+		var mark = delegate?.gridView(self, dropMarkAtColumn: column, row: row, withOption: option) ?? .none
+		// At the top and bottom edge the text goes on. (This is called again and again, without the mouse moving too.)
+		if case .cell = mark {
+			let y = convert(sender.draggingLocation, from: nil).y, edge = renderer.cellSize.height
+			let rows = y < edge * CGFloat(pinnedRows + 1) ? -1 : y >= bounds.height - edge ? 1 : 0
+			if rows != 0, Date().timeIntervalSince(lastDragScroll) >= 0.05 {
+				lastDragScroll = Date()
+				send(.scrollRows(rows))
+				(column, row) = dropCell(sender)
+				mark = delegate?.gridView(self, dropMarkAtColumn: column, row: row, withOption: option) ?? .none
+			}
+		}
+		show(mark)
+		return mark == .refused ? [] : .copy
+	}
+
+	private func show(_ mark: DropMark) {
+		var cell: (column: Int, row: Int)?
+		switch mark {
+		case .cell(let column, let row): cell = (column, row)
+		case .cursor: cell = cursorCell
+		case .none, .refused: break
+		}
+		guard let cell else { return dropMark.isHidden = true }
+		if dropMark.superview == nil {
+			dropMark.wantsLayer = true
+			addSubview(dropMark)
+		}
+		dropMark.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+		var place = box.rect(column: cell.column, row: cell.row, topShift: topShift)
+		place.size.width = 3
+		place.origin.x = max(place.minX - 1, 0)
+		dropMark.frame = place
+		dropMark.isHidden = false
+	}
+
+	public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { follow(sender) }
+	public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { follow(sender) }
+	public override func draggingExited(_ sender: NSDraggingInfo?) { show(.none) }
+	public override func draggingEnded(_ sender: NSDraggingInfo) { show(.none) }
+
+	public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+		show(.none)
+		let paths = droppedPaths(sender), option = dragKeys().contains(.option), (column, row) = dropCell(sender)
+		guard !paths.isEmpty,
+			delegate?.gridView(self, dropMarkAtColumn: column, row: row, withOption: option) != .refused
+		else { return false }
+		delegate?.gridView(self, openFiles: paths, column: column, row: row, withOption: option)
+		return true
+	}
 }
 
 // MARK: Keys

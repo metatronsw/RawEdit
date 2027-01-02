@@ -55,6 +55,9 @@ panel.palette = { isDark in EditorPalette(paper: …, ink: …) }
 - **Mouse**: double click selects a word, triple click a line; dragging on extends by these. With
   `session.editor.allowsSeveralCarets` and `panel.gridView.putsSeveralCarets` it puts several cursors (Ctrl, Option or
   Ctrl-Shift).
+- **Dropped files**: passed on to the delegate (`droppedFiles`). With `panel.dropPlace` a mark shows where their content
+  would go, at the cursor or the mouse (with Option the other one), and `droppedFiles:at:` gets the place for
+  `panel.controller.insertFiles`.
 - **Read-only**: `session.isReadOnly`.
 - **Crashes**: `Document(bytes:journalPath:name:)` writes every edit to a journal; see
   the README of `RawEditKit`.

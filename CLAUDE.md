@@ -96,12 +96,21 @@ Hat Swift-csomag van egy tárban:
 - **a gyökér `Package.swift`**: a programok (`rawedit`, `RawEditMac`), a magra építve.
   A tesztjeik: `Tests/TerminalTests`, `Tests/MacTests`.
 
-**Xcode**: `RawEdit.xcodeproj`, `RawEdit` (Mac app), `Terminal`, `iOS` (bemutató app iPadre és iPhone-ra,
+**Xcode**: `RawEdit.xcodeproj`, `RawEdit` (Mac app), `App Store` (ugyanaz homokozóval, lásd lent), `Terminal`, `iOS` (bemutató app iPadre és iPhone-ra,
 `Sources/iOS`, csak itt fordul, `Package.swift`-ben nincs benne) és `Tests` sémával. Az
 Xcode maga fordít, a `RawEditKit`-et és a `RawEditViews`-t helyi csomagként húzza be. A `Sources/Mac` vagy a
 `Sources/Terminal` alá kívülről felvett új fájlt a projekthez is hozzá kell adni; a
 `RawEditKit` új fájljai maguktól megjelennek. Az Xcode-ban a terminálos program neve
 `rawedit-cli` (a `RawEdit` modullal ütközne egy kis- és nagybetűt nem különböztető lemezen).
+
+**App Store** (2027-01-02, a felhasználó döntése): külön target és séma ugyanazokból a forrásokból, a
+`Support/macOS/AppStore.entitlements`-szel; a `RawEdit` target homokozó nélkül marad. **Új Mac-forrást vagy csomagot mindkét
+targethez hozzá kell adni.** Mindkettő `RawEdit.app`-ot készít, ezért egymást felülírják a build mappában. A terminálos
+program egyikbe sem kerül: homokozóban, a Terminalból indítva egy megadott fájlt sem nyithat meg (kipróbálva). Homokozóban a
+beállításfájl az app saját mappájában van, és a lap nem éri el a mellette lévő képeket, stílusokat. Mentés ott nincs kipróbálva.
+
+**Xcode Cloud** újabb SDK-val fordít, mint az itteni: a WebKit `decidePolicyFor` kérdésére az `async` alak felel, mert annak a
+típusa mindkét SDK-ban ugyanaz; `@preconcurrency` megfelelés csak a 6.0-s fordítónak kell (`!compiler(>=6.1)`).
 
 **Swift-verziók**: a kódnak **5.9-cel (Xcode 15.2, a felhasználó régi Macje) és Swift 6-tal
 (máshol 6.3) is fordulnia kell** (a felhasználó kérése). A csomagleírók 5.9-esek;
@@ -584,6 +593,10 @@ VSCode-szerű IDE, de **külön modulokban**, amelyek a magot és más programot
   `editCarets`, vagy az `atEachCaret` kell hozzá. Egér (Mac): Ctrl + húzás minden szöveges sorba egyet (a felhasználó kérése),
   Ctrl-Shift-kattintás, Option + húzás, ⌃⇧↑ / ⌃⇧↓ az Xcode szerint. A nézetnek ne legyen `menu(for:)`-ja, mert a
   Ctrl-kattintást az vinné el.
+- **Ráhúzott fájl** (2027-01-02, a felhasználó döntése): az ablakba húzott fájl nem nyílik meg, a tartalma beszúródik,
+  üres ablakban is; alapból a kurzorhoz (mint a ⌘V), ⌥-tal az egérhez, a Settings > Editor lapon fordítva
+  (`droppedFiles`). `EditorPanel.dropPlace` nélkül (ThinkNodes) a panel csak továbbadja a fájlokat, jel nélkül. Az olvasás és
+  a kódolás: `Session.content(ofFiles:)`; 64 MB fölött kérdez (`dropLimit`). A beszúrójel saját kis nézet, nem a rajz része.
 - **Return** (`Brackets.swift`, `breakLine`): `keepsIndentation` (az appban alapból be), és a beállítástól független
   `.plainNewline` (⌥↩) és `.indentedNewline` (⌃↩).
 - **Embedded Swift**: hibát dobó záró blokknak ki kell írni a típusát (`{ () throws -> Void in …`).
@@ -728,8 +741,8 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 422 teszt (Swift Testing) hat csomagban (2027-01-02, macOS: mag 277, motor 30, nézet 32, HTML 13, Markdown
-  25, programok 45). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
+- `make test`: 428 teszt (Swift Testing) hat csomagban (2027-01-02, macOS: mag 277, motor 30, nézet 37, HTML 13, Markdown
+  25, programok 46). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az
