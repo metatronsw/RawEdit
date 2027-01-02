@@ -230,6 +230,10 @@ RawEdit.app/Contents/MacOS/RawEdit --hex FILE +120
 **A file dropped on a window** is not opened: its content is inserted at the cursor as if it was pasted, or with ⌥ held
 down where the mouse is; a mark shows the place. **Settings > Editor** swaps the two. Over 64 MB it asks first.
 
+**The App Store version** runs in the sandbox of macOS and can use only the files that you open yourself. **Settings >
+Folders** gives it whole folders, for the next runs too: files behind links open, and Markdown and HTML pages get their
+pictures and styles. When a page misses such a file, a line above it offers **Allow Folder…**.
+
 **Save As** has the encoding beside the name and the folder: with another one than the file has, the text is converted
 (in the background, whatever its size), and what that encoding does not have is asked about first.
 

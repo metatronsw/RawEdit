@@ -19,6 +19,13 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 	let split: MarkdownSplitPanel
 	/// The file the page was last set up for.
 	private var pagePath: String?
+	/// What the app may use in the sandbox; nil without one.
+	var folders: FolderAccess? { didSet { if folders !== oldValue { makePage() } } }
+	/// The sandbox refused a file of the page.
+	private(set) var isPageRefused = false
+	private var isFolderBarClosed = false
+	private(set) lazy var folderBar = FolderBar(target: self, allow: #selector(allowFolder(_:)), close: #selector(closeFolderBar(_:)))
+	private var folderBarHeight: NSLayoutConstraint?
 	var gridView: GridView { panel.gridView }
     let statusBar = StatusBarView()
     private var closeRequested = false
@@ -70,18 +77,25 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 
         let content = NSView()
         window.contentView = content
-        for view in [split, statusBar] as [NSView] {
+        for view in [folderBar, split, statusBar] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
+		let barHeight = folderBar.heightAnchor.constraint(equalToConstant: 0)
+		folderBarHeight = barHeight
+		folderBar.isHidden = true
         NSLayoutConstraint.activate([
+			barHeight,
+			folderBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+			folderBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+			folderBar.topAnchor.constraint(equalTo: content.topAnchor),
             statusBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             statusBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             statusBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             statusBar.heightAnchor.constraint(equalToConstant: StatusBarView.height),
 			split.leadingAnchor.constraint(equalTo: content.leadingAnchor),
 			split.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-			split.topAnchor.constraint(equalTo: content.topAnchor),
+			split.topAnchor.constraint(equalTo: folderBar.bottomAnchor),
 			split.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
         ])
 		panel.delegate = self
@@ -155,6 +169,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		bar?.subviews.lazy.compactMap { $0 as? NSTextField }.first?.toolTip = status.isModified ? ChangeMark.times(status) : nil
 		if hasFindPanel { findPanel.update() }
 		if session.document.path != pagePath { pathChanged() }
+		updateFolderBar()
 		setChosenTags()
 
 		if session.isFinished {
@@ -187,9 +202,60 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 
 	private func pathChanged() {
 		pagePath = session.document.path
+		isPageRefused = false
+		isFolderBarClosed = false
 		if let pagePath { onPathChanged?(pagePath) }
 		makePage()
 		if pageKind == nil { split.mode = .source }
+	}
+
+	// MARK: Folders in the sandbox
+
+	/// Notes that the page did not get this file, if it was the sandbox that refused it. From any thread.
+	private var refused: @Sendable (URL) -> Void {
+		guard folders != nil else { return { _ in } }
+		let path = pagePath
+		return { [weak self] file in
+			guard FolderAccess.isDenied(file) else { return }
+			Task { @MainActor [weak self] in self?.pageRefused(path: path) }
+		}
+	}
+
+	func pageRefused(path: String?) {
+		guard path == pagePath, folders != nil else { return }
+		isPageRefused = true
+		updateFolderBar()
+	}
+
+	private func updateFolderBar() {
+		let isShown = isPageRefused && !isFolderBarClosed && pageKind != nil && split.mode != .source
+		guard folderBar.isHidden == isShown else { return }
+		folderBar.isHidden = !isShown
+		folderBarHeight?.constant = isShown ? FolderBar.height : 0
+	}
+
+	@objc private func closeFolderBar(_ sender: Any?) {
+		isFolderBarClosed = true
+		updateFolderBar()
+	}
+
+	@objc private func allowFolder(_ sender: Any?) {
+		let choose = FolderAccess.choosePanel(at: pagePath.map { URL(fileURLWithPath: $0).deletingLastPathComponent() })
+		choose.message = "Choose the folder of this file, or one above it that holds the whole site. RawEdit may use everything in it from now on."
+		choose.beginSheetModal(for: window) { [weak self] response in
+			onMainThread { [weak self] in
+				guard let self, response == .OK else { return }
+				do { try self.folders?.add(choose.urls) } catch { NSAlert(error: error).beginSheetModal(for: self.window) }
+			}
+		}
+	}
+
+	/// The page is made anew, as it may get now what it was refused before.
+	func foldersChanged() {
+		guard isPageRefused else { return }
+		isPageRefused = false
+		makePage()
+		updateFolderBar()
 	}
 
 	/// What a web page may do; only for this window and never remembered, so that a file from elsewhere begins without.
@@ -216,7 +282,16 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 
 	private func makeWebPage(_ path: String) {
 		let file = URL(fileURLWithPath: path)
-		var source = HTMLPreview.Source(files: HTMLFiles(file: file, folder: HTMLFiles.site(of: file)))
+		let files = HTMLFiles(file: file, folder: HTMLFiles.site(of: file))
+		var source = HTMLPreview.Source(files: files)
+		if folders != nil {
+			let refused = refused
+			source.load = { file in
+				let found = files.read(file)
+				if found == nil { refused(file) }
+				return found
+			}
+		}
 		source.openFile = { [weak self] file in
 			// As in Markdown: what has a page opens here, anything else is only shown where it is.
 			if ["html", "htm", "xhtml"].contains(file.pathExtension.lowercased()), FileManager.default.fileExists(atPath: file.path) {
@@ -249,7 +324,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 
 	private func makePage() {
 		if pageKind == .html, let path = pagePath { return makeWebPage(path) }
-		let source = MarkdownSource.file(at: pagePath) { [weak self] path in self?.onOpenFiles?([path]) }
+		let source = MarkdownSource.file(at: pagePath, refused: refused) { [weak self] path in self?.onOpenFiles?([path]) }
 		let usesWebKit = usesWebKit
 		split.tooLargeText = "Files over \(LaunchOptions.sizeText(usesWebKit ? MarkdownPreview.limit : MarkdownView.limit)) have no preview."
 		split.makePage = { () -> any MarkdownPage in
@@ -287,6 +362,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 	func setPageMode(_ mode: MarkdownSplitPanel.Mode) {
 		guard pageKind != nil else { return }
 		split.mode = mode
+		updateFolderBar()
 	}
 
 	@objc func choosePageMode(_ sender: NSMenuItem) {

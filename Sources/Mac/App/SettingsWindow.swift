@@ -19,6 +19,8 @@ protocol SettingsPage: AnyObject {
 final class SettingsWindow: NSObject {
 	let window: NSWindow
 	let files: FileSettings
+	/// Nil without a sandbox.
+	let folders: FolderSettings?
 	let editor: EditorSettings
 	let theme: ThemeSettings
 	let shortcuts: ShortcutSettings
@@ -27,10 +29,11 @@ final class SettingsWindow: NSObject {
 
 	init(app: AppDelegate) {
 		files = FileSettings(app: app)
+		folders = app.folders.map(FolderSettings.init)
 		editor = EditorSettings(app: app)
 		theme = ThemeSettings(app: app)
 		shortcuts = ShortcutSettings(table: app.shortcutTable) { [weak app] in app?.setShortcuts($0) }
-		pages = [files, editor, theme, shortcuts, IDESettings()]
+		pages = [files] + (folders.map { [$0] } ?? []) + [editor, theme, shortcuts, IDESettings()]
 		tabs.tabStyle = .toolbar
 		tabs.transitionOptions = []
 		for page in pages {

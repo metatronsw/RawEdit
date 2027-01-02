@@ -26,6 +26,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 	/// What is remembered, as it is in the file at `settingsPath`.
 	var settings = Settings()
 	let settingsPath: String
+	/// What the user has given to the app in the sandbox; nil without one.
+	var folders: FolderAccess? {
+		didSet {
+			folders?.onChange = { [weak self] in
+				guard let self else { return }
+				if hasSettings { settingsWindow.folders?.update() }
+				for controller in controllers { controller.foldersChanged() }
+			}
+		}
+	}
     private var hasLaunched = false
     private var isTerminating = false
     private var helpWindow: NSWindow?
@@ -163,6 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Read before the system hands over any file, so that the options apply to it.
+		if FolderAccess.isSandboxed { folders = FolderAccess() }
 		takeOverOldChoices()
 		readSettings(arguments: CommandLine.arguments)
         NSApp.mainMenu = makeMenus()
@@ -323,6 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 			let chosen = changed.session.document.options
 			self?.setMemory(chosen.memory, limit: chosen.memoryLimit)
 		}
+		controller.folders = folders
 		apply(to: controller)
 		controller.onPageMode = { UserDefaults.standard.set($1.rawValue, forKey: $0.rawValue) }
 		controller.onToggleWebKit = { [weak self] in self?.toggleWebKit() }

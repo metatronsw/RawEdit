@@ -8,9 +8,16 @@ import UniformTypeIdentifiers
 /// What RawEdit gives to the Markdown preview: pictures from the disk, and what a link to a file does.
 extension MarkdownSource {
 	@MainActor
-	static func file(at path: String?, open: @escaping (String) -> Void) -> MarkdownSource {
+	static func file(
+		at path: String?, refused: @escaping @Sendable (URL) -> Void = { _ in }, open: @escaping (String) -> Void
+	) -> MarkdownSource {
 		MarkdownSource(
-			folder: path.map { URL(fileURLWithPath: $0).deletingLastPathComponent() }, image: { picture(at: $0) },
+			folder: path.map { URL(fileURLWithPath: $0).deletingLastPathComponent() },
+			image: { file in
+				let picture = picture(at: file)
+				if picture == nil { refused(file) }
+				return picture
+			},
 			openFile: { file in
 				// Another text opens here; anything else is only shown where it is.
 				if isMarkdown(file.path), FileManager.default.fileExists(atPath: file.path) {

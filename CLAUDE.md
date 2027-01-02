@@ -23,7 +23,7 @@ jelenleg a terminálos és a macOS-es (AppKit) felület létezik.
   eltér.
 - **A macOS appot érintő minden változtatás után egyetlen fordítás kell, az Xcode-projekté** (2027-01-01-i kérés), az Xcode
   saját build mappájába, hogy a felhasználó onnan rögtön indíthassa:
-  `xcodebuild -project RawEdit.xcodeproj -scheme RawEdit -configuration Debug build` (`-derivedDataPath` nélkül).
+  `xcodebuild -project RawEdit.xcodeproj -scheme macOS -configuration Debug build` (`-derivedDataPath` nélkül).
   `make debug-app` és külön 5.9-es `swift build` nem kell mellé: az Xcode úgyis az 5.9-es Swifttel fordít (a terminálos
   programot a `Terminal` séma). A tesztek Swift 6-tal futnak, mint eddig. **Az appot a felhasználó indítja.**
   **A release build mindig ide kerül** (2027-01-02-i kérés): `RawEdit.app` a tár gyökerében. Ugyanaz a fordítás
@@ -96,18 +96,26 @@ Hat Swift-csomag van egy tárban:
 - **a gyökér `Package.swift`**: a programok (`rawedit`, `RawEditMac`), a magra építve.
   A tesztjeik: `Tests/TerminalTests`, `Tests/MacTests`.
 
-**Xcode**: `RawEdit.xcodeproj`, `RawEdit` (Mac app), `App Store` (ugyanaz homokozóval, lásd lent), `Terminal`, `iOS` (bemutató app iPadre és iPhone-ra,
+**Xcode**: `RawEdit.xcodeproj`, `macOS` (Mac app, homokozóval), `Terminal`, `iOS` (bemutató app iPadre és iPhone-ra,
 `Sources/iOS`, csak itt fordul, `Package.swift`-ben nincs benne) és `Tests` sémával. Az
 Xcode maga fordít, a `RawEditKit`-et és a `RawEditViews`-t helyi csomagként húzza be. A `Sources/Mac` vagy a
 `Sources/Terminal` alá kívülről felvett új fájlt a projekthez is hozzá kell adni; a
 `RawEditKit` új fájljai maguktól megjelennek. Az Xcode-ban a terminálos program neve
 `rawedit-cli` (a `RawEdit` modullal ütközne egy kis- és nagybetűt nem különböztető lemezen).
 
-**App Store** (2027-01-02, a felhasználó döntése): külön target és séma ugyanazokból a forrásokból, a
-`Support/macOS/AppStore.entitlements`-szel; a `RawEdit` target homokozó nélkül marad. **Új Mac-forrást vagy csomagot mindkét
-targethez hozzá kell adni.** Mindkettő `RawEdit.app`-ot készít, ezért egymást felülírják a build mappában. A terminálos
-program egyikbe sem kerül: homokozóban, a Terminalból indítva egy megadott fájlt sem nyithat meg (kipróbálva). Homokozóban a
-beállításfájl az app saját mappájában van, és a lap nem éri el a mellette lévő képeket, stílusokat. Mentés ott nincs kipróbálva.
+**App Store és webes kiadás** (2027-01-02, a felhasználó döntései): egyetlen Mac-target van, a `macOS`, homokozóval
+(`Support/macOS/AppStore.entitlements`); a Cloud is ezt a sémát fordítja. Az app neve rawED, a verziója az `Info.plist`-ben áll
+(az Xcode-ban beírt név és verzió nem számít). **A webes kiadáshoz később készül homokozó nélküli target**, ugyanabból a kódból.
+A terminálos program nem kerül az appba: homokozóban, a Terminalból indítva egy megadott fájlt sem nyithat meg (kipróbálva).
+Homokozóban a beállításfájl az app saját mappájában van.
+
+**Engedélyezett mappák** (`FolderAccess.swift`, 2027-01-02, az ImageConverter mintájára): csak homokozóban, ami futáskor dől el
+(`FolderAccess.isSandboxed`); máshol `AppDelegate.folders` nil, és semmi nem fut belőle. A könyvjelzők a `folders.json`-ban
+vannak, az app saját mappájában. A hozzáférést induláskor egyszer kéri el, és kilépésig tartja, mert egy nyitott dokumentum
+végig olvas; elavult könyvjelzőt megújít, az elérhetetlent megtartja (lemez csatlakozásakor újra próbálja). Felülete: Settings >
+Folders, és sáv a lap fölött (`FolderBar`), ha a homokozó (`EPERM`) egy képet vagy stílust megtagadott. Külön próbaappal
+homokozóban kipróbálva: megadás, újraindítás, átnevezett mappa; a mappaválasztó és a sáv kézzel nem. Törölt mappa az adott
+futásban még elérhető maradhat.
 
 **Xcode Cloud** újabb SDK-val fordít, mint az itteni: a WebKit `decidePolicyFor` kérdésére az `async` alak felel, mert annak a
 típusa mindkét SDK-ban ugyanaz; `@preconcurrency` megfelelés csak a 6.0-s fordítónak kell (`!compiler(>=6.1)`).
@@ -741,8 +749,8 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 428 teszt (Swift Testing) hat csomagban (2027-01-02, macOS: mag 277, motor 30, nézet 37, HTML 13, Markdown
-  25, programok 46). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
+- `make test`: 431 teszt (Swift Testing) hat csomagban (2027-01-02, macOS: mag 277, motor 30, nézet 37, HTML 13, Markdown
+  25, programok 49). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az
