@@ -45,6 +45,51 @@ final class HoverButton: NSButton {
     }
 }
 
+/// The middle of the status bar: what went wrong last, a warning, or what kind of build this is.
+final class NoticeView: NSView {
+	enum Kind { case build, warning, problem }
+	private let label = NSTextField(labelWithString: "")
+	private(set) var kind = Kind.build
+	var text: String { label.stringValue }
+
+	init() {
+		super.init(frame: .zero)
+		label.font = .systemFont(ofSize: 11, weight: .medium)
+		label.lineBreakMode = .byTruncatingTail
+		label.setContentCompressionResistancePriority(.defaultLow - 2, for: .horizontal)
+		label.translatesAutoresizingMaskIntoConstraints = false
+		addSubview(label)
+		NSLayoutConstraint.activate([
+			label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7), label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -7),
+			label.centerYAnchor.constraint(equalTo: centerYAnchor), heightAnchor.constraint(equalToConstant: 17),
+		])
+	}
+
+	@available(*, unavailable)
+	required init?(coder: NSCoder) { fatalError("not used") }
+
+	func show(_ text: String, _ kind: Kind, tip: String? = nil) {
+		isHidden = text.isEmpty
+		toolTip = tip ?? text
+		guard text != label.stringValue || kind != self.kind else { return }
+		label.stringValue = text
+		self.kind = kind
+		switch kind {
+		case .build: label.textColor = .systemOrange
+		// Yellow letters could not be read in the light appearance: the ground is yellow.
+		case .warning: label.textColor = .black
+		case .problem: label.textColor = .systemRed
+		}
+		needsDisplay = true
+	}
+
+	override func draw(_ dirtyRect: NSRect) {
+		// A long message goes on behind it.
+		(kind == .warning ? NSColor.systemYellow : .windowBackgroundColor).setFill()
+		NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
+	}
+}
+
 /// The strip under the text: what kind of view this is, the last message, and
 /// where the cursor is. The position parts can be clicked to type a new value, the
 /// icons to change what they show.
@@ -60,8 +105,11 @@ final class StatusBarView: NSView {
     private let message = StatusBarView.label()
     private let selection = StatusBarView.label()
     private let indexing = StatusBarView.label()
-	/// In the middle, over the rest; only in a build for debugging.
-	private let build = StatusBarView.label()
+	/// In the middle: the newest problem, else the warning, else the word "debug" in a build for that.
+	let notice = NoticeView()
+	/// Holds until it is taken back; a problem is shown in its place.
+	var warning: (text: String, tip: String)? { didSet { showNotice() } }
+	private var problem = ""
 	/// In the margin, so that nothing moves when it comes and goes.
 	let mark = ChangeMark()
     let line = HoverButton()
@@ -133,17 +181,17 @@ final class StatusBarView: NSView {
         addSubview(stack)
 		mark.translatesAutoresizingMaskIntoConstraints = false
 		addSubview(mark)
-		#if DEBUG
-		build.stringValue = "debug"
-		build.textColor = .systemOrange
-		// A long message goes on behind it.
-		build.drawsBackground = true
-		build.backgroundColor = .windowBackgroundColor
-		build.translatesAutoresizingMaskIntoConstraints = false
-		addSubview(build)
-		build.centerXAnchor.constraint(equalTo: centerXAnchor).isActive = true
-		build.centerYAnchor.constraint(equalTo: centerYAnchor).isActive = true
-		#endif
+		notice.translatesAutoresizingMaskIntoConstraints = false
+		addSubview(notice)
+		let middle = notice.centerXAnchor.constraint(equalTo: centerXAnchor)
+		middle.priority = .defaultLow
+		NSLayoutConstraint.activate([
+			middle, notice.centerYAnchor.constraint(equalTo: centerYAnchor),
+			// Never over what can be clicked.
+			notice.leadingAnchor.constraint(greaterThanOrEqualTo: message.leadingAnchor),
+			notice.trailingAnchor.constraint(lessThanOrEqualTo: message.trailingAnchor),
+		])
+		showNotice()
         NSLayoutConstraint.activate([
 			mark.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
 			mark.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -228,12 +276,24 @@ final class StatusBarView: NSView {
 		set(.selecting, status.isSelecting ? "selection.pin.in.out" : nil, "Movement keys select: click to stop")
 	}
 
-    /// `text` is what to say: the session's message, or what it is busy with.
-    func update(_ status: Session.StatusInfo, text: String) {
+	private func showNotice() {
+		if !problem.isEmpty { return notice.show(problem, .problem) }
+		if let warning { return notice.show(warning.text, .warning, tip: warning.tip) }
+		#if DEBUG
+		notice.show("debug", .build)
+		#else
+		notice.show("", .build)
+		#endif
+	}
+
+    /// `text` is what to say: the session's message, or what it is busy with. A problem is shown in the middle.
+	func update(_ status: Session.StatusInfo, text: String, isProblem: Bool = false) {
 		mark.update(status)
 		info.stringValue = humanSize(status.size)
 		showIcons(status)
-        message.stringValue = text
+		message.stringValue = isProblem ? "" : text
+		problem = isProblem ? text : ""
+		showNotice()
 
         let position = status.position
         var lineText: String?

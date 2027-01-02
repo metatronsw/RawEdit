@@ -302,7 +302,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 			!front.styleMask.contains(.fullScreen) else { return }
 		// As large as the one before and next to it, not on top of it.
 		window.setFrame(front.frame, display: false)
-		window.setFrameTopLeftPoint(window.cascadeTopLeft(from: NSPoint(x: front.frame.minX, y: front.frame.maxY)))
+		let corner = NSPoint(x: front.frame.minX, y: front.frame.maxY)
+		var next = window.cascadeTopLeft(from: corner)
+		// Once in a while the system gives the same place again.
+		if next == corner { next = NSPoint(x: corner.x + 28, y: corner.y - 28) }
+		window.setFrameTopLeftPoint(next)
 		guard let room = (front.screen ?? NSScreen.main)?.visibleFrame else { return }
 		var origin = window.frame.origin
 		origin.x = max(min(origin.x, room.maxX - window.frame.width), room.minX)

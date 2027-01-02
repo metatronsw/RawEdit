@@ -133,6 +133,8 @@ was last saved and modified.
 At the left of the Mac app's status bar, icons show how the file is edited, and a click changes it: text or
 hex, insert or overwrite, encoding, wrapping, memory (opens the settings), file lock, edit journal.
 Pointing at one says what it means. The terminal has the same as words (`TEXT`, `INS`, `MEM` …).
+Its middle shows the newest problem in red, or in yellow that a web page has scripts which are not allowed to run. The button
+at the top right of the window opens and closes the preview of a Markdown or HTML file.
 
 In the status line, click **Ln**, **Col**, the byte offset or the **%** indicator
 to type where to go, and **F1 help** to open the help. Some terminals keep Shift-PageUp/PageDown
@@ -262,7 +264,7 @@ Ctrl-Shift-click adds one or takes it away, ⌃⇧↑ and ⌃⇧↓ add one abov
 **Edit > Split Selection By Lines** makes a selection of each line. As many copied lines as there are cursors are pasted
 one to each, anything else whole to all. Most of what works on lines, and the case of letters, works at each of them too.
 
-Code can be **folded** at the ribbon beside the text, where every block is a bar that lies on the one around it, or
+Code can be **folded** at the ribbon beside the text, where every block is a bar that lies on the one around it (the one under the mouse gets a thin frame, and arrows that show where it ends), or
 with triangles (**Settings > Editor**), by its `{ }` blocks (HTML and XML by elements, JSON by lists too), however it is indented;
 languages without them, like Python and YAML, by their indentation, and Markdown by its headings. While scrolling, the lines that the code is part of stay at the top of the window, and a click goes to them.
 

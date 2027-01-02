@@ -50,6 +50,10 @@ public final class HTMLPreview: NSView {
 	public private(set) var hasFailed = false { didSet { if hasFailed != oldValue { onFailureChanged?() } } }
 	public var onFailureChanged: (() -> Void)?
 
+	/// The text has scripts, whether they may run or not. (The page does not tell: WebKit leaves them out of it when they may not.)
+	public private(set) var hasScripts = false { didSet { if hasScripts != oldValue { onScriptsChanged?() } } }
+	public var onScriptsChanged: (() -> Void)?
+
 	private(set) var web = PageWebView(frame: .zero, configuration: WKWebViewConfiguration())
 	private let server = PageServer()
 	private var text: Data?
@@ -102,6 +106,7 @@ public final class HTMLPreview: NSView {
 			guard let self, mine == self.latest, data != self.text else { return }
 			self.text = data
 			self.marks = marks
+			self.hasScripts = marks.hasScripts
 			self.lastStop = nil
 			self.hasFailed = false
 			self.serve()

@@ -12,7 +12,13 @@ jelenleg a terminálos és a macOS-es (AppKit) felület létezik.
   A nyitott döntésekhez kérdéspanelt (AskUserQuestion) szeret, ajánlással.
 - **Az új kódot tabulátorral húzd be** (2026-12-29-i kérés); a meglévő szóközös
   sorokat ne alakítsd át.
-- **Commit és push csak kérésre.** A távoli tár az `origin`, az ág a `main`.
+- **Kézi módosítás menete** (2027-01-02-i kérés), amikor a felhasználó kér valamit:
+  1. **Módosítás után**: nem kell tesztet futtatni, és a README-t sem kell átírni. Debug build, majd az app **elindítása**;
+     ha már fut, előbb `kill`, kérdés nélkül, akkor is, ha van benne megnyitva valami.
+  2. **Ha a felhasználó elfogadta** (előbb ne): release build ide: `/Users/Metatron/X-Code/Project/RawEdit/RawEdit.app`.
+  3. **Utána a tesztek.** Ha mind jó: a README átírása, majd **commit és push kérdés nélkül**. Ha valami elbukik, nincs
+     commit: előbb javítás, és szólni kell róla.
+- **Commit és push máskor csak kérésre.** A távoli tár az `origin`, az ág a `main`.
 - **Ami a terminálban `--kapcsolóval` elérhető, annak a macOS appban a
   menüben is ott kell lennie** (2026-12-28-i kérés): ami a megjelenésé, az a View-ban, a
   többi az Options-ben (2026-12-29-i kérés). Új kapcsolónál: a
@@ -25,10 +31,10 @@ jelenleg a terminálos és a macOS-es (AppKit) felület létezik.
   saját build mappájába, hogy a felhasználó onnan rögtön indíthassa:
   `xcodebuild -project RawEdit.xcodeproj -scheme macOS -configuration Debug build` (`-derivedDataPath` nélkül).
   `make debug-app` és külön 5.9-es `swift build` nem kell mellé: az Xcode úgyis az 5.9-es Swifttel fordít (a terminálos
-  programot a `Terminal` séma). A tesztek Swift 6-tal futnak, mint eddig. **Az appot a felhasználó indítja.**
+  programot a `Terminal` séma). A tesztek Swift 6-tal futnak (hogy mikor: lásd a kézi módosítás menetét).
   **A release build mindig ide kerül** (2027-01-02-i kérés): `RawEdit.app` a tár gyökerében. Ugyanaz a fordítás
   `-configuration Release`-zel, majd a kész app átmásolása (`ditto`) a régi helyére.
-  Ha mégis indítani kell: **egyszerre mindig csak egy példány fusson** (2026-12-31-i kérés), előtte a futót zárd be,
+  **Egyszerre mindig csak egy példány fusson** (2026-12-31-i kérés): indítás előtt a futót zárd be,
   kérdés nélkül, `kill PID`-del (sima TERM, soha nem `-9`): így a nem mentett szerkesztés a naplóban megmarad, és a fájl
   következő megnyitásakor visszaállítható.
 - **A README szövege a felhasználóé**: a platformokról (macOS, Linux, FreeBSD,
@@ -232,6 +238,14 @@ Rétegek, lefelé függnek:
 - `StatusBarView.swift`: lábléc; balra ikongombok mutatják és váltják az állapotot (2027-01-01-i kérés; `showIcons`), a
   kódolásé és a tördelésé menüt nyit, a memóriáé a Settings-et; keskeny ablakban hátulról tűnnek el. Jobbra szöveg; a kattintható részek (`HoverButton`) egér alatt
   kiemelődnek, a mutató kézzé válik.
+- `WindowToolbar.swift` (2027-01-02, a felhasználó kérése): 38 pontos fejléc (`unifiedCompact`), mint az Xcode-é, jobbra a lapot nyitó gombbal
+  (`togglePage`; ahol nincs lap, ott szürke). A címsor szövegmezőjét a `titleField` keresi meg.
+- **A lábléc közepe a hibáké** (`NoticeView`, 2027-01-02, a felhasználó kérése): a legújabb hiba pirosan, különben a tartós
+  figyelmeztetés sárgán (`StatusBarView.warning`), különben debug buildben a „debug”. Hogy mi hiba, azt a `TextCode.isProblem`
+  (`Problems.swift`, RawEditSession) dönti el; a felület saját szövegéhez `session.report(problem:)`. Új hibaszövegnél a
+  `message.` és `setting.` kezdetűeket ott fel kell venni. A többi üzenet maradt balra.
+- **Szkript letiltva**: `HTMLPreview.hasScripts`, a szövegből (`HTMLMarks`), mert a WebKit a tiltott szkriptet már a beolvasáskor
+  kihagyja a lapból.
 - `AppDelegate.swift`: menük, megnyitás, kilépés, súgó. File > Open Recent a rendszer listájából. Az ablak helye és mérete
   (`place`, `noteFrame`): az utoljára használt ablaké marad meg, az üres ablak helyére nyíló fájl az üresét kapja;
   `setFrameAutosaveName` nem jó rá, mert egyszerre csak egy ablakot szolgál ki. Settings > Theme: a szöveg betűje (a lapé
@@ -590,6 +604,8 @@ VSCode-szerű IDE, de **külön modulokban**, amelyek a magot és más programot
 - **Szalag** (`Ribbon.swift`): a blokkok képkockánként, csak a látható sorokhoz; a nézet alatti és fölötti
   sorokba épp csak belenéz. A záró sor a blokké, kivéve ha új blokkot is nyit (`} else {`). Hogy a nézetben látszó rész az
   egésznek a darabja, azt a véletlenszerű `blocksInViewArePartsOfTheWhole` őrzi.
+- **A szalag rajza** (`GridPainter.drawRibbon`, 2027-01-02, a felhasználó Xcode-képeiről kimérve): az egér alatti blokk majdnem
+  papírszínű, 1 képpontos kerettel és nyilakkal, a benne lévők árnyalata elölről kezdődik; a szöveg háttere nem változik.
 - **Blokkok zárójelek szerint** (`BracketBlocks.swift`, `Editor.blockRules`): az Auto Indent elemzője jár végig a sorokon
   (`BlockScan`), 4 KB-onként megjegyzett állapottal (`KeptScans`); szerkesztés a mögötte állókat dobja el. Soronként csak a
   legkülső blokk számít, a záró sor mindig látszik, a fájl végéig nyitva maradó `{` nem blokk. Az összecsukott részt átlépi,
@@ -749,8 +765,8 @@ a `%` és az `F1 help`.
 
 ## Tesztek és ellenőrzés
 
-- `make test`: 431 teszt (Swift Testing) hat csomagban (2027-01-02, macOS: mag 277, motor 30, nézet 37, HTML 13, Markdown
-  25, programok 49). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
+- `make test`: 435 teszt (Swift Testing) hat csomagban (2027-01-02, macOS: mag 278, motor 30, nézet 37, HTML 14, Markdown
+  25, programok 51). Az érintéses (UIKit) felületre nincs automatikus teszt. Az
   előző állapot 118 volt (Linuxon 110, mert a
   `RawEditMacTests` 8 tesztje ott nem fordul; 2026-12-28-án Fedorán, Swift
   6.3.2-vel mind a 110 átment; ebből egy a mérőteszt, amely csak `RAWEDIT_BENCH` mellett fut): a `raweditTests` az

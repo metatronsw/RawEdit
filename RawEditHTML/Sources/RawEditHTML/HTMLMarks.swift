@@ -10,6 +10,9 @@ struct HTMLMarks: Equatable, Sendable {
 	/// The bytes of each `rel` of a `<link>` that is not plainly harmless; see `withoutConnections`.
 	private(set) var connections: [Range<Int>] = []
 
+	/// Something would run: a `<script>` that is not only data, `onclick="…"` and the like, a `javascript:` link.
+	private(set) var hasScripts = false
+
 	static let most = 2000
 
 	static func == (a: HTMLMarks, b: HTMLMarks) -> Bool {
@@ -63,12 +66,15 @@ struct HTMLMarks: Equatable, Sendable {
 			let isBody = stands("<body", at) && !isName(at + 5)
 			let isScript = stands("<script", at) && !isName(at + 7), isStyle = stands("<style", at) && !isName(at + 6)
 			let isLink = stands("<link", at) && !isName(at + 5), from = line
+			var hasSource = false, isData = false
 			move(at + 1)
 			while isName(at) { move(at + 1) }
 			// The attributes.
 			while at < count, text[at] != 62 {
 				guard !isSpace(at), text[at] != 47 else { move(at + 1); continue }
 				let isID = stands("id", at) && !isName(at + 2), isRel = isLink && stands("rel", at) && !isName(at + 3)
+				let isHandler = stands("on", at) && (2...4).allSatisfy { isName(at + $0) }, isAddress = stands("href", at) && !isName(at + 4)
+				let isSource = isScript && stands("src", at) && !isName(at + 3), isType = isScript && stands("type", at) && !isName(at + 4)
 				while at < count, text[at] != 61, text[at] != 62, text[at] != 47, !isSpace(at) { move(at + 1) }
 				while isSpace(at) { move(at + 1) }
 				guard at < count, text[at] == 61 else { continue }
@@ -85,11 +91,22 @@ struct HTMLMarks: Equatable, Sendable {
 				if isRel, (value..<at).contains(where: { text[$0] == 38 || stands("preconnect", $0) || stands("dns-prefetch", $0) }) {
 					connections.append(value..<at)
 				}
+				if at > value {
+					if isHandler || isAddress && stands("javascript:", value) { hasScripts = true }
+					if isSource { hasSource = true }
+					// "module", "text/javascript", "application/ecmascript"; any other kind is not run.
+					if isType { isData = !stands("module", value) && !(value..<at).contains { stands("javascript", $0) || stands("ecmascript", $0) } }
+				}
 				if quote != 0 { move(at + 1) }
 			}
 			move(at + 1)
 			if isBody, !hasStart { start = from; hasStart = true }
-			if isScript { skip(past: "</script") } else if isStyle { skip(past: "</style") }
+			if isScript {
+				let inside = at
+				skip(past: "</script")
+				let isEmpty = !(inside..<at).contains { !isSpace($0) && $0 < at - 8 }
+				if !isData, hasSource || !isEmpty { hasScripts = true }
+			} else if isStyle { skip(past: "</style") }
 		}
 		end = max(bodyEnd ?? line + 1, start + 1)
 	}

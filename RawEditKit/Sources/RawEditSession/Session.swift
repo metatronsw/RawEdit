@@ -127,8 +127,14 @@ public final class Session {
     public private(set) var interaction: Interaction = .none
     /// Shown until the next command.
 	public var message = "" {
-		didSet { if !isSaying { messageTexts = [] } }
+		didSet {
+			guard !isSaying else { return }
+			messageTexts = []
+			isProblem = false
+		}
 	}
+	/// `message` tells of something that went wrong or was refused.
+	public private(set) var isProblem = false
 	/// What `message` is made of, with codes; empty if a front end wrote it.
 	public private(set) var messageTexts: [CodedText] = []
 	private var isSaying = false
@@ -245,11 +251,18 @@ public final class Session {
 		isSaying = true
 		defer { isSaying = false }
 		messageTexts = [text]
+		isProblem = text.code.isProblem
 		message = texts.string(text)
 	}
 
 	/// Shows an error that came up outside the session (while drawing, for example).
 	public func report(_ error: Error) { say(.error, ["error": .error(error)]) }
+
+	/// Shows a problem in the front end's own words.
+	public func report(problem text: String) {
+		message = text
+		isProblem = true
+	}
 
 	/// Goes on with the message that is there.
 	private func sayMore(_ code: TextCode) {

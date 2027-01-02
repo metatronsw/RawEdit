@@ -94,7 +94,7 @@ extension AppDelegate {
 		} catch {
 			change(&settings)
 			for controller in controllers.prefix(1) {
-				controller.session.message = "The settings cannot be written: \(error.localizedDescription)"
+				controller.session.report(problem: "The settings cannot be written: \(error.localizedDescription)")
 				controller.refresh()
 			}
 		}

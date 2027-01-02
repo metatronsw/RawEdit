@@ -43,6 +43,7 @@
 		5EED20000000000000000004 /* SaveSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED18000000000000000201 /* SaveSheet.swift */; };
 		5EED20000000000000000005 /* SettingsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED18000000000000000211 /* SettingsWindow.swift */; };
 		5EED20000000000000000102 /* FolderAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED20000000000000000101 /* FolderAccess.swift */; };
+		5EED20000000000000000202 /* WindowToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED20000000000000000201 /* WindowToolbar.swift */; };
 		5EED20000000000000000006 /* ThemeSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED19000000000000000331 /* ThemeSettings.swift */; };
 		5EED20000000000000000007 /* ShortcutSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED19000000000000000321 /* ShortcutSettings.swift */; };
 		5EED20000000000000000008 /* ShortcutTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EED19000000000000000311 /* ShortcutTable.swift */; };
@@ -101,6 +102,7 @@
 		5EED18000000000000000201 /* SaveSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SaveSheet.swift; path = Sources/Mac/App/SaveSheet.swift; sourceTree = SOURCE_ROOT; };
 		5EED18000000000000000211 /* SettingsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SettingsWindow.swift; path = Sources/Mac/App/SettingsWindow.swift; sourceTree = SOURCE_ROOT; };
 		5EED20000000000000000101 /* FolderAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FolderAccess.swift; path = Sources/Mac/App/FolderAccess.swift; sourceTree = SOURCE_ROOT; };
+		5EED20000000000000000201 /* WindowToolbar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WindowToolbar.swift; path = Sources/Mac/App/WindowToolbar.swift; sourceTree = SOURCE_ROOT; };
 		5EED18000000000000000221 /* ChangeMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ChangeMark.swift; path = Sources/Mac/App/ChangeMark.swift; sourceTree = SOURCE_ROOT; };
 		5EED19000000000000000301 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppSettings.swift; path = Sources/Mac/App/AppSettings.swift; sourceTree = SOURCE_ROOT; };
 		5EED19000000000000000311 /* ShortcutTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ShortcutTable.swift; path = Sources/Mac/App/ShortcutTable.swift; sourceTree = SOURCE_ROOT; };
@@ -162,6 +164,7 @@
 				5EED18000000000000000201 /* SaveSheet.swift */,
 				5EED18000000000000000211 /* SettingsWindow.swift */,
 				5EED20000000000000000101 /* FolderAccess.swift */,
+				5EED20000000000000000201 /* WindowToolbar.swift */,
 				5EED19000000000000000331 /* ThemeSettings.swift */,
 				5EED19000000000000000321 /* ShortcutSettings.swift */,
 				5EED19000000000000000311 /* ShortcutTable.swift */,
@@ -446,6 +449,7 @@
 				5EED20000000000000000004 /* SaveSheet.swift in Sources */,
 				5EED20000000000000000005 /* SettingsWindow.swift in Sources */,
 				5EED20000000000000000102 /* FolderAccess.swift in Sources */,
+				5EED20000000000000000202 /* WindowToolbar.swift in Sources */,
 				5EED20000000000000000006 /* ThemeSettings.swift in Sources */,
 				5EED20000000000000000007 /* ShortcutSettings.swift in Sources */,
 				5EED20000000000000000008 /* ShortcutTable.swift in Sources */,

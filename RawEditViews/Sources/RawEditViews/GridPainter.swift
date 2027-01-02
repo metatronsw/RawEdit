@@ -332,7 +332,6 @@ public final class GridPainter {
 		}
 		if let line = grid.cursorLine { band(line) }
 		if !grid.blocks.isEmpty {
-			if let hovered = state.hoveredBlock, let block = grid.blocks.last(where: { $0.start == hovered }) { band(block.rows) }
 			drawRibbon(grid, in: context, rows: firstRow..<lastRow + 1, palette: palette, hovered: state.hoveredBlock)
 		}
 		if !grid.words.isEmpty {
@@ -420,7 +419,9 @@ public final class GridPainter {
 		context.fillPath()
 	}
 
-	/// The blocks beside the text: bars with round ends, those inside of others on top of them, each a bit stronger.
+	/// The blocks beside the text, as Xcode has them: bars with round ends, those inside of others on top of them, each a bit
+	/// stronger. The one under the mouse is nearly as the paper, with a thin line around it and arrows at its ends, and the
+	/// shades of what is inside of it begin anew.
 	private func drawRibbon(_ grid: Frame, in context: CGContext, rows: Range<Int>, palette: EditorPalette, hovered: Int?) {
 		let height = cellSize.height
 		let width = (cellSize.width * 1.35).rounded()
@@ -428,18 +429,18 @@ public final class GridPainter {
 		var x = (CGFloat(grid.blockColumns.lowerBound) + 0.75) * cellSize.width
 		let pixel = abs(context.convertToDeviceSpace(CGSize(width: 1, height: 0)).width)
 		if pixel > 0 { x = (x * pixel).rounded() / pixel }
-		func ribbon(_ alpha: CGFloat) -> CGColor { palette.ribbon.copy(alpha: palette.ribbon.alpha * alpha) ?? palette.ribbon }
 		// The shades are mixed beforehand and laid on once: many thin layers would come out a little different each time
 		// that a part is drawn. Over paper that can be seen through there is a thin layer for each block.
 		let isSolid = palette.paper.alpha >= 1
 		let levels = isSolid ? RibbonShades(palette, count: min((grid.blocks.map(\.level).max() ?? 0) + 1, 8)) : nil
+		let sign = isSolid ? palette.ribbon.mixed(with: palette.ink, 0.15) : palette.ribbon
 
 		/// An arrow in the middle of a row, drawn as two lines.
 		func arrow(row: CGFloat, _ dx: CGFloat, _ dy: CGFloat, _ colour: CGColor) {
 			let middle = CGPoint(x: x + width / 2, y: row)
-			let long = width * 0.24, short = width * 0.13
+			let long = width * 0.33, short = width * 0.16
 			context.setStrokeColor(colour)
-			context.setLineWidth(1.3)
+			context.setLineWidth(width * 0.18)
 			context.setLineCap(.round)
 			context.setLineJoin(.round)
 			// Its tip lies to where (dx, dy) points.
@@ -448,39 +449,61 @@ public final class GridPainter {
 			context.addLine(to: CGPoint(x: middle.x - dx * short + dy * long, y: middle.y - dy * short + dx * long))
 			context.strokePath()
 		}
-
-		var standsOut: Frame.Block?
-		for block in grid.blocks where block.rows.overlaps(rows) {
-			let top = block.beginsAbove ? CGFloat(block.rows.lowerBound - 1) * height : CGFloat(block.rows.lowerBound) * height + 1.5
-			let bottom = block.endsBelow ? CGFloat(block.rows.upperBound + 1) * height : CGFloat(block.rows.upperBound) * height - 1.5
-			let area = CGRect(x: x, y: top, width: width, height: bottom - top)
-			let isHovered = block.start == hovered
-			if isHovered { standsOut = block }
+		func area(_ block: Frame.Block, inset: CGFloat) -> CGRect {
+			let top = block.beginsAbove ? CGFloat(block.rows.lowerBound - 1) * height : CGFloat(block.rows.lowerBound) * height + inset
+			let bottom = block.endsBelow ? CGFloat(block.rows.upperBound + 1) * height : CGFloat(block.rows.upperBound) * height - inset
+			return CGRect(x: x, y: top, width: width, height: bottom - top)
+		}
+		/// `level`: counted from the one under the mouse for what is inside of that.
+		func bar(_ block: Frame.Block, level: Int) {
+			guard block.rows.overlaps(rows) else { return }
+			let area = area(block, inset: 1)
 			if let levels {
-				let level = min(block.level, levels.fills.count - 1)
+				let level = min(level, levels.fills.count - 1)
 				// It covers what it lies on with a thin edge.
 				if block.level > 0 {
 					context.setFillColor(levels.edges[level])
 					fill(area.insetBy(dx: 0, dy: -1), radius: width / 2 + 1, in: context)
 				}
-				let usual = levels.fills[level]
-				context.setFillColor(isHovered ? usual.mixed(with: palette.ribbon, 0.9) : block.isFolded ? usual.mixed(with: palette.ribbon, 0.35) : usual)
+				context.setFillColor(levels.fills[level])
 			} else {
-				context.setFillColor(ribbon(isHovered ? 0.9 : block.isFolded ? 0.5 : 0.22))
+				context.setFillColor(palette.ribbon.copy(alpha: palette.ribbon.alpha * 0.2) ?? palette.ribbon)
 			}
 			fill(area, radius: width / 2, in: context)
 		}
-		for block in grid.blocks where block.isFolded && block.start != hovered && rows.contains(block.rows.lowerBound) {
-			arrow(row: (CGFloat(block.rows.lowerBound) + 0.5) * height, 1, 0, palette.ink)
+
+		let chosen = hovered.flatMap { start in grid.blocks.last { $0.start == start } }
+		func isInside(_ block: Frame.Block) -> Bool {
+			guard let chosen else { return false }
+			return block.level > chosen.level && chosen.rows.contains(block.rows.lowerBound)
 		}
-		if let block = standsOut {
-			let first = (CGFloat(block.rows.lowerBound) + 0.5) * height, last = (CGFloat(block.rows.upperBound) - 0.5) * height
-			if block.isFolded {
-				arrow(row: first, 1, 0, palette.paper.alpha > 0 ? palette.paper : palette.ink)
+		for block in grid.blocks where block != chosen && !isInside(block) { bar(block, level: block.level) }
+		if let chosen, chosen.rows.overlaps(rows) {
+			let line = pixel > 0 ? 1 / pixel : 1
+			let outer = area(chosen, inset: 0).insetBy(dx: -1, dy: 0), inner = outer.insetBy(dx: line, dy: line)
+			// Two areas and no stroke: drawn in parts, a stroke that is half on a pixel does not come out the same.
+			if isSolid {
+				context.setFillColor(palette.paper.mixed(with: palette.ribbon, 0.7))
+				fill(outer, radius: outer.width / 2, in: context)
+				context.setFillColor(palette.paper.mixed(with: palette.ribbon, 0.035))
+				fill(inner, radius: inner.width / 2, in: context)
 			} else {
-				if !block.beginsAbove { arrow(row: first, 0, 1, palette.paper.alpha > 0 ? palette.paper : palette.ink) }
-				if !block.endsBelow, block.rows.count > 1 { arrow(row: last, 0, -1, palette.paper.alpha > 0 ? palette.paper : palette.ink) }
+				context.setFillColor(palette.ribbon)
+				for area in [outer, inner] {
+					let radius = min(area.width, area.height) / 2
+					context.addPath(CGPath(roundedRect: area, cornerWidth: radius, cornerHeight: radius, transform: nil))
+				}
+				context.fillPath(using: .evenOdd)
 			}
+			for block in grid.blocks where isInside(block) { bar(block, level: block.level - chosen.level - 1) }
+		}
+
+		for block in grid.blocks where block.isFolded && rows.contains(block.rows.lowerBound) {
+			arrow(row: (CGFloat(block.rows.lowerBound) + 0.5) * height, 1, 0, block == chosen ? sign : palette.ink)
+		}
+		if let chosen, !chosen.isFolded, chosen.rows.overlaps(rows) {
+			if !chosen.beginsAbove { arrow(row: (CGFloat(chosen.rows.lowerBound) + 0.55) * height, 0, 1, sign) }
+			if !chosen.endsBelow, chosen.rows.count > 1 { arrow(row: (CGFloat(chosen.rows.upperBound) - 0.55) * height, 0, -1, sign) }
 		}
 	}
 
@@ -491,10 +514,8 @@ public final class GridPainter {
 
 		init(_ palette: EditorPalette, count: Int) {
 			for level in 0..<count {
-				let edge = (fills.last ?? palette.paper).mixed(with: palette.paper, 0.55)
-				edges.append(edge)
-				// As if there were one layer more on each.
-				fills.append(edge.mixed(with: palette.ribbon, 1 - pow(0.78, CGFloat(min(level, 5) + 1))))
+				edges.append((fills.last ?? palette.paper).mixed(with: palette.paper, 0.55))
+				fills.append(palette.paper.mixed(with: palette.ribbon, 1 - pow(0.805, CGFloat(min(level, 5) + 1))))
 			}
 		}
 	}

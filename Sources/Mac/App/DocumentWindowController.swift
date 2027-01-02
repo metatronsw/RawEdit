@@ -74,6 +74,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
         window.minSize = NSSize(width: 360, height: 200)
         window.backgroundColor = .textBackgroundColor
         window.delegate = self
+		addToolbar()
 
         let content = NSView()
         window.contentView = content
@@ -158,18 +159,19 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 	func editorPanel(_ panel: EditorPanel, didRefresh status: Session.StatusInfo, text: String) {
 		guard !isClosed else { return }
 		noteMemoryOptions()
-		statusBar.update(status, text: text)
+		var isProblem = session.isProblem
+		if case .busy = session.interaction { isProblem = false }
+		statusBar.update(status, text: text, isProblem: isProblem)
 		let name = status.fileName ?? "Untitled"
 		window.title = status.isModified ? "* " + name : name
 		window.subtitle = session.document.path.map { ($0 as NSString).deletingLastPathComponent } ?? ""
 		window.representedURL = session.document.path.map { URL(fileURLWithPath: $0) }
 		window.isDocumentEdited = status.isModified
 		// The window has no tooltip for its title; without the field there is only the one in the status bar.
-		let bar = window.standardWindowButton(.closeButton)?.superview
-		bar?.subviews.lazy.compactMap { $0 as? NSTextField }.first?.toolTip = status.isModified ? ChangeMark.times(status) : nil
+		titleField?.toolTip = status.isModified ? ChangeMark.times(status) : nil
 		if hasFindPanel { findPanel.update() }
 		if session.document.path != pagePath { pathChanged() }
-		updateFolderBar()
+		pageStateChanged()
 		setChosenTags()
 
 		if session.isFinished {
@@ -179,6 +181,16 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 			closeRequested = false
 			onCloseRequestEnded?(false)
 		}
+	}
+
+	/// The name in the title bar: somewhere in there, where depends on the system.
+	var titleField: NSTextField? {
+		func field(in view: NSView) -> NSTextField? {
+			if let field = view as? NSTextField, field.stringValue.hasPrefix(window.title) { return field }
+			for one in view.subviews { if let found = field(in: one) { return found } }
+			return nil
+		}
+		return window.standardWindowButton(.closeButton)?.superview.flatMap(field(in:))
 	}
 
 	func setFontSize(_ size: CGFloat) {
@@ -224,7 +236,20 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 	func pageRefused(path: String?) {
 		guard path == pagePath, folders != nil else { return }
 		isPageRefused = true
+		pageStateChanged()
+	}
+
+	/// What is around the page follows it: the bar over it, the warning under it, the button at the top.
+	private func pageStateChanged() {
 		updateFolderBar()
+		let isOff = pageKind == .html && split.mode != .source && !runsScripts && split.webPage?.hasScripts == true
+		if isOff != (statusBar.warning != nil) {
+			statusBar.warning = isOff ? (
+				"JavaScript is not allowed on this page",
+				"This page has scripts, and they do not run. View > Preview > HTML: Run Scripts allows them for this window."
+			) : nil
+		}
+		window.toolbar?.validateVisibleItems()
 	}
 
 	private func updateFolderBar() {
@@ -236,7 +261,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 
 	@objc private func closeFolderBar(_ sender: Any?) {
 		isFolderBarClosed = true
-		updateFolderBar()
+		pageStateChanged()
 	}
 
 	@objc private func allowFolder(_ sender: Any?) {
@@ -255,7 +280,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		guard isPageRefused else { return }
 		isPageRefused = false
 		makePage()
-		updateFolderBar()
+		pageStateChanged()
 	}
 
 	/// What a web page may do; only for this window and never remembered, so that a file from elsewhere begins without.
@@ -265,6 +290,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 	@objc func toggleScripts(_ sender: Any?) {
 		runsScripts.toggle()
 		split.webPage?.runsScripts = runsScripts
+		pageStateChanged()
 	}
 	@objc func toggleNetwork(_ sender: Any?) {
 		usesNetwork.toggle()
@@ -307,6 +333,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		split.makePage = { [weak self] in
 			let page = HTMLPreview(source: source)
 			page.look = self?.pageLook ?? .auto
+			page.onScriptsChanged = { [weak self] in self?.pageStateChanged() }
 			return page
 		}
 	}
@@ -362,12 +389,20 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 	func setPageMode(_ mode: MarkdownSplitPanel.Mode) {
 		guard pageKind != nil else { return }
 		split.mode = mode
-		updateFolderBar()
+		pageStateChanged()
 	}
 
 	@objc func choosePageMode(_ sender: NSMenuItem) {
 		guard let kind = pageKind else { return }
 		let mode = MarkdownSplitPanel.Mode.allCases[sender.tag]
+		setPageMode(mode)
+		onPageMode?(kind, mode)
+	}
+
+	/// The button at the top right: the page comes beside the text, or goes.
+	@objc func togglePage(_ sender: Any?) {
+		guard let kind = pageKind else { return }
+		let mode: MarkdownSplitPanel.Mode = split.mode == .source ? .both : .source
 		setPageMode(mode)
 		onPageMode?(kind, mode)
 	}
@@ -474,7 +509,7 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 			let lost = try panel.controller.insertFiles(paths, at: offset)
 			window.makeFirstResponder(panel.gridView)
 			guard lost > 0 else { return }
-			session.message = "\(lost) characters that \(editor.encoding.displayName) does not have became ?"
+			session.report(problem: "\(lost) characters that \(editor.encoding.displayName) does not have became ?")
 			refresh()
 		} catch {
 			sayDropFailed(paths, error)
@@ -485,9 +520,9 @@ final class DocumentWindowController: NSObject, NSWindowDelegate, EditorPanelDel
 		let path = (error as NSError).userInfo[NSFilePathErrorKey] as? String
 		var isFolder: ObjCBool = false
 		if let path, FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue {
-			session.message = "“\((path as NSString).lastPathComponent)” is a folder: only files can be inserted"
+			session.report(problem: "“\((path as NSString).lastPathComponent)” is a folder: only files can be inserted")
 		} else {
-			session.message = "Nothing was inserted: \(error.localizedDescription)"
+			session.report(problem: "Nothing was inserted: \(error.localizedDescription)")
 		}
 		refresh()
 	}

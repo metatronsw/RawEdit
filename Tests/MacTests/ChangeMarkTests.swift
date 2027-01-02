@@ -34,7 +34,7 @@ private func isNear(_ date: Date?, _ fromNow: TimeInterval) -> Bool {
 
 	// In the title bar it is a plain character.
 	let bar = try #require(controller.window.standardWindowButton(.closeButton)?.superview)
-	let title = try #require(bar.subviews.compactMap { $0 as? NSTextField }.first)
+	let title = try #require(controller.titleField)
 	#expect(controller.window.title == "* star.txt" && title.stringValue.hasPrefix("* star.txt"))
 	#expect(title.toolTip == mark.toolTip)
 	_ = snapshot(try #require(bar.superview?.superview), "21-star")

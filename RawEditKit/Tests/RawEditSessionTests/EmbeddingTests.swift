@@ -523,3 +523,17 @@ private func crash(_ host: Host, _ journal: String) {
 	one.perform(.undo)
 	#expect(try one.content().bytes == Array("Our shared text\n".utf8))
 }
+
+@Test func problemsAreToldFromNews() throws {
+	let document = Document(bytes: Array("abc".utf8)), session = Session(document: document, editor: Editor(document: document))
+	session.perform(.undo)
+	#expect(!session.message.isEmpty && !session.isProblem)
+	session.report(RawEditError.noPath)
+	#expect(session.isProblem)
+	session.message = "news"
+	#expect(!session.isProblem)
+	session.report(problem: "own words")
+	#expect(session.isProblem && session.message == "own words" && session.messageTexts.isEmpty)
+	session.perform(.move(.right))
+	#expect(session.message.isEmpty && !session.isProblem)
+}

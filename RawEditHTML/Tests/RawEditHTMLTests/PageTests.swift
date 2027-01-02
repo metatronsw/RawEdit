@@ -318,3 +318,20 @@ private func seen(_ page: HTMLPreview) async -> String {
 	try await Task.sleep(nanoseconds: 50_000_000)
 	#expect(page.cover == nil)
 }
+
+@MainActor
+@Test func aPageTellsWhetherItHasScripts() async throws {
+	for (text, expected) in [
+		("<p>x</p><script>var a = 1</script>", true), ("<p>x</p><script src='a.js'></script>", true), ("<p onclick='a()'>x</p>", true),
+		("<p>x</p><a href='javascript:a()'>y</a>", true), ("<p>x</p><script type=module>1</script>", true),
+		("<p>x</p><script type='text/javascript; charset=utf-8'>1</script>", true),
+		("<p>x</p><SCRIPT SRC=a.js></SCRIPT>", true),
+		("<p>x</p><script type='application/ld+json'>{}</script>", false), ("<p>x</p><!-- <script>1</script> -->", false), ("<p one=1 on>x</p>", false),
+		 ("<p>x</p><script> </script>", false), ("<p>script on</p>", false),
+	] {
+		#expect(HTMLMarks(Array(text.utf8)).hasScripts == expected, "\(text)")
+		let page = makePage(text, at: nil)
+		try await wait(text) { page.top != nil }
+		#expect(page.hasScripts == expected, "\(text)")
+	}
+}
